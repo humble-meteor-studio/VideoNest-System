@@ -1,9 +1,13 @@
 # VideoNest System notices
 
-Copyright © 2026 Humble Meteor Studio. The project is distributed under the GNU General Public License, version 3 or later, without warranty to the extent permitted by law. The app includes the license in its Resources folder.
+Copyright © 2026 Humble Meteor Studio. The player and compatibility helper source are licensed under GPL-3.0-or-later. They come without warranty to the extent permitted by law. See VideoNest-GPL.txt in Contents/Resources/Licenses.
+
+## Compatibility playback
+
+VideoNest uses code from [FFmpeg](https://ffmpeg.org/), copyright the FFmpeg developers, licensed under the GNU Lesser General Public License version 2.1 or later. See FFmpeg-LGPL-2.1.txt alongside this notice. The separate AVIDecoder process statically links selected portions of libavformat, libavcodec, libswresample and libavutil from FFmpeg 8.0.4. The 2.1.0 release registers AVI and Matroska/WebM demuxers and MPEG-4 Part 2, VP8, MP3, Opus, Vorbis and little-endian 16-bit PCM decoders. The optional developer preview has a different inventory. Run the helper with `--inventory` to identify the included components. No FFmpeg command line program, encoder or network protocol is included.
+
+Humble Meteor Studio modified the FFmpeg build on 14–15 December 2026. We applied a local swscale correction (that library is disabled), restricted VP8 input to visible pictures in the release build and removed H.263 decoder registration from the generated list. MPEG-4 still uses shared routines. The matching source package includes the original FFmpeg archive, both patches, helper source, licenses and scripts in Decoder/. See Decoder/README.md to rebuild, modify or relink the helper. Recipients may modify and reverse engineer the software for debugging those changes. Distribute the matching complete source with the binary or provide equivalent access under the license terms.
 
 ## Software provided by macOS
 
-VideoNest System uses macOS frameworks and system libraries, including AVFoundation, AVKit, Core Media, VideoToolbox, Image I/O, SQLite and the Swift runtime. The operating system provides these components under their respective terms. The application package does not include copies of the macOS SDK or separate audio or video codec libraries.
-
-VideoNest can repackage compatible tracks using its own container readers. Playback and media support depend on the operating system and hardware. The project license covers the project code. It does not grant rights to third-party media or patents held by other parties.
+VideoNest uses macOS frameworks and system libraries including AVFoundation, AVKit, Core Media, VideoToolbox, Image I/O, SQLite and the Swift runtime. Apple supplies those components under their respective terms. Media support also depends on the system and hardware. Project licenses do not grant rights to third-party media or patents held by other parties.

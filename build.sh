@@ -13,8 +13,12 @@ export MACOSX_DEPLOYMENT_TARGET=27.0
     exit 1
 }
 version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$project/Info.plist")
-[[ $# -le 1 ]] || { print -u2 "Usage: ./build.sh [new-output.app]"; exit 2; }
-output="${1:-$project/outputs/VideoNest System $version.app}"
+profile=release
+if [[ "${1:-}" == --format-preview ]]; then profile=preview; shift; fi
+[[ $# -le 1 && "${1:-}" != --* ]] || { print -u2 "Usage: ./build.sh [--format-preview] [new-output.app]"; exit 2; }
+suffix=""
+if [[ $profile == preview ]]; then suffix=" preview"; fi
+output="${1:-$project/outputs/VideoNest System $version$suffix.app}"
 output="${output:a}"
 scratch="${VIDEONEST_BUILD_PATH:-$project/.build}"
 if [[ -e "$output" || -L "$output" ]]; then
@@ -32,9 +36,15 @@ staging=$(mktemp -d "${TMPDIR:-/tmp}/videonest-system.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 app="$staging/VideoNest.app"
 contents="$app/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources/Licenses"
+mkdir -p "$contents/MacOS" "$contents/Resources/Licenses" "$contents/Helpers"
+"$project/Decoder/build.sh" "$staging/decoder" "$profile"
+install -m 755 "$staging/decoder/AVIDecoder" "$contents/Helpers/AVIDecoder"
+cp -X "$project/Decoder/FFmpeg-LGPL-2.1.txt" "$contents/Resources/Licenses/"
 install -m 755 "$bin/VideoNest" "$contents/MacOS/VideoNest"
 cp -X "$project/Info.plist" "$contents/Info.plist"
+if [[ $profile == preview ]]; then
+    plutil -replace VideoNestReleaseChannel -string "Format Preview" "$contents/Info.plist"
+fi
 cp -X "$project/Brand/AppIcon.icns" "$contents/Resources/AppIcon.icns"
 cp -X "$project/LICENSE" "$contents/Resources/Licenses/VideoNest-GPL.txt"
 # SwiftPM can add its development toolchain as a fallback search path.

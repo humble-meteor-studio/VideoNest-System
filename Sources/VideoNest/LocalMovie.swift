@@ -19,6 +19,8 @@ extension MovieBytes {
 final class LocalMovie: NSObject, AVAssetResourceLoaderDelegate, Sendable {
     let asset: AVURLAsset
     private let input: any MovieBytes
+    var decoderRoute: ContainerRoute? { (input as? DecoderPlayback)?.route }
+    var usesCompatibilityDecoder: Bool { decoderRoute != nil }
     private let type: UTType
     private let url: URL
     private let source: URL
@@ -40,6 +42,21 @@ final class LocalMovie: NSObject, AVAssetResourceLoaderDelegate, Sendable {
         ])
         super.init()
         asset.resourceLoader.setDelegate(self, queue: queue)
+    }
+
+    func prioritizeSkip(to seconds: Double, forward: Bool) {
+        (input as? DecoderPlayback)?.prepareSkip(to: seconds, forward: forward, queue: queue)
+    }
+
+    func warmSkips(from seconds: Double, interval: Double) {
+        guard usesCompatibilityDecoder else { return }
+        let scheduled = ContinuousClock.now
+        // Let the player finish its immediate audio and picture reads first.
+        queue.asyncAfter(deadline: .now() + .milliseconds(90)) { [weak self] in
+            guard let self, .now - scheduled < .milliseconds(500),
+                  !stopped.withLock({ $0 }), CacheStamp(source) == stamp else { return }
+            (input as? DecoderPlayback)?.warmSkips(from: seconds, interval: interval, scheduled: scheduled)
+        }
     }
 
     func close() {
@@ -106,6 +123,10 @@ final class LocalMovie: NSObject, AVAssetResourceLoaderDelegate, Sendable {
                 }
             }
             request.finishLoading()
+        } catch is DecoderWorker.Superseded {
+            // The player may still be cancelling an old byte range. Yield to
+            // the new target, then service only requests that are still live.
+            queue.asyncAfter(deadline: .now() + .milliseconds(10)) { self.respond(pending) }
         } catch {
             if !request.isCancelled { request.finishLoading(with: error) }
         }

@@ -8,11 +8,15 @@ import Foundation
 /// matching OpenDML indexes only if they tile the whole segment without gaps.
 enum AVIContainer {
     enum Failure: LocalizedError {
-        case unsupported, legacyCodec, packedOrReordered
+        case unsupported, legacyCodec, packedOrReordered, decoderRequired, trackOffset
         var errorDescription: String? {
             switch self {
             case .packedOrReordered:
-                "This AVI uses packed frames or B-frames that VideoNest cannot play. Try an MP4 copy with H.264 video and AAC audio."
+                "This AVI uses packed frames or B-frames. Try an indexed MPEG-4 Part 2 copy with MP3 or 16-bit PCM audio."
+            case .decoderRequired:
+                "This AVI uses an unsupported legacy video or WMA audio track. Try an MP4 copy with H.264 video and AAC audio."
+            case .trackOffset:
+                "This AVI has a delayed track that VideoNest cannot synchronize. Try an MP4 copy that preserves the audio timing."
             case .unsupported, .legacyCodec:
                 "This AVI may be incomplete or use unsupported tracks. Check the original or try an MP4 copy with H.264 video and AAC audio."
             }
@@ -91,6 +95,7 @@ private final class AVIReader {
     private let output: FileHandle?
     private var tracks = [AVITrack]()
     private var indexes = [Data]()
+    private var needsJoinedMP3 = false
     private var chunksRead = 0
     private var position = 0
 
@@ -147,6 +152,7 @@ private final class AVIReader {
                 case "LISThdrl":
                     guard tracks.isEmpty, segments == 1 else { throw invalidAVI }
                     var count: Int?
+                    var streams = [(header: Data, format: Data, index: Data)]()
                     try await chunks(body) { kind, contents in
                         if kind == "avih" {
                             guard contents.count >= 56, count == nil else { throw invalidAVI }
@@ -154,9 +160,18 @@ private final class AVIReader {
                             guard h.little(12) & 32 == 0 else { throw invalidAVI } // AVIF_MUSTUSEINDEX
                             count = h.little(24)
                         }
-                        if kind == "LISTstrl" { try await addTrack(contents) }
+                        if kind == "LISTstrl" {
+                            guard streams.count < 2 else { throw invalidAVI }
+                            streams.append(try await readTrack(contents))
+                        }
                     }
-                    guard count == tracks.count, tracks.filter({ $0.video }).count == 1 else { throw invalidAVI }
+                    // A DivX 3 video can request the decoder before we see the
+                    // audio header. Check every dwStart first. The demuxer can
+                    // normalize offsets to zero and hide a delayed track.
+                    guard count == streams.count,
+                          streams.filter({ $0.header.fourCC(0) == "vids" }).count == 1 else { throw invalidAVI }
+                    tracks = try streams.map { try AVITrack($0.header, $0.format) }
+                    indexes = streams.map { $0.index }
                 case "LISTmovi":
                     guard !tracks.isEmpty, !sawMovie else { throw invalidAVI }
                     sawMovie = true
@@ -180,6 +195,7 @@ private final class AVIReader {
             guard sawMovie else { throw invalidAVI }
             next = end
         }
+        if needsJoinedMP3 { throw AVIContainer.Failure.legacyCodec }
         if let output { try finish(output, headerSize: ftyp.count, partial: false) }
     }
 
@@ -217,8 +233,7 @@ private final class AVIReader {
         try file.write(contentsOf: withUnsafeBytes(of: UInt64(position - headerSize).bigEndian) { Data($0) })
     }
 
-    private func addTrack(_ range: Range<Int>) async throws {
-        guard tracks.count < 2 else { throw invalidAVI }
+    private func readTrack(_ range: Range<Int>) async throws -> (header: Data, format: Data, index: Data) {
         var header: Data?, format: Data?
         var index = Data()
         try await chunks(range) { kind, data in
@@ -232,9 +247,9 @@ private final class AVIReader {
                 format = try read(data.lowerBound, data.count)
             }
         }
-        guard let header, let format else { throw invalidAVI }
-        tracks.append(try AVITrack(header, format))
-        indexes.append(index)
+        guard let header, let format, ["vids", "auds"].contains(header.fourCC(0)) else { throw invalidAVI }
+        guard header.little(28) == 0 else { throw AVIContainer.Failure.trackOffset }
+        return (header, format, index)
     }
 
     // A cold OpenDML file can otherwise require hundreds of thousands of
@@ -305,12 +320,19 @@ private final class AVIReader {
             guard kind.hasSuffix("wb") else { throw invalidAVI }
             if t.codec == ".mp2" && range.isEmpty { return }
             if t.codec == ".mp3" {
+                if needsJoinedMP3 { return }
                 // Some AVI muxers emit empty audio chunks as interleave padding.
                 guard !range.isEmpty else { return }
                 let bytes = try read(range.lowerBound, range.count)
                 let offset = output == nil ? position + range.lowerBound : position
-                let written = try t.recordMP3(bytes, at: offset, output: output)
-                if output != nil { position += written }
+                do {
+                    let written = try t.recordMP3(bytes, at: offset, output: output)
+                    if output != nil { position += written }
+                } catch AVIContainer.Failure.legacyCodec where output == nil {
+                    // Keep scanning video for B pictures even if an earlier MP3
+                    // frame spans chunks. Simple video still uses the copy path.
+                    needsJoinedMP3 = true
+                }
                 return
             }
             guard !range.isEmpty else { throw invalidAVI }
@@ -340,7 +362,6 @@ private final class AVITrack {
     private var ticks = 0
 
     init(_ h: Data, _ fmt: Data) throws {
-        guard h.little(28) == 0 else { throw invalidAVI }
         expected = h.little(32)
         video = h.fourCC(0) == "vids"
         if video {
@@ -352,6 +373,11 @@ private final class AVITrack {
             guard (1...8192).contains(width), (1...8192).contains(height),
                   (1...1_000_000).contains(step), (step...step * 240).contains(scale) else { throw invalidAVI }
             let fourCC = fmt.fourCC(16).uppercased()
+            // These tags are candidates only. The decoder independently checks
+            // stream IDs, timestamps, indexing, dimensions and audio format.
+            if ["DIV3", "DIV4", "DIV5", "DIV6", "MP43", "MPG3", "AP41", "COL1", "COL0"].contains(fourCC) {
+                throw AVIContainer.Failure.decoderRequired
+            }
             let isMPEG4 = ["XVID", "DIVX", "DX50", "FMP4", "MP4V"].contains(fourCC)
             guard fmt.little(0) == 40 || isMPEG4 || ["MPEG", "MPG1"].contains(fourCC) else { throw invalidAVI }
             switch fourCC {
@@ -377,6 +403,7 @@ private final class AVITrack {
             scale = fmt.little(4)
             guard (1...2).contains(channels), (8000...48000).contains(scale) else { throw invalidAVI }
             switch fmt.little(0, 2) {
+            case 0x160, 0x161: throw AVIContainer.Failure.decoderRequired
             case 1 where fmt.little(14, 2) == 16 && fmt.little(12, 2) == channels * 2:
                 codec = "sowt"; step = 1; audioStride = channels * 2
             case 1, 6, 7:
@@ -453,8 +480,7 @@ private final class AVITrack {
                 guard let frame = data.range(of: vop), frame.upperBound < data.count else { throw invalidAVI }
                 let type = data[frame.upperBound] >> 6
                 // Some Xvid files signal Advanced Simple Profile but contain only
-                // I and P pictures. Check the actual VOPs. The native decoder cannot
-                // reliably decode B pictures even after unpacking and reordering.
+                // I and P pictures. Only route actual B or packed pictures to the helper.
                 if type == 2 || data.range(of: vop, in: frame.upperBound..<data.count) != nil {
                     throw AVIContainer.Failure.packedOrReordered
                 }

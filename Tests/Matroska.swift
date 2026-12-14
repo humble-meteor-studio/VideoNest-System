@@ -95,6 +95,49 @@ struct MatroskaTests {
             }
         }
         print("PASS Matroska track-specific errors in audio-first files")
+        try await checkFLAC()
+        func checkFLAC() async throws {
+            let videoEntry = field(0xAE, video + field(0xE0, pixels))
+            let config = field(0xE1, number(0x9F, 2) + number(0xB5, 0x473B8000))
+            let dts = number(0xD7, 3) + number(0x83, 2) + field(0x86, Data("A_DTS".utf8))
+            let sound = number(0xD7, 2) + number(0x83, 2) + field(0x86, Data("A_FLAC".utf8))
+            var stream = Data("fLaC".utf8) + Data([128, 0, 0, 34, 18, 0, 18, 0])
+            stream += Data(count: 6) + Data([11, 184, 2, 240]) + Data(count: 20)
+            let full: [UInt8] = [255, 248, 0x5a, 0x18, 0, 0, 0, 0]
+            let short: [UInt8] = [255, 248, 0x7a, 0x18, 1, 0x03, 0xff, 0, 0, 0]
+            func build(_ metadata: Data, _ a: [UInt8], _ b: [UInt8]) async throws -> Data {
+                let flac = field(0xAE, sound + config + field(0x63A2, metadata))
+                let entries = field(0x1654AE6B, field(0xAE, dts + config) + videoEntry + flac)
+                var cluster = number(0xE7, 0) + field(0xA3, Data([129,0,0,128,1]))
+                cluster += field(0xA3, Data([131,0,0,128,1]))
+                cluster += field(0xA3, Data([130,0,0,128] + a))
+                cluster += field(0xA3, Data([130,0,96,128] + b))
+                let data = header + field(0x18538067, info + entries + field(0x1F43B675, cluster))
+                try data.write(to: source)
+                let file = try FileHandle(forReadingFrom: source)
+                defer { try? file.close() }
+                return try await SystemRemux.virtualMovie(input: file.fileDescriptor, size: data.count, videoOnly: false).1
+            }
+            let movie = try await build(stream, full, short)
+            let runs = [0,2,1,4608,1,1024].reduce(Data("stts".utf8)) { $0 + bytes($1) }
+            precondition(movie.range(of: runs) != nil)
+            let configAtom = Data("dfLa".utf8) + bytes(0) + stream.dropFirst(4)
+            precondition(movie.range(of: configAtom) != nil)
+            let copy = temp.appendingPathComponent("audio.mp4")
+            try await SystemRemux.copy(source, to: copy)
+            let result = try Data(contentsOf: copy)
+            precondition(result.range(of: runs) != nil && result.range(of: configAtom) != nil)
+            var wrongRate = stream
+            wrongRate[18] = 10
+            for (extra, first, last) in [(wrongRate, full, short), (stream, short, full),
+                                         (stream, full, Array(short.prefix(6))), (stream, full, [UInt8](repeating: 0, count: 10))] {
+                do {
+                    _ = try await build(extra, first, last)
+                    preconditionFailure("Accepted an invalid FLAC track")
+                } catch { precondition(!(error is CocoaError)) }
+            }
+            print("PASS Matroska FLAC exact final block, alternate audio and invalid headers")
+        }
         let packets: [UInt8] = [10, 11, 12, 13, 14, 15]
         for (flags, sizes) in [(2, [2, 1, 2]), (4, [2]), (6, [2, 131, 189])] {
             let movie = try await index(UInt8(flags), sizes.map(UInt8.init) + packets)

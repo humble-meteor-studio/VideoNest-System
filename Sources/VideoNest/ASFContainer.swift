@@ -22,7 +22,7 @@ enum ASFContainer {
     }
 
     @concurrent static func copy(_ source: URL, to output: URL, videoOnly: Bool = false, previewURL: URL? = nil,
-                                 onPreview: (@Sendable () async -> Void)? = nil) async throws {
+                                 firstPictureOnly: Bool = false, onPreview: (@Sendable () async -> Void)? = nil) async throws {
         try Task.checkCancellation()
         for url in [source, output, previewURL].compactMap({ $0 }) {
             guard url.isFileURL, !url.path.utf8.contains(0),
@@ -41,7 +41,8 @@ enum ASFContainer {
         guard out >= 0 else { throw Failure.invalid }
         let destination = FileHandle(fileDescriptor: out, closeOnDealloc: true)
         do {
-            try await reader.write(input, to: destination, previewURL: previewURL, onPreview: onPreview)
+            try await reader.write(input, to: destination, previewURL: previewURL,
+                                   firstPictureOnly: firstPictureOnly, onPreview: onPreview)
             try destination.close()
             try Task.checkCancellation()
         } catch {
@@ -299,17 +300,22 @@ enum ASFContainer {
             guard cursor.remaining == padding else { throw Failure.invalid }
         }
         func write(_ input: FileHandle, to output: FileHandle, previewURL: URL?,
-                   onPreview: (@Sendable () async -> Void)?) async throws {
+                   firstPictureOnly: Bool, onPreview: (@Sendable () async -> Void)?) async throws {
             guard let video else { throw Failure.invalid }
             let prefix = atom("ftyp", Data("qt  ".utf8) + words(0) + Data("qt  ".utf8))
             try output.write(contentsOf: prefix + words(1) + Data("mdat".utf8) + words(0,0))
             bytesWritten = prefix.count + 16
             var published = false
-            for _ in 0..<packetCount {
+            for i in 0..<packetCount {
                 try Task.checkCancellation()
+                if firstPictureOnly && (i + 1) * packetSize > 8 * 1024 * 1024 { throw Failure.unsupportedLayout }
                 // Bound Foundation's temporary packet storage even on long, uninterrupted reads.
                 try autoreleasepool {
                     try packet(input.read(upToCount: packetSize) ?? Data(), to: output)
+                }
+                if firstPictureOnly, let last = video.chunks.last?.time {
+                    try finish(output, headerSize: prefix.count, end: min(last + 100, duration), partial: true)
+                    return
                 }
                 if !published, let url = previewURL, let onPreview, video.chunks.count > 1,
                    let last = video.chunks.last?.time, last >= 12_000,
@@ -367,13 +373,14 @@ enum ASFContainer {
         var parts = [(Int,Int)]()
         var number = 0, time = 0, expected = 0
         var sync = false, avc = false, channels = 0
+        private var avcParameters = [Data]()
         private(set) var mpegAudio: MPEG1AVI.Layer?
         var chunks = [(pos: Int, size: Int, time: Int)]()
         var keys = [Int]()
         var frames = 0
 
         func parseAudio(_ c: inout Cursor) throws {
-            let code = try c.number(2)
+            var code = try c.number(2)
             channels = try c.number(2)
             rate = try c.number(4)
             let bytes = try c.number(4)
@@ -388,8 +395,18 @@ enum ASFContainer {
                 return
             }
             let bits = try c.number(2)
+            if code == 0xFFFE {
+                // WAVEFORMATEXTENSIBLE PCM only, with matching valid bits
+                // and either the standard channel assignment or no mask.
+                let pcm = Data([1,0,0,0,0,0,16,0,128,0,0,170,0,56,155,113])
+                guard try c.number(2) == 22, try c.number(2) == bits,
+                      [0, channels == 1 ? 4 : 3].contains(try c.number(4)),
+                      try c.take(16) == pcm else { throw Failure.unsupportedAudio }
+                code = 1
+            }
             let codec: String
             switch (code, bits) {
+            case (1, 24): codec = "in24"
             case (1, 16): codec = "sowt"
             case (1, 8): codec = "raw "
             case (6, 8): codec = "alaw"
@@ -398,7 +415,15 @@ enum ASFContainer {
             }
             guard (8000...48000).contains(rate), stride == bits / 8 * channels,
                   bytes == rate * stride else { throw Failure.unsupportedAudio }
-            description = atom(codec, words(0,1,0,0,channels << 16 | bits,0,rate << 16))
+            if codec == "in24" {
+                // QuickTime's version 1 entry keeps the legacy 16-bit field.
+                // Packet sizes and the endian extension describe packed S24LE.
+                let format = atom("frma", Data(codec.utf8)) + atom("enda", short(1)) + words(8,0)
+                let entry = words(0,1,1 << 16,0,channels << 16 | 16,0,rate << 16,1,3,stride,2)
+                description = atom(codec, entry + atom("wave", format))
+            } else {
+                description = atom(codec, words(0,1,0,0,channels << 16 | bits,0,rate << 16))
+            }
         }
 
         func parseVideo(_ c: inout Cursor) throws {
@@ -419,13 +444,19 @@ enum ASFContainer {
             case "MJPG": description = atom("jpeg", visual)
             case "H264":
                 let sets = try Self.units(extra)
-                // These MOV tables have presentation timestamps only. Require a
-                // profile without B pictures instead of guessing decode order.
+                // These MOV tables have presentation timestamps only. Baseline
+                // excludes B pictures. For Main/High also require POC type 2
+                // and verify slice types throughout the file.
                 guard sets.count == 2, sets[0].count >= 4, sets[0][0] & 31 == 7,
-                      sets[0][1] == 66, sets[1][0] & 31 == 8 else { throw Failure.unsupportedLayout }
+                      sets[1][0] & 31 == 8 else { throw Failure.unsupportedLayout }
+                if sets[0][1] != 66 {
+                    try validateSequence(sets[0])
+                    avcParameters = sets
+                }
                 avc = true
                 var config = Data([1,sets[0][1],sets[0][2],sets[0][3],255,225])
                 config += short(sets[0].count) + sets[0] + Data([1]) + short(sets[1].count) + sets[1]
+                if sets[0][1] == 100 { config += Data([253,248,248,0]) } // 4:2:0, 8 bit
                 description = atom("avc1", visual + atom("avcC", config))
             case "M4S2", "MP4V", "XVID", "DIVX", "DX50", "FMP4":
                 guard extra.count >= 5, extra.starts(with: [0,0,1,0xB0]),
@@ -437,6 +468,78 @@ enum ASFContainer {
                 default: throw Failure.unsupportedLayout
                 }
             }
+        }
+
+        // Only bounded prefixes of NAL units are needed. Reject longer
+        // variable-length codes instead of walking untrusted frame payloads.
+        private struct Bits {
+            var bytes = [UInt8]()
+            var offset = 0
+
+            init(_ unit: Data, skip: Int) {
+                var zeros = 0
+                for byte in unit.dropFirst(skip).prefix(32) {
+                    if zeros >= 2 && byte == 3 { zeros = 0; continue }
+                    bytes.append(byte)
+                    zeros = byte == 0 ? zeros + 1 : 0
+                }
+            }
+
+            mutating func bit() throws -> Int {
+                guard offset < bytes.count * 8 else { throw Failure.unsupportedLayout }
+                defer { offset += 1 }
+                return Int(bytes[offset / 8] >> (7 - offset % 8) & 1)
+            }
+
+            mutating func unsignedExpGolomb() throws -> Int {
+                var zeros = 0, value = 1
+                while try bit() == 0 {
+                    zeros += 1
+                    guard zeros <= 18 else { throw Failure.unsupportedLayout }
+                }
+                for _ in 0..<zeros { value = try value * 2 + bit() }
+                return value - 1
+            }
+        }
+
+        private func validateSequence(_ sps: Data) throws {
+            var bits = Bits(sps, skip: 4)
+            let profile = sps[1]
+            guard profile == 77 || profile == 100,
+                  try bits.unsignedExpGolomb() <= 31 else { throw Failure.unsupportedLayout }
+            if profile == 100 {
+                // Only 8-bit 4:2:0 without scaling matrices.
+                guard try bits.unsignedExpGolomb() == 1, try bits.unsignedExpGolomb() == 0,
+                      try bits.unsignedExpGolomb() == 0, try bits.bit() == 0,
+                      try bits.bit() == 0 else { throw Failure.unsupportedLayout }
+            }
+            guard try bits.unsignedExpGolomb() <= 12, try bits.unsignedExpGolomb() == 2,
+                  try bits.unsignedExpGolomb() <= 16, try bits.bit() == 0,
+                  try bits.unsignedExpGolomb() + 1 == (width + 15) / 16,
+                  try bits.unsignedExpGolomb() + 1 == (height + 15) / 16,
+                  try bits.bit() == 1 else { throw Failure.unsupportedLayout }
+        }
+
+        private func validatePicture(_ units: [Data]) throws {
+            var hasFirstSlice = false
+            for unit in units {
+                guard unit[0] & 0x80 == 0 else { throw Failure.invalid }
+                let type = Int(unit[0] & 31)
+                switch type {
+                case 7, 8:
+                    guard unit == avcParameters[type - 7] else { throw Failure.unsupportedLayout }
+                case 1, 5:
+                    var bits = Bits(unit, skip: 1)
+                    let first = try bits.unsignedExpGolomb()
+                    let slice = try bits.unsignedExpGolomb()
+                    guard [0,2,5,7].contains(slice), (first == 0) != hasFirstSlice,
+                          !sync || type == 5 else { throw Failure.unsupportedLayout }
+                    hasFirstSlice = true
+                case 6, 9, 12: break
+                default: throw Failure.unsupportedLayout
+                }
+            }
+            guard hasFirstSlice else { throw Failure.invalid }
         }
 
         /// Convert Annex B framing to length-prefixed AVC samples without decoding.
@@ -471,6 +574,7 @@ enum ASFContainer {
                 if sync { keys.append(chunks.count+1) }
                 if avc {
                     let units = try Self.units(buffer)
+                    if !avcParameters.isEmpty { try validatePicture(units) }
                     buffer.removeAll(keepingCapacity: true)
                     for unit in units {
                         buffer.append(words(unit.count))

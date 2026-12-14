@@ -1,15 +1,19 @@
-# Install VideoNest System 2.0.0
+# Install VideoNest System 2.1.0
 
 You need a Mac with Apple silicon and macOS 27 or later. No account, additional player or codec pack is required.
 
 **Before you start** — This build is locally signed and has not been notarized by Apple. macOS may block the first launch. Keep this guide open while installing.
 
+## Upgrading from 2.0.0
+
+Quit VideoNest System first. The version is part of the filename, so copying 2.1.0 may leave the old app in Applications. Once you have tested 2.1.0, you can move the older app to the Trash. Keep your local settings, ratings and library data in place.
+
 ## Copy the app
 
-1. Open **VideoNest-System-2.0.0-macOS-arm64.dmg** in Finder. If the disk window stays closed, select **VideoNest System 2.0.0** in the Finder sidebar.
+1. Open **VideoNest-System-2.1.0-macOS-arm64.dmg** in Finder. If the disk window stays closed, select **VideoNest System 2.1.0** in the Finder sidebar.
 2. Drag the VideoNest icon on the left onto the **Applications** folder on the right. Wait for the copy to finish. If asked to replace an app, check which version is already installed before proceeding.
-3. Click the eject button next to **VideoNest System 2.0.0** in the Finder sidebar.
-4. In Finder press **Shift-Command-A** to open Applications. Double-click **VideoNest System 2.0.0** there.
+3. Click the eject button next to **VideoNest System 2.1.0** in the Finder sidebar.
+4. In Finder press **Shift-Command-A** to open Applications. Double-click **VideoNest System 2.1.0** there.
 
 If you chose the app ZIP instead, double-click it in Finder, move the extracted app to Applications and continue at step 4. The source ZIP is for building the app yourself.
 
@@ -34,7 +38,7 @@ Download SHA256SUMS from the same trusted release. Run the following in Terminal
 
 ```sh
 cd ~/Downloads
-shasum -a 256 VideoNest-System-2.0.0-macOS-arm64.dmg
+shasum -a 256 VideoNest-System-2.1.0-macOS-arm64.dmg
 ```
 
 Compare the entire result with the matching line in SHA256SUMS. For the app ZIP, change the filename extension to .zip. Checksums help detect changes to a file. They cannot authenticate the publisher.

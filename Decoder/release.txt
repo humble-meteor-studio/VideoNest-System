@@ -1,0 +1,11 @@
+8.0.4-videonest-local
+LGPL version 2.1 or later
+decoder mpeg4
+decoder vp8
+decoder mp3float
+decoder opus
+decoder vorbis
+decoder pcm_s16le
+demuxer avi
+demuxer matroska,webm
+protocols none

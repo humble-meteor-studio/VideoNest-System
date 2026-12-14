@@ -33,9 +33,9 @@ import Foundation
         func chunk(_ id: String, _ bytes: Data) -> Data {
             Data(id.utf8) + le(bytes.count) + bytes + Data(count: bytes.count % 2)
         }
-        func track(_ id: String, _ format: Data) -> Data {
+        func track(_ id: String, _ format: Data, start: Int = 0) -> Data {
             var h = Data(id.utf8) + Data(count: 16)
-            h += le(1) + le(25) + le(0) + le(1) + Data(count: 12)
+            h += le(1) + le(25) + le(start) + le(1) + Data(count: 12)
             return chunk("LIST", Data("strl".utf8) + chunk("strh", h) + chunk("strf", format))
         }
         let header = chunk("avih", Data(count: 24) + le(2) + Data(count: 28))
@@ -46,6 +46,28 @@ import Foundation
         let mp3 = Data([255,251,148,0]) + Data(repeating: 97, count: 380)
         let source = directory.appendingPathComponent("source.avi")
         let destination = directory.appendingPathComponent("remux.mov")
+        var div3 = video
+        div3.replaceSubrange(16..<20, with: "DIV3".utf8)
+        for audioFirst in [false, true] {
+            for start in [0, 25] {
+                let v = track("vids", div3)
+                let a = track("auds", sound, start: start)
+                let streams = Data("hdrl".utf8) + header + (audioFirst ? a + v : v + a)
+                let bytes = chunk("RIFF", Data("AVI ".utf8) + chunk("LIST", streams))
+                try bytes.write(to: source)
+                let file = try FileHandle(forReadingFrom: source)
+                defer { try? file.close() }
+                do {
+                    _ = try await AVIContainer.virtualMovie(input: file.fileDescriptor, size: bytes.count)
+                    fatalError("Expected the header to select a route")
+                } catch AVIContainer.Failure.decoderRequired {
+                    precondition(start == 0)
+                } catch AVIContainer.Failure.trackOffset {
+                    precondition(start != 0)
+                }
+            }
+        }
+        print("PASS DivX 3 routing checks delayed audio in both stream orders")
         for truncated in [false, true] {
             var media = Data("movi".utf8) + chunk("01wb", mp3.prefix(3))
             media += chunk("00dc", Data([255,216,255,217]))
@@ -95,6 +117,64 @@ import Foundation
                 }
             }
         }
+        // A split MP3 frame before the first B picture must not hide the
+        // decoder route. A simple stream still needs the MP3 joining writer.
+        let tracks = Data("hdrl".utf8) + header + track("vids", xvid) + track("auds", sound)
+        let intra = Data([0,0,1,0xB6,0])
+        let reordered = Data([0,0,1,0xB6,128])
+        for picture in [intra, reordered, intra + reordered] {
+            var samples = Data("movi".utf8) + chunk("01wb", mp3.prefix(3))
+            samples += chunk("00dc", config + picture)
+            samples += chunk("01wb", mp3.dropFirst(3))
+            let movie = chunk("RIFF", Data("AVI ".utf8) + chunk("LIST", tracks) + chunk("LIST", samples))
+            try movie.write(to: source)
+            let file = try FileHandle(forReadingFrom: source)
+            defer { try? file.close() }
+            do {
+                _ = try await AVIContainer.virtualMovie(input: file.fileDescriptor, size: movie.count)
+                fatalError("Split MP3 unexpectedly took the virtual copy route")
+            } catch AVIContainer.Failure.legacyCodec { precondition(picture == intra) }
+              catch AVIContainer.Failure.packedOrReordered { precondition(picture != intra) }
+        }
+
+        // Every audio and video byte must belong to exactly one block,
+        // including short final blocks and fractional frame rates.
+        for rate in [0, 44100, 48000] {
+            let channels = rate == 0 ? 0 : 2
+            let probe = "720 480 30000 1001 1799 \(rate) \(channels) 60027"
+            let layout = try AVIMovieLayout(probe: Data(probe.utf8))
+            precondition(layout.maximumBlockBytes * layout.slotCount <= AVIMovieLayout.cacheBudget)
+            precondition(layout.maximumVideoBytes * layout.slotCount + layout.audioBudget <= AVIMovieLayout.cacheBudget)
+            precondition(layout.block(atSeconds: -1) == nil && layout.block(atSeconds: 100) == nil)
+            precondition(layout.block(atSeconds: .nan) == nil && layout.block(atSeconds: .infinity) == nil)
+            var cursor = Int64(layout.header.count)
+            var frame = 0
+            while let block = layout.block(at: cursor) {
+                precondition(block.startFrame == frame && block.offset == cursor)
+                let boundary = Double(frame) * 1001 / 30000
+                precondition(layout.block(atSeconds: boundary)?.offset == cursor)
+                let middle = (Double(frame) + 0.5) * 1001 / 30000
+                precondition(layout.block(atSeconds: middle)?.offset == cursor)
+                let tail = (Double(frame + block.count) - 0.5) * 1001 / 30000
+                precondition(layout.block(atSeconds: tail)?.offset == cursor)
+                precondition(block.videoBytes == block.count * 720 * 480 * 2)
+                let first = frame * 1001 * rate / 30000
+                frame += block.count
+                let last = frame * 1001 * rate / 30000
+                precondition(block.length - block.videoBytes == (last - first) * 2 * channels)
+                cursor += Int64(block.length)
+                precondition(layout.block(at: cursor - 1)?.offset == block.offset)
+            }
+            precondition(frame == 1799 && cursor == layout.length)
+        }
+        for invalid in ["", "721 480 25 1 5 0 0 200", "720 480 25 0 5 0 0 200",
+                        "720 480 25 1 5 0 2 200", "720 480 25 1 9999999999999 0 0 200"] {
+            do {
+                _ = try AVIMovieLayout(probe: Data(invalid.utf8))
+                fatalError("Invalid AVI layout accepted")
+            } catch is CocoaError {}
+        }
+        print("PASS packed and reordered AVI routing, split MP3 and fractional block boundaries")
         print("PASS MPEG-1, MP2/MP3, extended Xvid, 8-bit PCM, G.711, malformed frames and source preservation")
     }
 }

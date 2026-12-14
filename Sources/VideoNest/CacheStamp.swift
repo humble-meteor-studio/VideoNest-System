@@ -20,6 +20,10 @@ struct CacheStamp: Codable, Equatable, Sendable {
             guard let path else { return false }
             return fstatat(AT_FDCWD, path, &info, 0) == 0
         }) else { return nil }
+        self.init(info)
+    }
+
+    init(_ info: stat) {
         device = info.st_dev
         inode = info.st_ino
         size = info.st_size

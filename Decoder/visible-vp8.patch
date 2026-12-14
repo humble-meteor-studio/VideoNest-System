@@ -1,0 +1,19 @@
+VideoNest System release profile, Humble Meteor Studio, 2026-12-14.
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+Only accept VP8 streams that carry one display picture per frame.
+Reject invisible frames before decoding, including during stream discovery.
+Leave the local developer preview unchanged.
+
+--- a/libavcodec/vp8.c
++++ b/libavcodec/vp8.c
+@@ -740,5 +740,8 @@
+     s->keyframe  = !(buf[0] & 1);
+     s->profile   =  (buf[0]>>1) & 7;
+-    s->invisible = !(buf[0] & 0x10);
++    /* VideoNest, 2026-12-14: the release only accepts displayed VP8 frames. */
++    if (!(buf[0] & 0x10))
++        return AVERROR_INVALIDDATA;
++    s->invisible = 0;
+     header_size  = AV_RL24(buf) >> 5;
+     buf      += 3;

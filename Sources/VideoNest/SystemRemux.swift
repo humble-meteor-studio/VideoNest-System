@@ -12,7 +12,7 @@ enum SystemRemux {
         var errorDescription: String? {
             switch self {
             case .hevc: "This MKV contains HEVC (H.265) video. Try a compatible MP4 or MOV copy that macOS can play directly."
-            case .vp8: "VideoNest System cannot play VP8 video. Try a WebM file with VP9 video."
+            case .vp8: "This VP8 file cannot play. Use constant-rate video without hidden frames and Opus or Vorbis audio."
             case .audio(let name): "The \(name) audio track cannot play in this file. Try reviewing without sound, or use a copy with AAC audio in MP4."
             }
         }
@@ -189,7 +189,7 @@ private final class Matroska {
                         // A file can list audio first. Check video before suggesting silent review.
                         guard let video = tracks.first(where: { $0.type == 1 }) else { throw unsupported }
                         try video.configure()
-                        for track in tracks where track.type != 1 { try track.configure() }
+                        try configureAlternates()
                     case 0x1F43B675 where info && !tracks.isEmpty:
                         try cluster(field)
                         if !previewAttempted, let previewURL, let onPreview,
@@ -213,6 +213,24 @@ private final class Matroska {
             }
         }
         if let output { try finalize(output) }
+    }
+
+    // Keep original track IDs. An unsupported alternative may be skipped only
+    // when at least one audio track can actually be offered to the player.
+    private func configureAlternates() throws {
+        var firstFailure: SystemRemux.UnsupportedTrack?
+        for track in tracks where track.type != 1 {
+            do { try track.configure() }
+            catch let reason as SystemRemux.UnsupportedTrack {
+                guard track.type == 2, case .audio = reason else { throw reason }
+                omittedAudio.insert(track.id)
+                if firstFailure == nil { firstFailure = reason }
+            }
+        }
+        if let firstFailure {
+            tracks.removeAll { omittedAudio.contains($0.id) }
+            guard tracks.contains(where: { $0.type == 2 }) else { throw firstFailure }
+        }
     }
 
     // Snapshot only complete clusters, after a gap-free decode sequence and
@@ -332,7 +350,7 @@ private final class Matroska {
               !tracks.contains(where: { $0.id == t.id || ($0.type == 1 && t.type == 1) }),
               t.language.count == 3, t.language.allSatisfy({ (97...122).contains($0) }),
               t.delayNS <= 1_000_000_000 else { throw unsupported }
-        // Only a separate, explicitly requested silent review may omit audio.
+        // Only a separate, explicitly requested silent review may omit all audio.
         // Keep subtitle and video track numbers exactly as in the source.
         if videoOnly && t.type == 2 {
             omittedAudio.insert(t.id)
@@ -416,7 +434,7 @@ private final class Matroska {
             track.textEnd = time + duration
         } else {
             let composition = try track.check(data, time: time, key: header[3] & 128 != 0)
-            if let duration {
+            if let duration, track.codec != "A_FLAC" {
                 guard (1...((track.step * 1000 + track.scale - 1) / track.scale)).contains(duration) else { throw unsupported }
                 track.trim = max(0, track.step - duration * track.scale / 1000)
             }
@@ -533,7 +551,34 @@ private final class Track {
         case (2, "A_DTS"): throw SystemRemux.UnsupportedTrack.audio("DTS")
         case (2, "A_TRUEHD"): throw SystemRemux.UnsupportedTrack.audio("Dolby TrueHD")
         case (2, "A_VORBIS"): throw SystemRemux.UnsupportedTrack.audio("Vorbis")
-        case (2, "A_FLAC"): throw SystemRemux.UnsupportedTrack.audio("FLAC")
+        case (2, "A_FLAC"):
+            // Matroska CodecPrivate contains the FLAC signature and STREAMINFO.
+            // Accept fixed-block streams only. The last frame may be shorter.
+            guard extra.count >= 42, extra.starts(with: ascii("fLaC")),
+                  extra[4] & 127 == 0, extra[5...7].elementsEqual([0, 0, 34]),
+                  delayNS == 0, [1, 2, 6].contains(channels) else {
+                throw SystemRemux.UnsupportedTrack.audio("FLAC")
+            }
+            if extra[4] == 0 {
+                // Some muxers add a single Vorbis comment with a 5.1 layout.
+                // dfLa needs only STREAMINFO. Do not lose a nonstandard mapping.
+                guard extra.count >= 46, extra[42] == 132,
+                      extra[43...45].reduce(0, { $0 << 8 | Int($1) }) == extra.count - 46,
+                      Self.standardFLACComments(extra, channels: channels) else {
+                    throw SystemRemux.UnsupportedTrack.audio("FLAC")
+                }
+                extra.count = 42
+                extra[4] = 128
+            } else if extra.count != 42 { throw SystemRemux.UnsupportedTrack.audio("FLAC") }
+            let minimum = Int(extra[8]) << 8 | Int(extra[9])
+            let maximum = Int(extra[10]) << 8 | Int(extra[11])
+            let format = extra[18...21].reduce(0) { $0 << 8 | Int($1) }
+            guard minimum == maximum, (16...16384).contains(maximum),
+                  format >> 12 == scale, ((format >> 9) & 7) + 1 == channels,
+                  [16, 24].contains(((format >> 4) & 31) + 1) else {
+                throw SystemRemux.UnsupportedTrack.audio("FLAC")
+            }
+            step = maximum
         case (1, "V_MPEG4/ISO/AVC"), (1, "V_AV1"), (1, "V_VP9"):
             guard (1...8192).contains(width), (1...8192).contains(height),
                   (5_000_000...1_000_000_000).contains(frameNS), delayNS == 0 else { throw unsupported }
@@ -632,7 +677,12 @@ private final class Track {
                 guard data[0] & 3 == 0, samples.isEmpty || step == frames else { throw unsupported }
                 step = frames
             }
-            if codec == "A_MPEG/L3" {
+            if codec == "A_FLAC" {
+                let frames = try flacBlockSize(data)
+                guard frames > 0, frames <= step else { throw unsupported }
+                // trim also prevents a later packet following a short frame.
+                trim = step - frames
+            } else if codec == "A_MPEG/L3" {
                 // A Matroska packet must contain exactly one MPEG-1 Layer III frame.
                 guard data.count > 4, data[0] == 255, data[1] & 254 == 250,
                       [44100, 48000, 32000, 0][Int(data[2] >> 2 & 3)] == scale,
@@ -654,6 +704,51 @@ private final class Track {
                       data[5] >> 3 == 16 else { throw unsupported }
             }
             return 0
+        }
+    }
+
+    private static func standardFLACComments(_ data: Data, channels: Int) -> Bool {
+        var index = 46
+        func number() -> Int? {
+            guard index + 4 <= data.count else { return nil }
+            defer { index += 4 }
+            return data[index..<(index + 4)].reversed().reduce(0) { $0 << 8 | Int($1) }
+        }
+        guard let vendor = number() else { return false }
+        index += vendor
+        guard let count = number(), count <= 128 else { return false }
+        let label = "WAVEFORMATEXTENSIBLE_CHANNEL_MASK="
+        for _ in 0..<count {
+            guard let size = number(), index + size <= data.count else { return false }
+            let value = String(decoding: data[index..<(index + size)], as: UTF8.self).uppercased()
+            if value.hasPrefix(label) {
+                let mask = value.dropFirst(label.count)
+                guard mask.hasPrefix("0X"), Int(mask.dropFirst(2), radix: 16) ==
+                        (channels == 6 ? 63 : channels == 2 ? 3 : 4) else { return false }
+            }
+            index += size
+        }
+        return index == data.count
+    }
+
+    // RFC 9639 §9.1. Use the actual frame header for the final block instead
+    // of rounding its Matroska timestamp to the nearest millisecond.
+    private func flacBlockSize(_ data: Data) throws -> Int {
+        guard data.count >= 8, data[0] == 255, data[1] == 248, data[3] & 1 == 0 else { throw unsupported }
+        let assignment = Int(data[3] >> 4)
+        guard assignment + 1 == channels || (channels == 2 && (8...10).contains(assignment)) else { throw unsupported }
+        let code = Int(data[2] >> 4)
+        switch code {
+        case 1: return 192
+        case 2...5: return 144 << code
+        case 6, 7:
+            let prefix = (~data[4]).leadingZeroBitCount
+            let offset = 4 + max(1, prefix)
+            guard prefix != 1, prefix <= 6, data.count >= offset + (code == 6 ? 4 : 5) else { throw unsupported }
+            if code == 6 { return Int(data[offset]) + 1 }
+            return (Int(data[offset]) << 8 | Int(data[offset + 1])) + 1
+        case 8...15: return 1 << code
+        default: throw unsupported
         }
     }
 
@@ -679,6 +774,9 @@ private final class Track {
         // A nonnegative ctts plus a matching edit handles AVC B frames.
         mediaTime = type == 1 ? -earliestOffset : delay
         let played = length - delay - trim - (overlap?.skipped ?? 0)
+        // A short FLAC packet actually contains fewer decoded samples.
+        // Other codecs use trim as an edit over a full-sized final packet.
+        if codec == "A_FLAC" { length -= trim }
         duration = start + (played * 1000 + scale / 2) / scale
     }
 
@@ -702,6 +800,8 @@ private final class Track {
         }
         let fields = common + words(0, 0, channels << 16 | 16, 0, scale << 16)
         switch codec {
+        case "A_FLAC":
+            return box("fLaC", fields + box("dfLa", u32(0) + extra.dropFirst(4)))
         case "A_OPUS":
             let config = Data([0, extra[9], extra[11], extra[10], extra[15], extra[14], extra[13],
                                extra[12], extra[17], extra[16], 0])
@@ -746,6 +846,9 @@ private final class Track {
         let wide = (samples.last?.offset ?? 0) > Int(UInt32.max)
         var table = try box("stsd", words(0, 1) + descriptionAtom())
         var times = type == 17 ? words(0, count) : words(0, 1, count, step)
+        if codec == "A_FLAC", trim > 0 {
+            times = count == 1 ? words(0, 1, 1, step - trim) : words(0, 2, count - 1, step, 1, step - trim)
+        }
         if pending != 0 { times = words(0, 2, count - 1, step, 1, 2 * step) }
         var sizes = words(0, 0, count), positions = words(0, count)
         sizes.reserveCapacity(12 + 4 * count)

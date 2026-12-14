@@ -98,7 +98,7 @@ struct PlayerView: View {
                     ProgressView("Opening file…").padding(20)
                 case .converting:
                     VStack(spacing: 14) {
-                        ProgressView("Repackaging tracks…")
+                        ProgressView("Preparing playback…")
                         Button("Cancel", action: playback.cancelPreparation).buttonStyle(.bordered)
                     }.padding(20)
                 case .cancelled:

@@ -20,13 +20,14 @@ final class PlaybackCoordinator: ObservableObject {
         case empty, loading, converting, cancelled, ready, failed(String)
     }
 
-    enum ItemSource: Sendable {
-        case original, repackaged
+    enum ItemSource: Equatable, Sendable {
+        case original, repackaged, decoded(ContainerRoute)
 
         var label: String {
             switch self {
             case .original: "Direct from original file"
             case .repackaged: "Remuxed without re-encoding"
+            case .decoded(let route): "Built-in \(route.decoderName) decoder"
             }
         }
     }
@@ -52,6 +53,8 @@ final class PlaybackCoordinator: ObservableObject {
     private var statusObservation: NSKeyValueObservation?
     private var failureObservation: AnyCancellable?
     private var endObservation: AnyCancellable?
+    private var rateObservation: AnyCancellable?
+    private var requestedRate: Float?
     private var reachedEndTime: CMTime?
     @Published private(set) var canReviewWithoutAudio = false
     @Published private(set) var reviewingWithoutAudio = false
@@ -60,8 +63,11 @@ final class PlaybackCoordinator: ObservableObject {
     private(set) var capturedFrame: (time: CMTime, image: CIImage, presentationTime: CMTime?)?
     private var stepTrack: AVAssetTrack?
     private var skipTarget: CMTime?
-    private var mpegPreroll = false
+    private var skipTask: Task<Void, Never>?
+    private var skipReadAhead: SkipReadAhead?
+    private var mpegSkip: MPEGSkip?
     private var videoTimeObserver: Any?
+    private var warmedAt: Double?
     private var mediaProbe: Task<MediaInfo?, Never>?
 
     init() {
@@ -112,19 +118,22 @@ final class PlaybackCoordinator: ObservableObject {
             stepTrack = video
             if source == .original, let format {
                 let codec = CMFormatDescriptionGetMediaSubType(format)
-                mpegPreroll = codec == kCMVideoCodecType_MPEG1Video || codec == kCMVideoCodecType_MPEG2Video
+                if codec == kCMVideoCodecType_MPEG1Video || codec == kCMVideoCodecType_MPEG2Video {
+                    mpegSkip = MPEGSkip(item: item)
+                }
             }
         }
         guard player.currentItem === item else { return }
         await audioTracks.configure(for: item)
         guard player.currentItem === item else { return }
-        await subtitles.configureNativeTracks(for: item, repackaged: source == .repackaged)
+        await subtitles.configureNativeTracks(for: item, repackaged: source != .original)
     }
 
     func togglePlaying() {
         guard phase == .ready, let item = player.currentItem else { return }
         if player.timeControlStatus == .paused {
             if isAtEnd(item) {
+                resetSkips()
                 let start = item.seekableTimeRanges.first?.timeRangeValue.start ?? .zero
                 reachedEndTime = nil
                 player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -150,7 +159,7 @@ final class PlaybackCoordinator: ObservableObject {
     func stepFrame(_ offset: Int, whileHeld: (() -> Bool)? = nil) {
         guard canStepFrame(offset), let item = player.currentItem else { return }
         if whileHeld?() != false {
-            skipTarget = nil
+            resetSkips()
             // The system can round up to the next frame before stepping when
             // the pause falls between samples (e.g. audio starts 43 ms early).
             if let cursor = stepTrack?.makeSampleCursor(presentationTimeStamp: item.currentTime()),
@@ -163,51 +172,52 @@ final class PlaybackCoordinator: ObservableObject {
         }
     }
 
+    private func resetSkips() {
+        skipTask?.cancel()
+        skipTask = nil
+        skipTarget = nil
+    }
+
     func skip(_ seconds: Double) {
         guard phase == .ready, player.timeControlStatus != .paused, let item = player.currentItem else { return }
         let time = (skipTarget ?? item.currentTime()).seconds
-        guard time.isFinite else { return }
+        guard time.isFinite, seconds.isFinite, (time + seconds).isFinite else { return }
         let ranges = item.seekableTimeRanges.map(\.timeRangeValue)
         let lower = ranges.first?.start.seconds ?? 0
         let upper = ranges.last?.end.seconds ?? item.duration.seconds
         guard lower.isFinite, upper.isFinite, upper >= lower else { return }
+        // A reversal can revisit the same destination. The task, not just
+        // its target time, must still be current after every suspension.
+        skipTask?.cancel()
         // Preserve skips beyond the opening section until the complete item is ready.
         if preparing, time + seconds >= upper {
             skipTarget = CMTime(seconds: time + seconds, preferredTimescale: 60_000)
             return
         }
         let target = CMTime(seconds: min(upper, max(lower, time + seconds)), preferredTimescale: 60_000)
+        let superseding = skipTarget != nil
         skipTarget = target
-        // Some MPEG-1/2 streams advance the clock but return no pictures
-        // after a backward jump into a GOP. Prime the decoder from an earlier
-        // sample, then request the exact time. Never walk the entire track.
-        if mpegPreroll, target < item.currentTime(), target.seconds > lower,
-           let cursor = stepTrack?.makeSampleCursor(presentationTimeStamp: target) {
-            for _ in 0..<48 {
-                if cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue ||
-                    cursor.stepInPresentationOrder(byCount: -1) != -1 { break }
+        // Accumulate every key immediately but submit just the final seek
+        // from a batch of input events. No timer delays a single key.
+        skipTask = Task { @MainActor [weak self, weak item] in
+            guard !Task.isCancelled, let self, let item, player.currentItem === item else { return }
+            let decoded = localMovie?.usesCompatibilityDecoder == true
+            if superseding || decoded { item.cancelPendingSeeks() }
+            skipReadAhead?.didSkip(forward: seconds > 0)
+            if decoded {
+                warmedAt = nil
+                localMovie?.prioritizeSkip(to: target.seconds, forward: seconds > 0)
             }
-            let start = cursor.presentationTimeStamp
-            if start.isNumeric, start.seconds >= lower, start < target {
-                item.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak item] finished in
-                    Task { @MainActor in
-                        guard let self, let item, self.player.currentItem === item, self.skipTarget == target else { return }
-                        guard finished else { self.skipTarget = nil; return }
-                        self.finishSkip(to: target, in: item)
-                    }
+            if let mpegSkip, let track = stepTrack, target < item.currentTime(), target.seconds > lower {
+                await mpegSkip.seek(to: target, lower: lower, in: item, track: track, player: player) {
+                    self.skipTarget = $0
                 }
-                return
+            } else {
+                _ = await item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
             }
-        }
-        finishSkip(to: target, in: item)
-    }
-
-    private func finishSkip(to target: CMTime, in item: AVPlayerItem) {
-        item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak item] _ in
-            Task { @MainActor in
-                guard let self, self.player.currentItem === item, self.skipTarget == target else { return }
-                self.skipTarget = nil
-            }
+            guard !Task.isCancelled, player.currentItem === item else { return }
+            skipTarget = nil
+            skipTask = nil
         }
     }
 
@@ -269,11 +279,16 @@ final class PlaybackCoordinator: ObservableObject {
         subtitles.clearItem()
         capturedFrame = nil
         stepTrack = nil
-        mpegPreroll = false
-        skipTarget = nil
+        mpegSkip = nil
+        warmedAt = nil
+        resetSkips()
+        skipReadAhead?.cancel()
+        skipReadAhead = nil
         statusObservation = nil
         failureObservation = nil
         endObservation = nil
+        rateObservation = nil
+        requestedRate = nil
         reachedEndTime = nil
         if let videoTimeObserver { player.removeTimeObserver(videoTimeObserver); self.videoTimeObserver = nil }
         player.pause()
@@ -317,8 +332,24 @@ final class PlaybackCoordinator: ObservableObject {
                 await play(asset, originalURL: url, source: .original)
             } catch {
                 guard !Task.isCancelled, sourceUnchanged(url) else { return }
+                guard Self.compatibilityFailure(error) else {
+                    phase = .failed(PlaybackError.unavailable.localizedDescription)
+                    return
+                }
                 await tryRepackaging(url)
             }
+        }
+    }
+
+    /// Access failures and cancellation cannot be fixed by changing the codec.
+    static func compatibilityFailure(_ error: Error) -> Bool {
+        if case PlaybackError.unsupported = error { return true }
+        guard let av = error as? AVError else { return false }
+        switch av.code {
+        case .fileFormatNotRecognized, .fileFailedToParse, .invalidSourceMedia,
+             .decoderNotFound, .operationNotSupportedForAsset, .decodeFailed:
+            return true
+        default: return false
         }
     }
 
@@ -329,7 +360,7 @@ final class PlaybackCoordinator: ObservableObject {
         loadTask = Task { await tryRepackaging(url, videoOnly: true) }
     }
 
-    private func tryRepackaging(_ url: URL, videoOnly: Bool = false) async {
+    private func tryRepackaging(_ url: URL, videoOnly: Bool = false, handoff: Handoff? = nil) async {
         guard !Task.isCancelled else { return }
         guard !MediaQueue.isAudio(url) else {
             phase = .failed(PlaybackError.unsupportedAudio.localizedDescription)
@@ -344,56 +375,75 @@ final class PlaybackCoordinator: ObservableObject {
             phase = .converting
             if let stamp = sourceStamp {
                 do {
-                    if let movie = try await LocalMovie.open(url, stamp: stamp, route: route, videoOnly: videoOnly) {
-                        try Task.checkCancellation()
-                        guard sourceUnchanged(url) else { return }
-                        localMovie = movie
-                        let asset = try await SystemPlaybackEngine.validate(movie.asset, audioOnly: false)
-                        try Task.checkCancellation()
-                        guard sourceUnchanged(url) else { return }
-                        preparing = false
-                        reviewingWithoutAudio = videoOnly
-                        let kind = ItemSource.repackaged
-                        routeReason = videoOnly ? "Video-only review · audio omitted by request" :
-                            "On-demand playback from the original tracks"
-                        phase = .loading
-                        await play(asset, originalURL: url, source: kind)
-                        return
-                    }
+                    let movie = try await LocalMovie.open(url, stamp: stamp, route: route, videoOnly: videoOnly)
+                    try Task.checkCancellation()
+                    guard sourceUnchanged(url) else { return }
+                    localMovie = movie
+                    let asset = try await SystemPlaybackEngine.validate(movie.asset, audioOnly: false)
+                    try Task.checkCancellation()
+                    guard sourceUnchanged(url) else { return }
+                    preparing = false
+                    reviewingWithoutAudio = videoOnly
+                    let kind = movie.decoderRoute.map(ItemSource.decoded) ?? .repackaged
+                    routeReason = videoOnly ? "Video-only review · audio omitted by request" :
+                        movie.decoderRoute.map { "On-demand " + $0.decoderName + " decoding" } ??
+                        "On-demand playback from the original tracks"
+                    phase = .loading
+                    await play(asset, originalURL: url, source: kind, handoff: handoff)
+                    return
                 } catch {
                     guard !Task.isCancelled, sourceUnchanged(url) else { return }
+                    let usedDecoder = localMovie?.decoderRoute != nil
                     localMovie?.close()
                     localMovie = nil
-                    // Both Matroska paths use the same track policy. Retrying a
-                    // rejected codec would create a temporary copy for no benefit.
-                    if error is SystemRemux.UnsupportedTrack { throw error }
-                    // Layouts requiring payload conversion retain the copy path.
+                    // A decoder failure is terminal. Only layouts supported by
+                    // the sequential writer may proceed to a temporary copy.
+                    if usedDecoder || route.permitsDecoder(after: error) { throw error }
+                    switch error {
+                    case AVIContainer.Failure.unsupported, AVIContainer.Failure.legacyCodec,
+                         ASFContainer.Failure.unsupportedLayout:
+                        break
+                    default:
+                        guard Self.compatibilityFailure(error) else { throw error }
+                    }
                 }
             }
             let copy = try PlaybackCopy(route: route)
             playbackCopy = copy
             let source = try await route.prepare(url, copy: copy, videoOnly: videoOnly) { [weak self] kind in
+                guard handoff == nil else { return }
                 await self?.startPreview(copy, original: url, source: kind, videoOnly: videoOnly)
             }
             try Task.checkCancellation()
             let asset = try await SystemPlaybackEngine.playableAsset(copy.url, audioOnly: false)
             try Task.checkCancellation()
             guard playbackCopy === copy, sourceUnchanged(url) else { return }
-            await finishCopy(asset, original: url, source: source, videoOnly: videoOnly)
+            await finishCopy(asset, original: url, source: source, videoOnly: videoOnly, handoff: handoff)
         } catch {
             guard !Task.isCancelled, sourceUnchanged(url) else { return }
             cancelPreviewLoad()
             clearPlayer()
             playbackCopy = nil
-            preparing = false
             reviewingWithoutAudio = false
             routeReason = nil
+            let audioFailure: Bool
             switch error {
             case ASFContainer.Failure.unsupportedAudio, SystemRemux.UnsupportedTrack.audio(_):
-                canReviewWithoutAudio = !videoOnly
+                audioFailure = !videoOnly
             default:
-                canReviewWithoutAudio = false
+                audioFailure = false
             }
+            if audioFailure {
+                let playable = await checkSilentPicture(url, asf: error is ASFContainer.Failure)
+                guard !Task.isCancelled, sourceUnchanged(url) else { return }
+                canReviewWithoutAudio = playable
+                if !playable {
+                    preparing = false
+                    phase = .failed("The audio is unsupported and the picture could not be opened separately. Try an MP4 copy with H.264 video and AAC audio.")
+                    return
+                }
+            }
+            preparing = false
             if let failure = error as? CocoaError, failure.code == .fileWriteOutOfSpace {
                 phase = .failed("There is not enough space for a temporary playback copy. Free some disk space and reopen the file.")
             } else if videoOnly {
@@ -402,6 +452,37 @@ final class PlaybackCoordinator: ObservableObject {
                 phase = .failed((error as? LocalizedError)?.errorDescription ?? PlaybackError.unsupported.localizedDescription)
             }
         }
+    }
+
+    /// Never offer silent review for an audio error alone. Verify an actual
+    /// picture first, without starting playback or generating a complete copy.
+    private func checkSilentPicture(_ url: URL, asf: Bool) async -> Bool {
+        guard let sourceStamp, !Task.isCancelled else { return false }
+        do {
+            let movie: LocalMovie?
+            let prefix: PlaybackCopy?
+            let asset: AVURLAsset
+            if asf {
+                // ASF AVC needs length-prefixed samples. Reuse its writer for
+                // the first complete picture, limiting input to 8 MiB.
+                let copy = try PlaybackCopy(route: .asf)
+                try await ASFContainer.copy(url, to: copy.url, videoOnly: true, firstPictureOnly: true)
+                asset = try await SystemPlaybackEngine.playableAsset(copy.url, audioOnly: false)
+                prefix = copy
+                movie = nil
+            } else {
+                let input = try await LocalMovie.open(url, stamp: sourceStamp, route: .matroska, videoOnly: true)
+                asset = try await SystemPlaybackEngine.validate(input.asset, audioOnly: false)
+                prefix = nil
+                movie = input
+            }
+            defer { movie?.close(); withExtendedLifetime(prefix) {} }
+            try Task.checkCancellation()
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.maximumSize = CGSize(width: 160, height: 90)
+            _ = try await generator.image(at: .zero)
+            return !Task.isCancelled
+        } catch { return false }
     }
 
     private func startPreview(_ copy: PlaybackCopy, original: URL, source: ItemSource, videoOnly: Bool) {
@@ -429,9 +510,9 @@ final class PlaybackCoordinator: ObservableObject {
         let rate: Float
     }
 
-    private func finishCopy(_ asset: AVURLAsset, original: URL, source: ItemSource, videoOnly: Bool) async {
+    private func finishCopy(_ asset: AVURLAsset, original: URL, source: ItemSource, videoOnly: Bool, handoff: Handoff?) async {
         cancelPreviewLoad()
-        var handoff: Handoff?
+        var handoff = handoff
         if let preview = player.currentItem {
             if phase == .ready {
                 let position = skipTarget ?? preview.currentTime()
@@ -487,7 +568,9 @@ final class PlaybackCoordinator: ObservableObject {
         guard !Task.isCancelled, currentURL == originalURL, sourceUnchanged(originalURL) else { return }
         itemSource = source
         let item = AVPlayerItem(asset: selected)
-        if localMovie != nil { item.preferredForwardBufferDuration = 1.0 }
+        if let localMovie {
+            item.preferredForwardBufferDuration = localMovie.usesCompatibilityDecoder ? 0.15 : 1.0
+        }
         endObservation = NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
             .sink { @Sendable [weak self, weak item] _ in
                 guard let item else { return }
@@ -498,12 +581,28 @@ final class PlaybackCoordinator: ObservableObject {
                 }
             }
         failureObservation = NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
-            .sink { @Sendable [weak self, weak item] _ in
+            .sink { @Sendable [weak self, weak item] notification in
+                let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
                 Task { @MainActor in
                     guard let self, let item else { return }
-                    self.handleFailure(item, originalURL: originalURL, source: source)
+                    self.handleFailure(item, originalURL: originalURL, source: source, error: error ?? item.error)
                 }
             }
+        if source == .original {
+            // An item failure can halt AVPlayer before it sends its failure
+            // notification. Retain the requested rate, including an explicit pause.
+            let rateReasonKey = AVPlayer.rateDidChangeReasonKey
+            rateObservation = NotificationCenter.default.publisher(for: AVPlayer.rateDidChangeNotification, object: player)
+                .sink { @Sendable [weak self, weak item] note in
+                    guard let reason = note.userInfo?[rateReasonKey] as? AVPlayer.RateDidChangeReason,
+                          reason == .setRateCalled, let player = note.object as? AVPlayer else { return }
+                    let rate = player.rate
+                    Task { @MainActor in
+                        guard let self, let item, self.player.currentItem === item else { return }
+                        self.requestedRate = rate
+                    }
+                }
+        }
         statusObservation = item.observe(\.status, options: [.new]) { @Sendable [weak self] item, _ in
             Task { @MainActor in
                 guard let self, self.player.currentItem === item else { return }
@@ -532,25 +631,39 @@ final class PlaybackCoordinator: ObservableObject {
                         self.player.play()
                     }
                 case .failed:
-                    self.handleFailure(item, originalURL: originalURL, source: source)
+                    self.handleFailure(item, originalURL: originalURL, source: source, error: item.error)
                 default: break
                 }
             }
         }
         let isVideo = !MediaQueue.isAudio(originalURL)
+        if source == .original, isVideo, appliedDelayMS == 0, let stamp = sourceStamp {
+            skipReadAhead = SkipReadAhead(asset: asset, stamp: stamp)
+        }
         player.replaceCurrentItem(with: item)
         if isVideo {
             videoTimeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self, weak item] _ in
                 MainActor.assumeIsolated {
                     guard let self, let item, self.player.currentItem === item else { return }
                     self.subtitles.refresh()
+                    guard self.skipTarget == nil, self.player.timeControlStatus == .playing else { return }
+                    if let movie = self.localMovie, movie.usesCompatibilityDecoder {
+                        let time = item.currentTime().seconds
+                        if time.isFinite, self.warmedAt.map({ abs(time - $0) >= 0.5 }) ?? true {
+                            self.warmedAt = time
+                            movie.warmSkips(from: time, interval: Double(PlayerPreferences.skipSeconds))
+                        }
+                    } else if let hints = self.skipReadAhead, hints.isPredicting {
+                        hints.warm(at: item.currentTime().seconds, duration: item.duration.seconds,
+                                   interval: Double(PlayerPreferences.skipSeconds))
+                    }
                 }
             }
             subtitles.observeTimeJumps(of: item)
         }
     }
 
-    private func handleFailure(_ item: AVPlayerItem, originalURL: URL, source: ItemSource) {
+    private func handleFailure(_ item: AVPlayerItem, originalURL: URL, source: ItemSource, error: Error?) {
         guard player.currentItem === item, sourceUnchanged(originalURL) else { return }
         if preparing, source != .original {
             // A prefix that the system cannot display must not cancel the full copy.
@@ -558,11 +671,20 @@ final class PlaybackCoordinator: ObservableObject {
             phase = .converting
             return
         }
+        let position = skipTarget ?? item.currentTime()
+        let handoff = phase == .ready && position.isNumeric ?
+            Handoff(time: position, rate: requestedRate ?? player.rate) : nil
         stop()
-        if source == .original {
-            loadTask = Task { await tryRepackaging(originalURL) }
-        } else {
+        // Only an original item can enter this branch. Removing its observers
+        // and checking item identity also coalesces status + notification failures.
+        guard source == .original, let error, Self.compatibilityFailure(error) else {
             phase = .failed(PlaybackError.unsupported.localizedDescription)
+            return
         }
+        mediaProbe?.cancel()
+        mediaProbe = nil
+        mediaInfo = nil
+        phase = .loading
+        loadTask = Task { await tryRepackaging(originalURL, handoff: handoff) }
     }
 }

@@ -1,6 +1,21 @@
 # VideoNest System media support
 
-For the most predictable playback, choose **MP4 with H.264 video and AAC audio**. VideoNest plays local files on Apple silicon with macOS 27 or later. It uses the decoders available on your Mac. A file extension identifies a container, and the tracks inside determine whether it plays.
+For the most predictable playback, choose **MP4 with H.264 video and AAC audio**. VideoNest plays local files on Apple silicon with macOS 27 or later. It uses macOS playback first and includes a limited compatibility decoder. A file extension identifies a container, and the tracks inside determine whether it plays.
+
+## New in 2.1.0
+
+| Container | Video and sound | Limits |
+| --- | --- | --- |
+| AVI | Selected Xvid and DivX MPEG-4 Part 2 files with packed or reordered pictures, including B pictures. MP3, 16-bit PCM or no audio. | Indexed, constant frame rate, no delayed audio. DivX 3 and WMA are outside the release profile. |
+| WebM and MKV | VP8 with Opus, Vorbis or no audio. VP9 profile 0 with Opus uses the system decoder. | The VP8 decoder accepts visible pictures only. A hidden reference frame can stop playback. VP9 with Vorbis may offer silent review. |
+| MKV | H.264 with supported FLAC audio. | See the FLAC limits below. |
+| ASF and WMV | Selected Motion JPEG, MPEG-4 Part 2 and H.264 files with compatible audio. | The WMV extension alone does not establish support. Windows Media Video 1, 2 and 3 and WMA audio are not decoded by the release. |
+
+The built-in decoder accepts one video track and at most one mono or stereo audio track. It reads short blocks on demand. A full track list, unusual start offsets, variable frame rates, missing indexes or gaps can prevent playback. Enable **Allow Compatibility Playback** for these paths. A failed fallback cannot restart indefinitely.
+
+The decoder keeps the current file open, reads audio and video independently and prepares likely skips using your chosen interval. A distant keyframe or incomplete index can still slow down a jump.
+
+MKV with FLAC uses macOS to decode the original audio packets. Tested layouts include mono, stereo, 24-bit stereo and standard six-channel 5.1. The reader accepts fixed-block audio up to 48 kHz, with a shorter final packet where present. It can skip an unsupported DTS or TrueHD track if another track can play. If no audio track can play, **Review Without Audio** may be available for compatible video.
 
 ## Supported combinations
 
@@ -28,7 +43,13 @@ These specific combinations passed tests with moving pictures, an enabled audio 
 | MPG / MPEG | MPEG-1 or MPEG-2 video with MPEG-1 Layer II audio (MP2) | System player |
 | TS / MTS / M2TS | H.264 with AC-3, H.264 with properly identified AAC in the tested streams | System player |
 
-MPEG files up to 64 MiB use precise timing when available. Larger files use standard macOS timing to avoid an up-front scan. MPEG-1/2 backward jumps can start decoding at an earlier sample before seeking to the requested time. Incomplete recordings may have no usable seek index. AAC marked as a private stream in M2TS may play without sound.
+MPEG files up to 64 MiB use precise timing when available. Larger files use standard macOS timing to avoid an up-front scan. For MPEG-1/2 video, a backward skip normally goes straight to the requested time. Near the start of the stream, or if an earlier skip stalled, VideoNest first decodes from an earlier sample. If a seek advances the clock without delivering a picture, the player can retry once. A new skip, a frame step or a file change cancels pending recovery. Incomplete recordings may have no usable seek index. AAC marked as a private stream in M2TS may play without sound.
+
+## Skipping during playback
+
+VideoNest adds each key press to the pending destination, using the interval in Settings. If several presses arrive together, the latest destination takes priority. Paused arrow keys still step through individual frames.
+
+After a skip in a directly played local video larger than 64 MiB, VideoNest may ask macOS to cache a small region near the next likely destination. This uses the last direction and the interval in Settings. It can use an existing sample index or estimate the byte position in an MPEG stream. The estimate affects only the file cache. The player still seeks to the requested time. Storage speed, keyframe spacing and file structure affect the result.
 
 ## Other combinations and limits
 
@@ -36,9 +57,15 @@ Keep **Allow Compatibility Playback** enabled for the following files. Repackagi
 
 | File | Examples that played | Limits |
 | --- | --- | --- |
-| MKV / WebM | AV1 on compatible Macs, selected MKV files with AC-3 or E-AC-3 5.1 | VP8, Vorbis in WebM and FLAC in MKV are outside the verified profiles. Attachments and chapter navigation are skipped. |
-| AVI | Motion JPEG or Baseline H.264 with PCM, MPEG-4 Part 2 with PCM, selected G.711, MP2 or MP3 audio, MPEG-1 with MP2 | MPEG-1 requires independently seekable I pictures and whole MP2 frames. Selected Xvid or DivX streams with only I and P pictures work. Packed or reordered B pictures remain unsupported. |
-| ASF and WMV containers | Motion JPEG, Baseline H.264 or simple MPEG-4 video with compatible audio | Selected PCM, MP2, MP3, A-law and μ-law streams work. WMV1, WMV2, WMV3, VC-1 and WMA codecs remain unsupported. |
+| MKV / WebM | AV1 on compatible Macs, selected MKV files with AC-3 or E-AC-3 5.1 | VP8 and Vorbis require a combination listed above. Attachments and chapter navigation are skipped. |
+| AVI | Motion JPEG or Baseline H.264 with PCM, MPEG-4 Part 2 with PCM, selected G.711, MP2 or MP3 audio, MPEG-1 with MP2 | MPEG-1 requires independently seekable I pictures and whole MP2 frames. Selected Xvid and DivX files with I and P pictures use macOS. A separate decoder handles selected packed or reordered B pictures with MP3, 16-bit PCM or no audio. |
+| ASF and WMV containers | Motion JPEG, selected H.264 or simple MPEG-4 video with compatible audio | Selected PCM (including 24-bit little-endian mono and stereo), MP2, MP3, A-law and μ-law streams work. H.264 with WMA may offer silent review only. |
+
+H.264 in ASF accepts Baseline and selected progressive 8-bit Main or High profile files with picture order count type 2 and no B pictures. Other H.264 layouts may be rejected.
+
+### Xvid and DivX in AVI
+
+The built-in decoder targets indexed, constant-frame-rate MPEG-4 Part 2 video with one optional mono or stereo MP3 or 16-bit PCM track and no start offset. It decodes short sections on demand. The original file stays unchanged. Limits include 64 GiB, six hours, two million frames and even widths up to 4096 pixels at up to 2160 lines. Some AVI files without a final index can still seek. A damaged index, variable timing, extra tracks, other audio formats or unsupported DivX variants may prevent playback. Playback support does not guarantee Finder or sidebar thumbnails.
 
 ## Tracks and subtitles
 
@@ -46,8 +73,8 @@ Choose among available audio tracks and compatible embedded text subtitles. For 
 
 ## Unsupported formats and features
 
-VideoNest System does not offer general support for WMV1–3, VC-1, WMA, VP8, RealMedia, FLV, Theora, MXF, raw DV or raw MPEG-2 video. DTS and Dolby TrueHD audio are unsupported. Some MKV, WebM, ASF and WMV files offer **Review Without Audio** when the video is compatible but the soundtrack cannot play. This choice applies only to the current file and never removes audio from the original. The player does not provide Dolby Atmos rendering or HDMI bitstream passthrough.
+VideoNest System does not offer general support for WMV3, VC-1, WMA Pro, WMA Lossless, RealMedia, FLV, Theora, MXF, raw DV or raw MPEG-2 video. DTS and Dolby TrueHD audio are unsupported. Some MKV, WebM, ASF and WMV files offer **Review Without Audio** when the video is compatible but the soundtrack cannot play. This choice applies only to the current file and never removes audio from the original. The player does not provide Dolby Atmos rendering or HDMI bitstream passthrough.
 
 ## Test scope
 
-Checks on an Apple M5 running macOS 27.2.1 covered playback, an active audio track and forward and backward seeks for each combination in the first table. Other checks covered selected formats, track switching, stepping and navigation. These checks do not certify every Mac, every encoding profile, HDR output or a particular speaker or receiver setup.
+Checks on an Apple M5 running macOS 27.2.1 covered playback, an active audio track and forward and backward seeks for the original system playback profiles. Additional checks include deliberately silent clips, explicit silent review and expected refusals. Other checks covered selected formats, track switching, stepping and navigation. These checks do not certify every Mac, every encoding profile, HDR output or a particular speaker or receiver setup.

@@ -68,11 +68,17 @@ private struct VideoNestAboutView: View {
                     }
                 }
                 Divider()
-                Text("System Playback")
+                Text("Playback")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                Text("Plays local files with AVFoundation. Compatible tracks can be repackaged without re-encoding.")
+                Text("VideoNest uses AVFoundation and FFmpeg libraries © the FFmpeg developers, licensed under LGPL 2.1 or later.")
                     .foregroundStyle(.secondary)
+                Button("Read the FFmpeg License") {
+                    if let licenses { NSWorkspace.shared.open(licenses.appendingPathComponent("FFmpeg-LGPL-2.1.txt")) }
+                }
+                Button("Third-Party Notices") {
+                    if let licenses { NSWorkspace.shared.open(licenses.appendingPathComponent("Notices.md")) }
+                }
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)

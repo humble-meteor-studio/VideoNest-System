@@ -6,7 +6,7 @@ import VideoToolbox
 
 /// Identify the container when the original cannot play in full.
 /// Legacy archives often have misleading extensions. Do not retry by extension.
-enum ContainerRoute: Sendable {
+enum ContainerRoute: String, Sendable {
     case matroska, avi, asf
 
     var outputExtension: String { self == .matroska ? "mp4" : "mov" }
