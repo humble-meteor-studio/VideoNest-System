@@ -1,0 +1,243 @@
+// Copyright © 2026 Humble Meteor Studio
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import AppKit
+import SwiftUI
+
+enum PlayerPreferences {
+    static let startPaused = "startPaused"
+    static let loadMatchingSubtitles = "loadMatchingSubtitles"
+    static let preferredAudioLanguage = "preferredAudioLanguage"
+    static let preferredSubtitleLanguage = "preferredSubtitleLanguage"
+    static let keepBottomBarVisible = "keepBottomBarVisible"
+    static let skipInterval = "skipInterval"
+    static let archiveFolder = "archiveFolder"
+    static let archiveShortcut = "archiveShortcut"
+    static let defaultSkipSeconds = 5
+    static let defaultArchiveFolder = "archive"
+    static let defaultArchiveShortcut = "a"
+
+    static var skipSeconds: Int {
+        let defaults = UserDefaults.standard
+        return max(1, defaults.object(forKey: skipInterval) as? Int ?? defaultSkipSeconds)
+    }
+
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [
+            "reviewAdvance": true, loadMatchingSubtitles: true, skipInterval: defaultSkipSeconds,
+            archiveFolder: defaultArchiveFolder, archiveShortcut: defaultArchiveShortcut
+        ])
+    }
+}
+
+enum ArchiveShortcut {
+    static var current: String {
+        let value = UserDefaults.standard.string(forKey: PlayerPreferences.archiveShortcut)
+        return value.flatMap(normalized) ?? PlayerPreferences.defaultArchiveShortcut
+    }
+
+    static func normalized(_ value: String) -> String? {
+        guard value.count == 1, let character = value.first else { return nil }
+        if functionNumber(value) != nil { return value }
+        guard !character.isWhitespace, character.unicodeScalars.allSatisfy({
+            !CharacterSet.controlCharacters.contains($0) && $0.properties.generalCategory != .privateUse
+        }) else { return nil }
+        return value.lowercased()
+    }
+
+    static func label(for key: String) -> String {
+        if let number = functionNumber(key) { return "F\(number)" }
+        return key.uppercased()
+    }
+
+    private static func functionNumber(_ key: String) -> UInt32? {
+        guard key.unicodeScalars.count == 1, let code = key.unicodeScalars.first?.value,
+              (0xF704...0xF726).contains(code) else { return nil }
+        return code - 0xF704 + 1
+    }
+}
+
+struct ArchiveKeyRecorder: NSViewRepresentable {
+    @Binding var key: String
+
+    func makeNSView(context: Context) -> RecorderButton {
+        let button = RecorderButton()
+        button.bezelStyle = .rounded
+        button.target = button
+        button.action = #selector(RecorderButton.startRecording)
+        button.toolTip = "Record a letter, number, symbol, or function key. Escape cancels."
+        return button
+    }
+
+    func updateNSView(_ button: RecorderButton, context: Context) {
+        button.key = key
+        button.onRecording = { key = $0 }
+    }
+
+    final class RecorderButton: NSButton {
+        var key = PlayerPreferences.defaultArchiveShortcut {
+            didSet { if !isRecording { title = ArchiveShortcut.label(for: key) } }
+        }
+        var onRecording: ((String) -> Void)?
+        private var isRecording = false
+
+        override var acceptsFirstResponder: Bool { true }
+
+        @objc func startRecording() {
+            guard window?.makeFirstResponder(self) == true else { return }
+            isRecording = true
+            title = "Press a Key…"
+        }
+
+        override func resignFirstResponder() -> Bool {
+            stopRecording()
+            return super.resignFirstResponder()
+        }
+
+        override func keyDown(with event: NSEvent) {
+            guard isRecording else { super.keyDown(with: event); return }
+            if event.keyCode == 53 {
+                stopRecording()
+                return
+            }
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard !event.isARepeat, modifiers.isEmpty,
+                  let shortcut = event.charactersIgnoringModifiers.flatMap(ArchiveShortcut.normalized) else { return }
+            key = shortcut
+            stopRecording()
+            onRecording?(shortcut)
+        }
+
+        private func stopRecording() {
+            guard isRecording else { return }
+            isRecording = false
+            title = ArchiveShortcut.label(for: key)
+        }
+    }
+}
+
+struct PlayerSettings: View {
+    let playback: Playback
+    @State private var keyConflict = false
+    @AppStorage(PlayerPreferences.startPaused) private var startPaused = false
+    @AppStorage(PlayerPreferences.loadMatchingSubtitles) private var loadMatchingSubtitles = true
+    @AppStorage(PlayerPreferences.keepBottomBarVisible) private var keepBottomBarVisible = false
+    @AppStorage(PlayerPreferences.skipInterval) private var skipSeconds = PlayerPreferences.defaultSkipSeconds
+    @AppStorage(PlayerPreferences.archiveFolder) private var archiveFolder = PlayerPreferences.defaultArchiveFolder
+    @AppStorage(PlayerPreferences.archiveShortcut) private var archiveShortcut = PlayerPreferences.defaultArchiveShortcut
+
+    @AppStorage("archiveSubtitles") private var archiveSubtitles = false
+
+    var body: some View {
+        TabView {
+            general.tabItem { Label("General", systemImage: "gearshape") }
+            PlaybackSettings().tabItem { Label("Playback", systemImage: "play.circle") }
+            ReviewSettings(playback: playback).tabItem { Label("Review", systemImage: "checkmark.circle") }
+        }.frame(width: 490, height: 520)
+            .alert("This shortcut is already in use.", isPresented: $keyConflict) {}
+    }
+
+    private var general: some View {
+        Form {
+            Section("Controls") {
+                Toggle("Start new files paused", isOn: $startPaused)
+                Toggle("Automatically load matching subtitle files", isOn: $loadMatchingSubtitles)
+                LabeledContent("Skip Interval") {
+                    TextField("Skip interval in seconds", value: Binding(
+                        get: { max(1, skipSeconds) },
+                        set: { skipSeconds = max(1, $0) }
+                    ), format: .number.grouping(.never))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 72)
+                    Text("seconds").foregroundStyle(.secondary)
+                }
+            }
+            Section("Appearance") {
+                Toggle("Keep the bottom bar visible", isOn: $keepBottomBarVisible)
+            }
+            Section("Archiving") {
+                Toggle("Include matching SRT subtitles", isOn: $archiveSubtitles)
+                LabeledContent("Folder Name") {
+                    TextField("Archive folder name", text: $archiveFolder)
+                        .labelsHidden()
+                        .frame(width: 170)
+                }
+                if MediaArchive.folderName(archiveFolder) == nil {
+                    Text("Enter a single folder name.").font(.caption).foregroundStyle(.secondary)
+                }
+                LabeledContent("Archive Key") {
+                    ArchiveKeyRecorder(key: Binding(get: { archiveShortcut }, set: { value in
+                        if ReviewKey.allCases.contains(where: { $0.key == value }) { keyConflict = true }
+                        else {
+                            for action in ReviewKey.allCases where action.key.isEmpty {
+                                UserDefaults.standard.set("", forKey: action.setting)
+                            }
+                            archiveShortcut = value
+                        }
+                    })).frame(width: 105)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct PlaybackSettings: View {
+    @AppStorage("allowLosslessRemux") private var allowRemux = true
+    @AppStorage(PlayerPreferences.preferredAudioLanguage) private var audio = ""
+    @AppStorage(PlayerPreferences.preferredSubtitleLanguage) private var subtitles = ""
+    @AppStorage("audioDelayMS") private var delay = 0
+
+    private static let languages: [(code: String, name: String)] = {
+        let english = Locale(identifier: "en")
+        return Locale.LanguageCode.isoLanguageCodes.compactMap { language -> (String, String)? in
+            let code = language.identifier
+            guard code.count == 2, let name = english.localizedString(forLanguageCode: code) else { return nil }
+            return (code, name)
+        }.sorted { $0.1 < $1.1 }
+    }()
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Playback Engine", value: "macOS · AVFoundation")
+                Toggle("Allow Compatibility Playback", isOn: $allowRemux)
+            } header: {
+                Text("System Playback")
+            } footer: {
+                Text("Reads compatible AVI, MKV, WebM and ASF tracks on demand. Some layouts require a temporary copy. HEVC requires direct playback by macOS. Applies to the next file.")
+            }
+            Section("Preferred Languages") {
+                languagePicker("Audio", selection: $audio)
+                languagePicker("Subtitles", selection: $subtitles)
+            }
+            Section {
+                LabeledContent("Audio Delay") {
+                    Text("\(delay) ms").monospacedDigit()
+                    Stepper("Audio Delay", value: $delay, in: -2000...2000, step: 50)
+                        .labelsHidden()
+                        .accessibilityValue("\(delay) milliseconds")
+                    Button("Reset") { delay = 0 }
+                        .accessibilityLabel("Reset Audio Delay")
+                        .disabled(delay == 0)
+                }
+            } footer: {
+                Text("Positive values play audio later. Applies to local files with one video track, one audio track and no embedded subtitles.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func languagePicker(_ title: String, selection: Binding<String>) -> some View {
+        Picker(title, selection: selection) {
+            Text("Automatic").tag("")
+            Divider()
+            ForEach(Self.languages, id: \.code) { language in
+                Text(language.name).tag(language.code)
+            }
+        }
+    }
+}

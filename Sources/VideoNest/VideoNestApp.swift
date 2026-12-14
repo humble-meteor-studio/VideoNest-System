@@ -1,0 +1,675 @@
+// Copyright © 2026 Humble Meteor Studio
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import AppKit
+import AVKit
+import Combine
+import SwiftUI
+
+@main
+@MainActor
+final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
+    let playback = Playback()
+    let playerView = ZoomablePlayerView()
+    private var window: NSWindow!
+    private var inputMonitor: Any?
+    let fullScreenFooter = FullScreenFooter()
+    private var cursorObservation: AnyCancellable?
+    private var lastPointerLocation: NSPoint?
+    private(set) var cursorHidden = false
+    private var heldArrow: (key: UInt16, id: UUID)?
+    private var frameRepeat: Task<Void, Never>?
+    private var panel: NSOpenPanel?
+    private var frameExportTask: Task<Void, Never>?
+    private lazy var aboutWindow = VideoNestAboutWindow()
+    private lazy var settingsWindow = makeSettingsWindow()
+    private let audioMenu = NSMenu(title: "Audio Track")
+    private let subtitleMenu = NSMenu(title: "Subtitles")
+    private var selectionObservation: AnyCancellable?
+    private var pendingFiles: [URL] = []
+
+    static func main() {
+        let application = NSApplication.shared
+        let delegate = VideoNestApp()
+        application.delegate = delegate
+        application.setActivationPolicy(.regular)
+        application.run()
+        withExtendedLifetime(delegate) {}
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        PlayerPreferences.registerDefaults()
+        playerView.player = playback.player
+        playerView.controlsStyle = .floating
+        playerView.showsFrameSteppingButtons = true
+        playerView.allowsVideoFrameAnalysis = false
+        playerView.addGestureRecognizer(NSMagnificationGestureRecognizer(target: self, action: #selector(pinch(_:))))
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.title = "VideoNest System"
+        window.minSize = NSSize(width: 440, height: 300)
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.collectionBehavior = .fullScreenPrimary
+        window.acceptsMouseMovedEvents = true
+        window.delegate = self
+        cursorObservation = fullScreenFooter.$isVisible.removeDuplicates().sink { [weak self] visible in
+            if !visible { self?.hideCursorIfAppropriate() }
+        }
+        let activityEvents: NSEvent.EventTypeMask = [
+            .keyDown, .keyUp, .flagsChanged, .scrollWheel, .mouseMoved, .mouseEntered, .mouseExited,
+            .leftMouseDown, .rightMouseDown, .otherMouseDown,
+            .leftMouseUp, .rightMouseUp, .otherMouseUp,
+            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .magnify
+        ]
+        inputMonitor = NSEvent.addLocalMonitorForEvents(matching: activityEvents) { [weak self] event in
+            guard let self else { return event }
+            if event.window === self.window {
+                switch event.type {
+                case .mouseMoved, .mouseEntered, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+                    self.updateSidebarPointer(event)
+                case .mouseExited:
+                    let point = self.playerView.convert(self.window.mouseLocationOutsideOfEventStream, from: nil)
+                    if !self.playerView.bounds.contains(point) {
+                        self.fullScreenFooter.updateSidebarPointer(isAtEdge: false, isInsideSidebar: false)
+                    }
+                default: break
+                }
+            }
+            if event.window === self.window {
+                self.notePlayerActivity(event)
+            }
+            if event.type == .keyUp, event.keyCode == self.heldArrow?.key {
+                self.stopFrameRepeat()
+                return nil
+            }
+            guard event.window === self.window, self.window.attachedSheet == nil,
+                  self.playback.openError == nil else { return event }
+            switch event.type {
+            case .leftMouseDown:
+                guard event.clickCount == 2, self.playback.hasVideo,
+                      !self.isFooterClick(event),
+                      !self.isSidebarEvent(event),
+                      self.playerView.isVideoClick(at: event.locationInWindow) else { return event }
+                self.window.toggleFullScreen(nil)
+                return nil
+            case .scrollWheel:
+                return self.playback.hasVideo && !self.isSidebarEvent(event) && self.playerView.pan(with: event) ? nil : event
+            case .keyDown:
+                if self.window.firstResponder is NSTextView { return event }
+                return self.handleKey(event) ? nil : event
+            default:
+                return event
+            }
+        }
+        let content = NSHostingView(rootView: PlayerView(playback: playback, playerView: playerView,
+                                                        fullScreenFooter: fullScreenFooter,
+                                                        chooseFiles: { [weak self] in self?.chooseFiles() },
+                                                        rotateVideo: { [weak self] in self?.rotateVideo(by: $0) }))
+        content.addTrackingArea(NSTrackingArea(rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: content))
+        window.contentView = content
+        window.center()
+        installMenu()
+        selectionObservation = playback.objectWillChange.receive(on: RunLoop.main).map { [weak self] _ in self?.playback.activeFile }.removeDuplicates().sink { [weak self] file in
+            self?.stopFrameRepeat()
+            if file != nil { self?.fullScreenFooter.show() }
+            self?.window.title = file?.lastPathComponent ?? "VideoNest System"
+            self?.playerView.magnification = 1
+            self?.playerView.resetOrientation()
+        }
+        window.makeKeyAndOrderFront(nil)
+        if !pendingFiles.isEmpty {
+            playback.open(pendingFiles)
+            pendingFiles.removeAll()
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let window else {
+            pendingFiles += urls
+            return
+        }
+        window.makeKeyAndOrderFront(nil)
+        playback.open(urls)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        window.makeKeyAndOrderFront(nil)
+        return false
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { fullScreenFooter.show() }
+
+    func windowDidResignKey(_ notification: Notification) {
+        stopFrameRepeat()
+        restoreCursor()
+        fullScreenFooter.updateSidebarPointer(isAtEdge: false, isInsideSidebar: false)
+    }
+
+    private func isFooterClick(_ event: NSEvent) -> Bool {
+        guard fullScreenFooter.isVisible else { return false }
+        let point = playerView.convert(event.locationInWindow, from: nil)
+        let bounds = playerView.bounds
+        let distanceFromBottom = playerView.isFlipped ? bounds.maxY - point.y : point.y - bounds.minY
+        return bounds.contains(point) && distanceFromBottom < fullScreenFooter.overlayHeight
+    }
+
+    private func isSidebarEvent(_ event: NSEvent) -> Bool {
+        fullScreenFooter.isSidebarVisible && sidebarBounds.contains(playerView.convert(event.locationInWindow, from: nil))
+    }
+
+    private var sidebarBounds: CGRect {
+        let size = fullScreenFooter.sidebarSize
+        let bounds = playerView.bounds
+        let origin = NSPoint(x: bounds.minX, y: playerView.isFlipped ? bounds.minY : bounds.maxY - size.height)
+        return CGRect(origin: origin, size: size)
+    }
+
+    private func updateSidebarPointer(_ event: NSEvent) {
+        let point = playerView.convert(event.locationInWindow, from: nil)
+        let area = sidebarBounds
+        fullScreenFooter.updateSidebarPointer(
+            isAtEdge: area.contains(point) && point.x - area.minX < 24,
+            isInsideSidebar: area.contains(point)
+        )
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) { fullScreenFooter.setFullScreen(true) }
+
+    func windowWillExitFullScreen(_ notification: Notification) { restoreCursor() }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        lastPointerLocation = nil
+        fullScreenFooter.setFullScreen(false)
+    }
+
+    func applicationDidResignActive(_ notification: Notification) { restoreCursor() }
+
+    func windowWillClose(_ notification: Notification) {
+        stopFrameRepeat()
+        restoreCursor()
+        frameExportTask?.cancel()
+        playback.close()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        stopFrameRepeat()
+        restoreCursor()
+        // The last window may already be gone when the final write finishes.
+        // Report a new failure here instead of presenting a SwiftUI sheet.
+        let reportWriteFailure = playback.reviews.storageError == nil
+        playback.reviews.onError = nil
+        Task {
+            async let thumbnails: Void = ThumbnailLoader.shared.shutdown()
+            await playback.shutdown()
+            await thumbnails
+            if reportWriteFailure, let error = playback.reviews.storageError {
+                let alert = NSAlert()
+                alert.messageText = "Some review changes could not be saved"
+                alert.informativeText = error
+                alert.addButton(withTitle: "Quit VideoNest System")
+                alert.runModal()
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    private func restoreCursor() {
+        guard cursorHidden else { return }
+        NSCursor.setHiddenUntilMouseMoves(false)
+        cursorHidden = false
+    }
+
+    private func notePlayerActivity(_ event: NSEvent) {
+        switch event.type {
+        case .mouseEntered, .mouseExited:
+            // Moving or rebuilding an overlay can change tracking areas with the pointer at rest.
+            return
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            let location = event.locationInWindow
+            guard location != lastPointerLocation else { return }
+            lastPointerLocation = location
+            restoreCursor()
+        default: break
+        }
+        fullScreenFooter.show()
+    }
+
+    private func hideCursorIfAppropriate() {
+        guard fullScreenFooter.isFullScreen, NSApp.isActive, window.isKeyWindow, window.attachedSheet == nil,
+              !fullScreenFooter.pointerOverSidebar else { return }
+        lastPointerLocation = window.mouseLocationOutsideOfEventStream
+        NSCursor.setHiddenUntilMouseMoves(true)
+        cursorHidden = true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+    }
+
+    @objc private func chooseFiles() {
+        guard panel == nil else { return }
+        window.makeKeyAndOrderFront(nil)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = MediaQueue.supportedExtensions.sorted().compactMap { UTType(filenameExtension: $0) }
+        panel.prompt = "Open"
+        self.panel = panel
+        panel.beginSheetModal(for: window) { [weak self] response in
+            self?.panel = nil
+            if response == .OK { self?.playback.open(panel.urls) }
+        }
+    }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers == .command {
+            switch event.keyCode {
+            case 51:
+                if !event.isARepeat { trash() }
+                return true
+            default:
+                break
+            }
+            if event.charactersIgnoringModifiers == "z" {
+                if !event.isARepeat { undoTrash() }
+                return true
+            }
+        }
+        if modifiers == .command || modifiers == [.command, .shift] {
+            switch event.charactersIgnoringModifiers {
+            case "+", "=": zoomIn(); return true
+            case "-": zoomOut(); return true
+            case "0" where modifiers == .command: resetZoom(); return true
+            default: break
+            }
+        }
+        guard modifiers.isEmpty, playback.queue != nil || (playback.reviewing && playback.canUndoTrash) else { return false }
+        switch event.keyCode {
+        case 126: previous()
+        case 125: next()
+        case 123: horizontalArrow(-1, event: event)
+        case 124: horizontalArrow(1, event: event)
+        case 49:
+            if !event.isARepeat { togglePlaying() }
+        default:
+            if playback.reviewing, let key = event.charactersIgnoringModifiers.flatMap(ArchiveShortcut.normalized),
+               key != ArchiveShortcut.current, let action = ReviewKey.allCases.first(where: { $0.key == key }) {
+                if !event.isARepeat { action.run(playback) }
+                return true
+            }
+            guard playback.canArchive, let characters = event.charactersIgnoringModifiers,
+                  ArchiveShortcut.normalized(characters) == ArchiveShortcut.current else { return false }
+            if !event.isARepeat { archive() }
+        }
+        return true
+    }
+
+    @objc private func previous() { playback.move(-1) }
+    @objc private func next() { playback.move(1) }
+    @objc private func togglePlaying() { playback.togglePlaying() }
+    @objc private func stepBackward() { playback.stepFrame(-1) }
+    @objc private func stepForward() { playback.stepFrame(1) }
+    @objc private func skipBackward() { skip(byDirection: -1) }
+    @objc private func skipForward() { skip(byDirection: 1) }
+
+    private func skip(byDirection direction: Int) {
+        playback.skip(Double(direction * PlayerPreferences.skipSeconds))
+    }
+
+    private func horizontalArrow(_ direction: Int, event: NSEvent) {
+        guard playback.player.timeControlStatus == .paused else {
+            stopFrameRepeat()
+            skip(byDirection: direction)
+            return
+        }
+        guard !event.isARepeat, playback.canStepFrame(direction) else { return }
+        stopFrameRepeat()
+        playback.stepFrame(direction)
+        let hold = UUID()
+        heldArrow = (event.keyCode, hold)
+        frameRepeat = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(300))
+                while let self, self.heldArrow?.id == hold {
+                    if self.playback.player.timeControlStatus != .paused {
+                        self.stopFrameRepeat()
+                        return
+                    }
+                    self.playback.stepFrame(direction, whileHeld: { [weak self] in self?.heldArrow?.id == hold })
+                    try await Task.sleep(for: .milliseconds(55))
+                }
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func stopFrameRepeat() {
+        heldArrow = nil
+        frameRepeat?.cancel()
+        frameRepeat = nil
+    }
+    @objc private func archive() { playback.archiveCurrent() }
+    @objc private func trash() { playback.trashCurrent() }
+    @objc private func undoTrash() { playback.undoTrash() }
+    @objc private func zoomIn() { setZoom(playerView.magnification * 1.25) }
+    @objc private func zoomOut() { setZoom(playerView.magnification / 1.25) }
+    @objc private func resetZoom() { setZoom(1) }
+    @objc private func rotateClockwise() { rotateVideo(by: 1) }
+    @objc private func rotateCounterclockwise() { rotateVideo(by: -1) }
+    @objc private func mirrorVideo() { if playback.hasVideo { playerView.toggleMirror() } }
+
+    private func rotateVideo(by turn: Int) {
+        if playback.hasVideo { playerView.rotate(by: turn) }
+    }
+
+    @objc private func copyPicture() { exportPicture(save: false) }
+    @objc private func savePicture() { exportPicture(save: true) }
+
+    private func exportPicture(save: Bool) {
+        guard playback.hasVideo, frameExportTask == nil, window.attachedSheet == nil else { return }
+        let filename = playback.queue?.current.deletingPathExtension().lastPathComponent ?? "VideoNest System"
+        let orientation = playerView.pictureOrientation
+        frameExportTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.frameExportTask = nil }
+            let image = await self.playback.captureFrame()
+            guard !Task.isCancelled else { return }
+            guard let image else {
+                self.playback.openError = "Could not capture the frame."
+                return
+            }
+            if save {
+                let panel = NSSavePanel()
+                panel.allowedContentTypes = [.png]
+                panel.nameFieldStringValue = "\(filename) – frame.png"
+                let includeOrientation = NSButton(checkboxWithTitle: "Include rotation and mirroring",
+                                                  target: nil, action: nil)
+                includeOrientation.state = .on
+                panel.accessoryView = includeOrientation
+                if await panel.beginSheetModal(for: self.window) == .OK, let url = panel.url {
+                    guard let data = FrameExport.png(image, orientation: includeOrientation.state == .on ? orientation : .identity) else {
+                        self.playback.openError = "Could not convert the frame to PNG."
+                        return
+                    }
+                    do { try data.write(to: url, options: .atomic) }
+                    catch { self.playback.openError = "Could not save the frame. " + error.localizedDescription }
+                }
+            } else if let data = FrameExport.png(image, orientation: orientation) {
+                let clipboard = NSPasteboard.general
+                clipboard.clearContents()
+                clipboard.setData(data, forType: .png)
+            } else {
+                self.playback.openError = "Could not copy the frame."
+            }
+        }
+    }
+
+    @objc private func pinch(_ gesture: NSMagnificationGestureRecognizer) {
+        guard gesture.state == .began || gesture.state == .changed else { return }
+        let zoom = playerView.magnification * (1 + gesture.magnification)
+        gesture.magnification = 0
+        guard playback.hasVideo else { return }
+        playerView.setMagnification(min(64, max(1, zoom)), centeredAt: gesture.location(in: playerView))
+        playerView.updateVideoOrientation()
+    }
+
+    private func setZoom(_ zoom: CGFloat) {
+        guard playback.hasVideo else { return }
+        playerView.magnification = min(64, max(1, zoom))
+        playerView.updateVideoOrientation()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(showAbout) || item.action == #selector(showSettings) { return true }
+        if item.action == #selector(chooseFiles) { return panel == nil && window.attachedSheet == nil }
+        if item.action == #selector(skipBackward) || item.action == #selector(skipForward) {
+            let direction = item.action == #selector(skipBackward) ? "Back" : "Forward"
+            let seconds = PlayerPreferences.skipSeconds
+            item.title = "Skip \(direction) \(seconds) \(seconds == 1 ? "Second" : "Seconds")"
+            return window.isKeyWindow && window.attachedSheet == nil &&
+                playback.phase == .ready && playback.player.timeControlStatus != .paused
+        }
+        guard window.isKeyWindow, window.attachedSheet == nil else { return false }
+        switch item.action {
+        case #selector(previous): return playback.canMove(-1)
+        case #selector(next): return playback.canMove(1)
+        case #selector(archive): return playback.canArchive && playback.openError == nil
+        case #selector(findDuplicates): return playback.visibleVideoCount > 1 && playback.filterProgress == nil
+        case #selector(quickReview):
+            item.title = playback.quickReview.menuTitle
+            return playback.quickReview.isRunning || (playback.hasVideo && playback.visiblePosition != nil)
+        case #selector(toggleReview):
+            item.state = playback.reviewing ? .on : .off
+            return true
+        case #selector(reviewAction(_:)):
+            return playback.reviewing && !playback.preparingReviews && playback.canArchive && !(window.firstResponder is NSTextView)
+        case #selector(findFile): return playback.queue != nil
+        case #selector(trash): return playback.canTrash && !(window.firstResponder is NSTextView)
+        case #selector(undoTrash):
+            item.title = playback.undoTitle
+            return playback.canUndoTrash && !(window.firstResponder is NSTextView)
+        case #selector(togglePlaying): return playback.phase == .ready
+        case #selector(stepBackward): return playback.canStepFrame(-1)
+        case #selector(stepForward): return playback.canStepFrame(1)
+        case #selector(zoomIn): return playback.hasVideo && playerView.magnification < 64
+        case #selector(zoomOut), #selector(resetZoom): return playback.hasVideo && playerView.magnification > 1
+        case #selector(rotateClockwise), #selector(rotateCounterclockwise): return playback.hasVideo
+        case #selector(showFileInspector): return playback.activeFile != nil
+        case #selector(adjustSubtitleTiming):
+            guard playback.subtitles.selection.supportsDelay else { return false }
+            switch item.tag {
+            case -1: return playback.subtitles.delay > -60
+            case 1: return playback.subtitles.delay < 60
+            default: return playback.subtitles.delay != 0
+            }
+        case #selector(copyPicture), #selector(savePicture): return playback.hasVideo && frameExportTask == nil
+        case #selector(mirrorVideo):
+            item.state = playerView.isMirrored ? .on : .off
+            return playback.hasVideo
+        default: return true
+        }
+    }
+
+    @objc private func quickReview() { playback.quickReview.toggle(playback) }
+    @objc private func findDuplicates() {
+        playback.quickReview.cancel()
+        playback.showsDuplicates = true
+    }
+    @objc private func showLibrary() {
+        playback.quickReview.cancel()
+        playback.showsLibrary = true
+    }
+    @objc private func toggleReview() { playback.setReviewMode(!playback.reviewing) }
+    @objc private func reviewAction(_ item: NSMenuItem) {
+        ReviewKey.allCases[item.tag].run(playback)
+    }
+
+    @objc private func findFile() { fullScreenFooter.focusSearch() }
+
+    private func installMenu() {
+        let main = NSMenu()
+        let app = addMenu("VideoNest System", to: main)
+        addItem("About VideoNest System", #selector(showAbout), "", to: app)
+        app.addItem(.separator())
+        addItem("Settings…", #selector(showSettings), ",", to: app)
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide VideoNest System", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)),
+                                     keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit VideoNest System", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let file = addMenu("File", to: main)
+        addItem("Open…", #selector(chooseFiles), "o", to: file)
+        addItem("Archive Library…", #selector(showLibrary), "o", modifiers: [.command, .shift], to: file)
+        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(.separator())
+        addItem("Save Frame as PNG…", #selector(savePicture), "s", modifiers: [.command, .shift], to: file)
+        addItem("Archive Video", #selector(archive), "", to: file)
+        addItem("Move to Trash", #selector(trash), "\u{8}", to: file)
+
+        let edit = addMenu("Edit", to: main)
+        addItem("Find File…", #selector(findFile), "f", to: edit)
+        addItem("Undo File Move", #selector(undoTrash), "z", to: edit)
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        addItem("Copy Frame", #selector(copyPicture), "c", modifiers: [.command, .shift], to: edit)
+
+        let playback = addMenu("Playback", to: main)
+        addItem("Play or Pause", #selector(togglePlaying), " ", modifiers: [], to: playback)
+        playback.addItem(.separator())
+        addItem("Previous File", #selector(previous), "\u{F700}", modifiers: [], to: playback)
+        addItem("Next File", #selector(next), "\u{F701}", modifiers: [], to: playback)
+        addItem("Previous Frame", #selector(stepBackward), "\u{F702}", modifiers: [], to: playback)
+        addItem("Next Frame", #selector(stepForward), "\u{F703}", modifiers: [], to: playback)
+        addItem("Skip Back", #selector(skipBackward), "", to: playback)
+        addItem("Skip Forward", #selector(skipForward), "", to: playback)
+        playback.addItem(.separator())
+        for tracks in [audioMenu, subtitleMenu] {
+            tracks.delegate = self
+            let item = NSMenuItem(title: tracks.title, action: nil, keyEquivalent: "")
+            item.submenu = tracks
+            playback.addItem(item)
+        }
+
+        let review = addMenu("Review", to: main)
+        addItem("Review Mode", #selector(toggleReview), "", to: review)
+        review.addItem(.separator())
+        for (index, key) in ReviewKey.allCases.enumerated() where key != .trash && key != .undo {
+            addItem(key.rawValue, #selector(reviewAction(_:)), "", to: review)
+            review.items.last?.tag = index
+        }
+
+        review.addItem(.separator())
+        addItem("Find Duplicates…", #selector(findDuplicates), "", to: review)
+        addItem("Quick Review", #selector(quickReview), "", to: playback)
+        let view = addMenu("View", to: main)
+        addItem("Show File Information…", #selector(showFileInspector), "i", to: view)
+        view.addItem(.separator())
+        addItem("Zoom In", #selector(zoomIn), "+", to: view)
+        addItem("Zoom Out", #selector(zoomOut), "-", to: view)
+        addItem("Reset Zoom", #selector(resetZoom), "0", to: view)
+        view.addItem(.separator())
+        addItem("Rotate Clockwise 90°", #selector(rotateClockwise), "r", to: view)
+        addItem("Rotate Counterclockwise 90°", #selector(rotateCounterclockwise), "r", modifiers: [.command, .shift], to: view)
+        addItem("Flip Horizontally", #selector(mirrorVideo), "m", modifiers: [.command, .shift], to: view)
+        view.addItem(.separator())
+        let fullScreen = view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
+                                      keyEquivalent: "f")
+        fullScreen.keyEquivalentModifierMask = [.control, .command]
+
+        let windows = addMenu("Window", to: main)
+        windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windows.addItem(.separator())
+        windows.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = windows
+        NSApp.mainMenu = main
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if menu === audioMenu, !playback.audioTracks.options.isEmpty {
+            addTrack("Automatic", value: nil, selected: playback.audioTracks.selection == nil,
+                     action: #selector(chooseAudioTrack(_:)), to: menu)
+            for track in playback.audioTracks.options {
+                addTrack(track.title, value: track.id, selected: playback.audioTracks.selection == track.id,
+                         action: #selector(chooseAudioTrack(_:)), to: menu)
+            }
+        } else if menu === subtitleMenu, !playback.subtitles.options.isEmpty {
+            for option in playback.subtitles.options {
+                addTrack(option.title, value: option.id, selected: playback.subtitles.selection == option.id,
+                         action: #selector(chooseSubtitleTrack(_:)), to: menu)
+            }
+            if playback.subtitles.selection.supportsDelay {
+                menu.addItem(.separator())
+                for (title, step) in [("Show Subtitles 0.25 s Earlier", -1), ("Show Subtitles 0.25 s Later", 1),
+                                      ("Reset Subtitle Delay", 0)] {
+                    let item = menu.addItem(withTitle: title, action: #selector(adjustSubtitleTiming(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.tag = step
+                }
+            }
+        } else {
+            let item = NSMenuItem(title: menu === audioMenu ? "No Audio Tracks" : "No Subtitle Tracks",
+                                  action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+    }
+
+    private func addTrack(_ title: String, value: Any?, selected: Bool, action: Selector, to menu: NSMenu) {
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.representedObject = value
+        item.state = selected ? .on : .off
+    }
+
+    @objc private func chooseAudioTrack(_ item: NSMenuItem) {
+        playback.audioTracks.select(item.representedObject as? Int)
+    }
+
+    @objc private func chooseSubtitleTrack(_ item: NSMenuItem) {
+        guard let selection = item.representedObject as? SubtitlePlayback.Selection,
+              playback.subtitles.options.contains(where: { $0.id == selection }) else { return }
+        playback.subtitles.select(selection)
+    }
+
+    @objc private func adjustSubtitleTiming(_ item: NSMenuItem) {
+        playback.subtitles.setDelay(item.tag == 0 ? 0 : playback.subtitles.delay + Double(item.tag) * 0.25)
+    }
+
+    @objc private func showSettings() {
+        settingsWindow.showWindow(nil)
+        settingsWindow.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeSettingsWindow() -> NSWindowController {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: PlayerSettings(playback: playback)))
+        window.title = "VideoNest System Settings"
+        window.styleMask = [.titled, .closable]
+        window.tabbingMode = .disallowed
+        window.isRestorable = false
+        window.center()
+        return NSWindowController(window: window)
+    }
+
+    @objc private func showFileInspector() {
+        playback.showsInspector = true
+    }
+
+    @objc private func showAbout() {
+        aboutWindow.showWindow(nil)
+        aboutWindow.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func addMenu(_ title: String, to parent: NSMenu) -> NSMenu {
+        let item = NSMenuItem()
+        let submenu = NSMenu(title: title)
+        item.submenu = submenu
+        parent.addItem(item)
+        return submenu
+    }
+
+    private func addItem(_ title: String, _ action: Selector, _ key: String, modifiers: NSEvent.ModifierFlags = .command,
+                         to menu: NSMenu) {
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = modifiers
+        item.target = self
+    }
+}

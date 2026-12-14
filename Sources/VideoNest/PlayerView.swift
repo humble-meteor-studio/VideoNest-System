@@ -1,0 +1,446 @@
+// Copyright © 2026 Humble Meteor Studio
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import AVKit
+import Combine
+import SwiftUI
+
+struct PlayerView: View {
+    @ObservedObject var playback: Playback
+    @ObservedObject private var audioTracks: AudioTrackSelection
+    @ObservedObject private var subtitles: SubtitlePlayback
+    let playerView: AVPlayerView
+    @ObservedObject var fullScreenFooter: FullScreenFooter
+    let chooseFiles: () -> Void
+    let rotateVideo: (Int) -> Void
+    @AppStorage("sidebarPinned") private var pinned = false
+    @State private var dropTargeted = false
+    @AppStorage(PlayerPreferences.keepBottomBarVisible) private var keepBottomBarVisible = false
+    @State private var showTrackOptions = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+
+    init(playback: Playback, playerView: AVPlayerView, fullScreenFooter: FullScreenFooter,
+         chooseFiles: @escaping () -> Void, rotateVideo: @escaping (Int) -> Void) {
+        self.playback = playback
+        audioTracks = playback.audioTracks
+        subtitles = playback.subtitles
+        self.playerView = playerView
+        self.fullScreenFooter = fullScreenFooter
+        self.chooseFiles = chooseFiles
+        self.rotateVideo = rotateVideo
+    }
+
+    var body: some View {
+        playerPane
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return false }
+            playback.open(files)
+            return true
+        } isTargeted: { dropTargeted = $0 }
+        .overlay {
+            if dropTargeted {
+                Rectangle().strokeBorder(.tint, lineWidth: 3).allowsHitTesting(false)
+            }
+        }
+        .alert("VideoNest", isPresented: Binding(
+            get: { playback.openError != nil },
+            set: { if !$0 { playback.openError = nil } }
+        )) {
+            if playback.undoFailed {
+                Button("Discard Undo", role: .destructive) { playback.discardUndo() }
+            }
+            Button("OK", role: .cancel) { playback.openError = nil }
+        } message: {
+            Text(playback.openError ?? "")
+        }
+        .sheet(isPresented: $playback.showsDuplicates) {
+            DuplicateView(files: playback.visibleFiles, open: playback.select)
+        }
+        .sheet(isPresented: $playback.showsLibrary) {
+            ArchiveLibraryView { playback.open($0, expandSingle: false) }
+        }
+        .sheet(isPresented: $playback.showsInspector) {
+            FileInspector(playback: playback)
+        }
+        .onChange(of: pinned, initial: true) { fullScreenFooter.setPinned(pinned) }
+        .onChange(of: playback.queue != nil) { if pinned { fullScreenFooter.setPinned(true) } }
+        .onChange(of: keepBottomBarVisible, initial: true) {
+            fullScreenFooter.setAutoHideEnabled(!keepBottomBarVisible)
+        }
+        .onChange(of: voiceOverEnabled, initial: true) {
+            fullScreenFooter.setVoiceOverEnabled(voiceOverEnabled)
+        }
+        .onChange(of: showTrackOptions) {
+            fullScreenFooter.setControlsInUse(showTrackOptions)
+        }
+    }
+
+    private var floatingSidebarWidth: CGFloat {
+        fullScreenFooter.isSidebarVisible && playback.queue != nil ? ThumbnailList.floatingWidth : 0
+    }
+
+    private var playerPane: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Color.black
+                PlayerSurface(view: playerView)
+                switch playback.phase {
+                case .empty:
+                    if playback.noMoreMatches {
+                        VStack(spacing: 12) {
+                            Text(playback.reviewing && playback.reviewed > 0 && playback.reviewed == playback.totalVideoCount ? "Review complete" : "No more matching files").font(.title2)
+                            Button("Clear All Filters", action: playback.clearAllFilters)
+                        }.padding(.leading, floatingSidebarWidth)
+                    } else { emptyState }
+                case .loading:
+                    ProgressView("Opening file…").padding(20)
+                case .converting:
+                    VStack(spacing: 14) {
+                        ProgressView("Repackaging tracks…")
+                        Button("Cancel", action: playback.cancelPreparation).buttonStyle(.bordered)
+                    }.padding(20)
+                case .cancelled:
+                    VStack(spacing: 12) {
+                        Text("Preparation canceled.")
+                        Button("Try Again", action: playback.retryPreparation).buttonStyle(.bordered)
+                    }.padding(20)
+                case .ready:
+                    if playback.preparing {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text("Preparing full timeline…")
+                            Button("Cancel", action: playback.cancelPreparation).buttonStyle(.borderless)
+                        }
+                        .font(.callout).padding(10).background(.regularMaterial, in: Capsule())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.leading, floatingSidebarWidth).padding(12)
+                    }
+                    if playback.engine.reviewingWithoutAudio {
+                        Label("Reviewing Without Audio", systemImage: "speaker.slash")
+                            .font(.callout).padding(10).background(.regularMaterial, in: Capsule())
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                            .padding(12).allowsHitTesting(false)
+                    }
+                    if let file = playback.queue?.current, MediaQueue.isAudio(file) {
+                        Image(systemName: "music.note").font(.system(size: 56))
+                            .foregroundStyle(.secondary).accessibilityHidden(true).allowsHitTesting(false)
+                    }
+                case .failed(let reason):
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle").font(.title2).accessibilityHidden(true)
+                        Text(reason).multilineTextAlignment(.center)
+                            .frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true)
+                        if playback.engine.canReviewWithoutAudio {
+                            Button("Review Without Audio", action: playback.engine.reviewWithoutAudio)
+                                .buttonStyle(.bordered)
+                        }
+                    }.padding(24)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                QuickReviewBadge(controller: playback.quickReview).padding(10)
+            }
+            .overlay(alignment: .top) {
+                if let message = playback.undoMessage {
+                    HStack {
+                        Text(message).lineLimit(2).truncationMode(.middle)
+                        Button("Undo", action: playback.undoTrash)
+                    }.padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.top, 12).padding(.leading, floatingSidebarWidth)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if playback.phase == .ready, !subtitles.text.isEmpty {
+                    Text(subtitles.text)
+                        .font(.title3.weight(.medium)).multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 6))
+                        .padding(.horizontal, 20).padding(.bottom, 80)
+                        .allowsHitTesting(false)
+                }
+            }
+            .environment(\.colorScheme, .dark)
+            .clipped()
+            .overlay(alignment: .topLeading) {
+                if let queue = playback.queue {
+                    let visible = fullScreenFooter.isSidebarVisible
+                    GeometryReader { geometry in
+                        // Keep the floating playback controls reachable in narrow windows.
+                        let bottomClearance: CGFloat = geometry.size.width < 900 ? 184 : 52
+                        ThumbnailList(playback: playback, queue: queue,
+                                      onInteraction: fullScreenFooter.setSidebarEditing, loadsImages: visible, focusRequest: fullScreenFooter.focusRequest)
+                            .frame(height: max(0, geometry.size.height - bottomClearance))
+                            .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                                fullScreenFooter.sidebarSize = $0
+                            }
+                            .visualEffect { content, geometry in
+                                content.offset(x: visible ? 0 : -geometry.size.width)
+                            }
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: visible)
+                            .allowsHitTesting(visible)
+                            .accessibilityHidden(!visible)
+                    }
+                    .environment(\.colorScheme, .dark)
+                    .clipped()
+                    .onDisappear { fullScreenFooter.resetSidebar() }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let queue = playback.queue {
+                    let visible = fullScreenFooter.isVisible
+                    footer(for: queue)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            fullScreenFooter.overlayHeight = $0
+                        }
+                        .visualEffect { content, geometry in
+                            content.offset(y: visible ? 0 : geometry.size.height)
+                        }
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: visible)
+                        .clipped()
+                        .allowsHitTesting(visible)
+                        .accessibilityHidden(!visible)
+                }
+            }
+        }
+    }
+
+    private func footer(for queue: MediaQueue) -> some View {
+        HStack(spacing: 14) {
+            Button(action: chooseFiles) {
+                Label("Open…", systemImage: "folder").labelStyle(.iconOnly)
+            }.help("Open a file or folder")
+            Button(action: fullScreenFooter.toggleSidebar) {
+                Image(systemName: "sidebar.left")
+            }
+            .accessibilityLabel(fullScreenFooter.isSidebarVisible ? "Hide Thumbnails" : "Show Thumbnails")
+            .help(fullScreenFooter.isSidebarVisible ? "Hide Thumbnails" : "Show Thumbnails")
+            if audioTracks.options.count > 1 || hasSubtitleOptions || showTrackOptions {
+                Button { showTrackOptions.toggle() } label: {
+                    Image(systemName: hasSubtitleOptions ? "captions.bubble" : "speaker.wave.2")
+                }
+                .accessibilityLabel("Audio and Subtitles")
+                .help("Choose audio and subtitle tracks")
+                .popover(isPresented: $showTrackOptions, arrowEdge: .bottom) { trackOptions }
+            }
+            HStack(spacing: 8) {
+                rotationButton("Rotate Counterclockwise 90°", icon: "rotate.left", shortcut: "⇧⌘R", turn: -1)
+                rotationButton("Rotate Clockwise 90°", icon: "rotate.right", shortcut: "⌘R", turn: 1)
+            }
+            .disabled(!playback.hasVideo)
+            if fullScreenFooter.isFullScreen, playback.activeFile != nil {
+                Text(queue.current.lastPathComponent)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(queue.current.lastPathComponent)
+                    .frame(maxWidth: .infinity)
+                    .layoutPriority(-1)
+            } else {
+                Spacer()
+            }
+            Button { playback.move(-1) } label: { Image(systemName: "chevron.up") }
+                .disabled(!playback.canMove(-1))
+                .help("Previous File (↑)").accessibilityLabel("Previous File")
+            Text("\(playback.visiblePosition.map(String.init) ?? "–") / \(playback.visibleFiles.count)")
+                .monospacedDigit().foregroundStyle(.secondary)
+                .accessibilityLabel("File \(playback.visiblePosition.map(String.init) ?? "none") of \(playback.visibleFiles.count)")
+            Button { playback.move(1) } label: { Image(systemName: "chevron.down") }
+                .disabled(!playback.canMove(1))
+                .help("Next File (↓)").accessibilityLabel("Next File")
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 12).padding(.bottom, 8)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func rotationButton(_ title: String, icon: String, shortcut: String, turn: Int) -> some View {
+        Button {
+            rotateVideo(turn)
+        } label: {
+            Label(title, systemImage: icon)
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 24, minHeight: 22)
+                .contentShape(Rectangle())
+        }
+        .help("\(title) (\(shortcut))")
+    }
+
+    private var hasSubtitleOptions: Bool {
+        !subtitles.options.isEmpty
+    }
+
+    private var trackOptions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if audioTracks.options.count > 1 {
+                Picker("Audio Track", selection: Binding(get: { audioTracks.selection }, set: audioTracks.select)) {
+                    Text("Automatic").tag(nil as Int?)
+                    ForEach(audioTracks.options) { option in
+                        Text(option.title).tag(Optional(option.id))
+                    }
+                }
+            }
+            if hasSubtitleOptions {
+                Picker("Subtitles", selection: Binding(get: { subtitles.selection }, set: subtitles.select)) {
+                    ForEach(subtitles.options) { option in
+                        Text(option.title).tag(option.id)
+                    }
+                }
+                Stepper(value: Binding(get: { subtitles.delay }, set: subtitles.setDelay),
+                        in: -60...60, step: 0.25) {
+                    Text("Delay \(subtitles.delay, format: .number.precision(.fractionLength(2))) s")
+                        .monospacedDigit()
+                }.disabled(!subtitles.selection.supportsDelay)
+                Button("Reset Delay") { subtitles.setDelay(0) }
+                    .disabled(subtitles.delay == 0)
+            }
+        }
+        .frame(width: 290).padding(14)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "play.rectangle").font(.system(size: 44, weight: .light)).accessibilityHidden(true)
+            Text("Open a video or folder").font(.title2.weight(.semibold))
+            Text("You can also drop files here.").foregroundStyle(.secondary)
+            Button("Open…", action: chooseFiles).buttonStyle(.glassProminent).padding(.top, 5)
+            if playback.canUndoTrash {
+                Button(playback.undoTitle, action: playback.undoTrash)
+                    .buttonStyle(.borderless)
+            }
+        }.padding(24)
+    }
+}
+
+@MainActor
+final class FullScreenFooter: ObservableObject {
+    @Published private(set) var isFullScreen = false
+    @Published private(set) var isVisible = true
+    @Published private(set) var isSidebarVisible = false
+    private let activity = PassthroughSubject<Void, Never>()
+    private var inactivity: AnyCancellable?
+    private var controlsInUse = false
+    private var autoHideEnabled = true
+    private var voiceOverEnabled = false
+    var overlayHeight: CGFloat = 0
+    var sidebarSize: CGSize = .zero
+    private(set) var pointerOverSidebar = false
+    private var sidebarHide: Task<Void, Never>?
+    private var sidebarEditing = false
+    @Published private(set) var focusRequest = 0
+    private var pinned = false
+
+    func focusSearch() {
+        sidebarHide?.cancel()
+        isSidebarVisible = true
+        focusRequest += 1
+    }
+
+    func setPinned(_ value: Bool) {
+        pinned = value
+        if pinned {
+            sidebarHide?.cancel()
+            isSidebarVisible = true
+        } else if !pointerOverSidebar { scheduleSidebarHide() }
+    }
+
+    init() {
+        inactivity = activity.debounce(for: .seconds(3), scheduler: RunLoop.main).sink { [weak self] in
+            if let self, self.autoHideEnabled, !self.voiceOverEnabled, !self.controlsInUse, NSEvent.pressedMouseButtons == 0 {
+                self.isVisible = false
+            }
+        }
+    }
+
+    func setFullScreen(_ value: Bool) {
+        isFullScreen = value
+        show()
+    }
+
+    func show() {
+        if !isVisible { isVisible = true }
+        activity.send()
+    }
+
+    func setAutoHideEnabled(_ enabled: Bool) {
+        autoHideEnabled = enabled
+        show()
+    }
+
+    // VoiceOver can move focus without generating pointer or keyboard events.
+    func setVoiceOverEnabled(_ enabled: Bool) {
+        guard voiceOverEnabled != enabled else { return }
+        voiceOverEnabled = enabled
+        if enabled {
+            sidebarHide?.cancel()
+            sidebarHide = nil
+        } else if isSidebarVisible && !pointerOverSidebar {
+            scheduleSidebarHide()
+        }
+        show()
+    }
+
+    func setControlsInUse(_ value: Bool) {
+        controlsInUse = value
+        show()
+    }
+
+    func updateSidebarPointer(isAtEdge: Bool, isInsideSidebar: Bool) {
+        let isOver = isAtEdge || (isSidebarVisible && isInsideSidebar)
+        guard isOver != pointerOverSidebar else { return }
+        pointerOverSidebar = isOver
+        if isOver {
+            sidebarHide?.cancel()
+            sidebarHide = nil
+            isSidebarVisible = true
+        } else {
+            scheduleSidebarHide()
+        }
+    }
+
+    func toggleSidebar() {
+        sidebarHide?.cancel()
+        sidebarHide = nil
+        isSidebarVisible.toggle()
+        if isSidebarVisible && !pointerOverSidebar { scheduleSidebarHide() }
+    }
+
+    func setSidebarEditing(_ editing: Bool) {
+        sidebarEditing = editing
+        if editing {
+            sidebarHide?.cancel()
+            sidebarHide = nil
+        } else if !pointerOverSidebar, isSidebarVisible {
+            scheduleSidebarHide()
+        }
+    }
+
+    func resetSidebar() {
+        sidebarSize = .zero
+        sidebarHide?.cancel()
+        sidebarHide = nil
+        pointerOverSidebar = false
+        sidebarEditing = false
+        if isSidebarVisible { isSidebarVisible = false }
+    }
+
+    private func scheduleSidebarHide() {
+        guard !voiceOverEnabled, !sidebarEditing, !pinned else { return }
+        sidebarHide?.cancel()
+        sidebarHide = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1)) }
+            catch { return }
+            self?.isSidebarVisible = false
+        }
+    }
+}
+
+private struct PlayerSurface: NSViewRepresentable {
+    let view: AVPlayerView
+
+    func makeNSView(context: Context) -> AVPlayerView { view }
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {}
+}

@@ -1,0 +1,12 @@
+# Reporting a security issue
+
+Use the [Humble Meteor Studio contact form](https://humblemeteor.app/contact?topic=general) and start the message with **VideoNest**. Please keep security reports private until the issue can be assessed.
+
+Include the app version and build, macOS version, expected behavior and what happened. Describe a minimal example using synthetic media if possible. Omit private files, filenames, account details, paths, credentials and unredacted logs.
+
+## Using the app safely
+
+- Keep macOS updated. VideoNest System relies on the system media frameworks and can read neighboring filenames, subtitles and thumbnails. Open files and folders from sources you trust.
+- The compatibility readers run in the app process. Turning off **Allow Compatibility Playback** limits playback to the system path. It does not isolate a file from the rest of the system.
+- Archive and Move to Trash affect real files. Keep backups. Temporary playback copies can remain after an unexpected exit. See [Privacy](PRIVACY.md) for local storage details.
+- A local signature does not establish a developer identity or Apple notarization. Follow [Apple's guidance](https://support.apple.com/en-us/102445) if macOS flags a download. Leave system security protections enabled.
