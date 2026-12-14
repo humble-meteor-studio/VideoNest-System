@@ -1,24 +1,44 @@
-# VideoNest System 2.0.0
+# Install VideoNest System 2.0.0
 
-VideoNest System requires an Apple silicon Mac running macOS 27 or later. No account, additional media player, codec pack or developer tools are needed to run the app.
+You need a Mac with Apple silicon and macOS 27 or later. No account, additional player or codec pack is required.
 
-## Install
+**Before you start** — This build is locally signed and has not been notarized by Apple. macOS may block the first launch. Keep this guide open while installing.
 
-1. Obtain the app ZIP and SHA256SUMS from the same trusted release. The corresponding source ZIP is available separately. To check for a damaged download, use the command below in the download folder and compare the result with the matching line in SHA256SUMS.
-2. Double-click the ZIP in Finder. Move **VideoNest System 2.0.0.app** into Applications. Do not replace a different app.
-3. Open the app. It has a local signature and has not been notarized by Apple. macOS may block a downloaded copy because the developer cannot be verified. Only if you trust the source and your Mac allows it, follow [Apple’s instructions for opening an app](https://support.apple.com/en-us/102445) for that specific app. After the first attempt, check System Settings → Privacy & Security for Open Anyway. If the option is unavailable, stop and check your Mac’s policy. Stop if the checksum differs or macOS reports damage or malware. Do not disable system security.
-4. Choose File → Open and select a trusted movie. Grant access only to the folders you intend to use.
+## Copy the app
+
+1. Open **VideoNest-System-2.0.0-macOS-arm64.dmg** in Finder. If the disk window stays closed, select **VideoNest System 2.0.0** in the Finder sidebar.
+2. Drag the VideoNest icon on the left onto the **Applications** folder on the right. Wait for the copy to finish. If asked to replace an app, check which version is already installed before proceeding.
+3. Click the eject button next to **VideoNest System 2.0.0** in the Finder sidebar.
+4. In Finder press **Shift-Command-A** to open Applications. Double-click **VideoNest System 2.0.0** there.
+
+If you chose the app ZIP instead, double-click it in Finder, move the extracted app to Applications and continue at step 4. The source ZIP is for building the app yourself.
+
+## If Apple cannot verify VideoNest
+
+Only proceed if you trust the source and your Mac allows it. **Stop if macOS reports damage or malware, or if the download checksum does not match.** Leave system security protections enabled.
+
+1. For the alert that Apple could not verify the app, choose **Done** to close the alert and keep the app. **Move to Trash** removes it.
+2. Open **Apple menu → System Settings → Privacy & Security**. Stay on that page and scroll to **Security**. App Management is a different section.
+3. Find the message for **VideoNest System** and click **Open Anyway**. Authenticate if asked and confirm **Open**.
+4. If the button is missing, try opening VideoNest from Applications once more and return to Privacy & Security. If the option is still unavailable, stop and check with your administrator.
+
+[Apple’s guide to safely opening apps](https://support.apple.com/en-us/102445)
+
+## Play your first video
+
+Choose **File → Open** and select a local video. Try a copy first. Archive moves the original file to a subfolder and Move to Trash sends the original to the Trash. Use Space to play or pause and the up and down arrows to switch files. See [supported formats](FORMATS.md) for playback limits.
+
+## Check the download
+
+Download SHA256SUMS from the same trusted release. Run the following in Terminal if you saved the disk image in Downloads.
 
 ```sh
-shasum -a 256 VideoNest-System-2.0.0-macOS-arm64.zip
+cd ~/Downloads
+shasum -a 256 VideoNest-System-2.0.0-macOS-arm64.dmg
 ```
 
-Checksums detect changes to the archive. They do not authenticate the publisher. A managed Mac may require administrator approval.
+Compare the entire result with the matching line in SHA256SUMS. For the app ZIP, change the filename extension to .zip. Checksums help detect changes to a file. They cannot authenticate the publisher.
 
-## First-run check
+## Remove VideoNest System
 
-Use copies of two short H.264/AAC MP4 files. Open one from Finder using Open With. Confirm that it plays with sound, then jump forward and back. Press Space, step with the left and right arrows and use the down arrow to open the next file. Quit with Command-Q and reopen. Check that the app can be used without a network connection. If playback fails, review FORMATS.md and the Mac's audio output.
-
-## Remove
-
-Quit VideoNest System and move the app to Trash. The app does not install background services. Ratings and other local data can remain. See PRIVACY.md for their locations and clearing options.
+Quit the app and move it from Applications to the Trash. Local settings, history and ratings may remain. See [Privacy](PRIVACY.md) for storage locations and clearing options.

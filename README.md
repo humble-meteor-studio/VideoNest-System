@@ -4,6 +4,10 @@
 
 Review a folder of local videos on your Mac. Move between clips with the arrow keys, step through a paused shot and compare possible duplicates. Quick Review plays short samples from different points in a video. Ratings, folder sessions and the optional index stay on the Mac.
 
+[Download VideoNest System 2.0.0 for Mac](https://github.com/humble-meteor-studio/VideoNest-System/releases/tag/videonest-system-v2.0.0)
+
+The app is locally signed and has not been notarized by Apple. macOS may block the first launch. Read the installation guide before opening the app.
+
 [Installation](INSTALLATION.md) · [Formats](FORMATS.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
 
 ## Getting started
