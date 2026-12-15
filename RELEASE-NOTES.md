@@ -1,6 +1,13 @@
 # VideoNest System 3.0.0
 
-Build 17 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
+Build 18 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
+
+## Release candidate 2
+
+- Open the selected recording first in large camera folders. Keep mute and start-paused behavior consistent when switching videos.
+- Pause a tour with Space, preserve a locked view and step accurately during rapid input. Bookmarks and snapshots follow the displayed view.
+- Recheck changed originals before saving and keep review data linked across disk reconnects on supported volumes.
+- Reduce double edges and exposure changes near the lens seams. Nearby objects may still show stitching artifacts.
 
 ## What’s new since 2.2.0
 

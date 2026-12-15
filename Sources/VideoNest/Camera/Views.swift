@@ -42,6 +42,7 @@ struct ViewBookmark: Identifiable, Codable, Equatable {
   let id: UUID
   let frame: Int
   let view: ViewPose
+  var motionEnabled: Bool? = nil
 
   var title: String {
     let ms = Int(Double(frame) / frameRate * 1000)
@@ -104,21 +105,33 @@ struct ViewBookmark: Identifiable, Codable, Equatable {
     else { throw Self.unavailable }
   }
 
-  func load(_ take: Take) throws -> Entry {
+  func load(_ take: Take, migrate: Bool = true) throws -> Entry {
     guard take.playable, take.issue == nil, let master = take.master,
-      take.members.contains(master), take.count > 0, take.fingerprint.utf8.count == 64,
+      TakeScan.matchesVersion(take), take.members.contains(master), take.count > 0, take.fingerprint.utf8.count == 64,
       take.fingerprint.allSatisfy({ $0.isASCII && $0.isHexDigit })
     else { throw Self.unavailable }
     // An explicit local edit, including removal of the last bookmark, always wins.
     let key = take.fingerprint + ".json"
-    let entry: Entry
-    if let imported, let directory,
-      !FileManager.default.fileExists(atPath: directory.appending(path: key).path)
-    {
-      entry = try imported(take) ?? Entry()
-    } else {
-      entry = try read(key, fallback: Entry())
+    if let directory, !FileManager.default.fileExists(atPath: directory.appending(path: key).path) {
+      let fallback: Entry
+      if let old = take.legacyFingerprint,
+         FileManager.default.fileExists(atPath: directory.appending(path: old + ".json").path) {
+        fallback = try read(old + ".json", fallback: Entry())
+      } else {
+        let importedEntry = try imported?(take) ?? Entry()
+        try validate(importedEntry, for: take)
+        return importedEntry
+      }
+      try validate(fallback, for: take)
+      if migrate {
+        guard TakeScan.matchesVersion(take) else { throw Self.unavailable }
+        // Keep the old file untouched for previous builds. Never overwrite another editor.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(fallback).write(to: directory.appending(path: key), options: .withoutOverwriting)
+      }
+      return fallback
     }
+    let entry = try read(key, fallback: Entry())
     try validate(entry, for: take)
     return entry
   }
@@ -132,6 +145,7 @@ struct ViewBookmark: Identifiable, Codable, Equatable {
     edit(&entry)
     if entry != old {
       try validate(entry, for: take)
+      guard TakeScan.matchesVersion(take) else { throw Self.unavailable }
       try write(entry, key: take.fingerprint + ".json")
     }
     return entry

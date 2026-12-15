@@ -63,6 +63,15 @@ import Foundation
     player.openIntegrated(pair, at: 100)
     try await wait("master pair") { player.index == 100 }
     player.rotate(75, -15)
+    func present() throws {
+      guard let image = player.image else { throw PreviewError("no picture") }
+      let visible = CameraPresentation(image: image,
+        pose: ViewPose(player.direction, mode: player.mode), motion: player.smoothing,
+        size: CGSize(width: 1280, height: 800))
+      player.didPresent(visible, token: player.presentation, at: ProcessInfo.processInfo.systemUptime)
+      try check(player.canBookmark, "expected presentation receipt")
+    }
+    try present()
     player.addBookmark()
     let frozen = player.image
     let stale = try mover.prepare(pair, trash: false, archiveName: "sorted")
@@ -95,5 +104,26 @@ import Foundation
     let pairRestored = try await mover.undo(pairReceipt)
     try check(try hashes(pairRestored.members) == Array(expected.prefix(2)), "pair restore")
     print("Missing lens, late proxy, stale confirmation, bookmark recovery, archive and undo SHA-256 OK")
+    // Replace a real lens with an identical copy between receipt and user action.
+    let original = try await scanned()
+    player.openIntegrated(original, at: 25)
+    try await wait("reopened") { player.index == 25 }
+    try present()
+    let old = root.appending(path: "old.lens")
+    try fm.moveItem(at: copies[0], to: old)
+    try fm.copyItem(at: old, to: copies[0])
+    try check(!TakeScan.matchesVersion(original), "file substitution")
+    var changed = false
+    player.onRecordingChanged = { changed = true }
+    player.addBookmark()
+    try check(changed && player.image == nil && !player.canBookmark, "refuse stale bookmark")
+    let replacement = try await scanned()
+    let records = ViewStore(directory: root)
+    try check(try records.load(replacement).bookmarks.isEmpty, "no bookmark on replacement")
+    try fm.removeItem(at: copies[0])
+    try fm.moveItem(at: old, to: copies[0])
+    let previous = try await scanned()
+    try check(try records.load(previous).bookmarks.count == 1, "original bookmarks preserved")
+    print("Replaced lens blocks stale bookmarks and preserves prior decisions")
   }
 }

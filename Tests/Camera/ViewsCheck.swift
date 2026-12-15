@@ -35,25 +35,33 @@ import MetalKit
         try await Task.sleep(for: .milliseconds(5))
       }
     }
+    // No window in this test. Simulate the Metal presentation receipt explicitly.
+    func present(_ p: Player) -> Bool {
+      guard !p.loading, let image = p.image, p.position == p.index else { return false }
+      let visible = CameraPresentation(image: image, pose: ViewPose(p.direction, mode: p.mode),
+        motion: p.smoothing, size: CGSize(width: 1280, height: 800))
+      p.didPresent(visible, token: p.presentation, at: CACurrentMediaTime())
+      return p.presentedMaster
+    }
     let p = player()
     defer { p.closeIntegrated() }
     let takes = try await TakeScan.scan(dir)
     try check(takes.count == 4, "fixture")
     p.openIntegrated(takes[0])
-    try await wait("first recording") { p.canBookmark && takes.count == 4 }
+    try await wait("first recording") { present(p) && p.canBookmark && takes.count == 4 }
     let a = takes[0]
     let b = takes[1]
     try check(!p.lockDirection && !p.rememberView && p.bookmarks.isEmpty, "opt-in defaults")
     p.rotate(50, 27)
     p.openIntegrated(b)
-    try await wait("fresh view") { p.canBookmark && p.direction == Direction() }
+    try await wait("fresh view") { present(p) && p.canBookmark && p.direction == Direction() }
     p.toggleRememberView()
     p.rotate(171, -35)
     p.zoom(0.65)
     let first = p.direction
     p.seek(b.count - 1, resume: false)
     try check(!p.canBookmark, "pending seek")
-    try await wait("last frame") { p.canBookmark && p.index == b.count - 1 }
+    try await wait("last frame") { present(p) && p.canBookmark && p.index == b.count - 1 }
     p.addBookmark()
     p.addBookmark()
     try check(p.bookmarks.count == 1 && p.bookmarkFeedback == "Already bookmarked", "no duplicates")
@@ -63,9 +71,10 @@ import MetalKit
     p.zoom(1.25)
     let planet = p.direction
     try check(p.mode == .planet && planet.pitch == 0 && planet.fov > first.fov, "planet controls")
+    try check(present(p), "new projection presented")
     p.addBookmark()
     p.seek(0, resume: false)
-    try await wait("start frame") { p.canBookmark && p.index == 0 }
+    try await wait("start frame") { present(p) && p.canBookmark && p.index == 0 }
     p.addBookmark()
     try check(
       p.bookmarks.map(\.frame) == [0, b.count - 1, b.count - 1], "order and separate angles")
@@ -74,12 +83,12 @@ import MetalKit
     try await wait("live") { p.index > 2 && p.playing }
     p.jump(to: last)
     try await wait("jump paused") {
-      p.canBookmark && p.index == last.frame && !p.playing && p.audio?.isRunning == false
+      present(p) && p.canBookmark && p.index == last.frame && !p.playing && p.audio?.isRunning == false
     }
     try check(p.direction == first && p.mode == .single, "restore exact view")
     p.openIntegrated(a)
     try check(p.bookmarkFeedback == nil, "feedback lifetime")
-    try await wait("different take") { p.canBookmark && p.bookmarks.isEmpty }
+    try await wait("different take") { present(p) && p.canBookmark && p.bookmarks.isEmpty }
     p.jump(to: last)
     try check(p.position == 0 && p.direction == Direction(), "stale jump")
     print(
@@ -90,12 +99,12 @@ import MetalKit
     p.rotate(90, 8)
     let locked = p.direction
     p.openIntegrated(b)
-    try await wait("lock") { p.canBookmark && p.direction == locked && p.bookmarks.count == 3 }
+    try await wait("lock") { present(p) && p.canBookmark && p.direction == locked && p.bookmarks.count == 3 }
     p.toggleLockDirection()
     p.openIntegrated(a)
-    try await wait("first memory") { p.canBookmark && p.direction == Direction(yaw: 11, pitch: 12) }
+    try await wait("first memory") { present(p) && p.canBookmark && p.direction == Direction(yaw: 11, pitch: 12) }
     p.openIntegrated(b)
-    try await wait("second memory") { p.canBookmark && p.direction == first }
+    try await wait("second memory") { present(p) && p.canBookmark && p.direction == first }
     p.jump(to: start)
     try await wait("planet") { p.index == 0 && p.mode == .planet && p.direction == planet }
     p.removeBookmark(last)
@@ -103,20 +112,65 @@ import MetalKit
     let q = player()
     defer { q.closeIntegrated() }
     q.openIntegrated(b)
-    try await wait("relaunch") { q.canBookmark && q.mode == .planet && q.bookmarks.count == 2 }
+    try await wait("relaunch") { present(q) && q.canBookmark && q.mode == .planet && q.bookmarks.count == 2 }
     try check(
       q.rememberView && !q.lockDirection && q.direction == planet && q.bookmarks[0] == start,
       "persistent views")
     q.playSamples(.guided)
     try await wait("tour") { q.tour != nil && q.index > 30 }
     q.openIntegrated(a)
-    try await wait("after tour") { q.canBookmark && q.current == a }
+    try await wait("after tour") { present(q) && q.canBookmark && q.current == a }
     q.openIntegrated(b)
     try await wait("preserved manual pose") {
-      q.canBookmark && q.mode == .planet && q.direction == planet
+      present(q) && q.canBookmark && q.mode == .planet && q.direction == planet
     }
     q.toggleRememberView()
     q.closeIntegrated()
+    let control = player()
+    defer { control.closeIntegrated() }
+    control.openIntegrated(b)
+    try await wait("first decoded") { control.image != nil && !control.loading }
+    try check(!control.canBookmark && !control.presentedMaster, "decoded is not presented")
+    control.rotate(70, 0)
+    control.toggleLockDirection()
+    let pinned = control.direction
+    for style in TourStyle.allCases {
+      control.playSamples(style, count: 2, seconds: 1, sound: false)
+      try await wait("turn during tour") { control.direction != pinned && control.tour != nil }
+      if style == .guided { control.stopSamples() }
+      else { try await wait("natural end") { control.tour == nil } }
+      control.openIntegrated(a)
+      try await wait("locked next") { control.image != nil && control.direction == pinned }
+      control.openIntegrated(b)
+      try await wait("locked return") { control.image != nil && control.direction == pinned }
+    }
+    control.toggleLockDirection()
+    control.toggleMotion()
+    try await wait("sensor ready") { control.smoothing != nil }
+    try check(present(control), "visible master")
+    guard let shown = control.visibleFrame else { throw PreviewError("missing receipt") }
+    let token = control.presentation
+    control.toggle()
+    try await wait("decode ahead") { control.index >= 3 }
+    control.rotate(15, 0)
+    control.addBookmark()
+    let marked = control.bookmarks.first { $0.view == shown.pose && $0.motionEnabled == true }
+    guard let marked else { throw PreviewError("wrong bookmark pose or motion") }
+    try check(marked.frame == shown.image.pair.index, "used decoded frame instead of presentation")
+    control.freeze(shown)
+    try check(control.image === shown.image && control.direction == shown.pose.direction,
+              "inspection must use displayed image")
+    control.openIntegrated(b)
+    try await wait("restored store") { control.image != nil && control.bookmarks.contains(marked) }
+    control.didPresent(shown, token: token, at: CACurrentMediaTime())
+    try check(!control.canBookmark, "late receipt after switch")
+    control.jump(to: marked)
+    try await wait("restored motion") {
+      control.smoothing != nil && control.direction == pinned && control.index == marked.frame
+    }
+    control.removeBookmark(marked)
+    control.closeIntegrated()
+    print("Presentation receipt, locked tours, delayed callback and motion bookmark OK")
     print("Lock overrides saved views, separate memories, relaunch, removal and tour isolation OK")
     let db = ViewStore(directory: store)
     let disk = store.appending(path: "views-v1").appending(path: b.fingerprint + ".json")
@@ -152,6 +206,11 @@ import MetalKit
           clips[0].id.split(separator: "_").last!.count) + "88421.insv"
       try fm.moveItem(at: item, to: mixed.appending(path: String(renamed)))
     }
+    var stale = 0
+    control.onRecordingChanged = { stale += 1 }
+    control.openIntegrated(clips[0])
+    try await wait("changed files blocked") { stale == 1 && !control.loading }
+    try check(!control.canBookmark && control.image == nil, "revalidate before opening")
     let renamed = try await TakeScan.scan(mixed)
     try check(renamed.count == 1 && renamed[0].id != clips[0].id, "renamed pair")
     try check(try db.load(renamed[0]).bookmarks == [start], "bookmark missing after rename")

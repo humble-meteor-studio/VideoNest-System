@@ -21,6 +21,8 @@ import AVFoundation
       if ready() { return }
       await delay(20)
     }
+    print("diagnostics: current stamp",app.camera?.current.map(TakeScan.matchesVersion) == true,
+          "notice",app.camera?.notice != nil, "canRate",app.camera?.canRate == true)
     fail(why)
   }
   func key(_ code: UInt16, _ text: String = "", down: Bool = true, repeated: Bool = false) {
@@ -47,6 +49,7 @@ import AVFoundation
   NSApp.activate()
   host.makeKeyAndOrderFront(nil)
   UserDefaults.standard.set(true, forKey: "reviewAdvance")
+  UserDefaults.standard.set(true, forKey: PlayerPreferences.startPaused)
   app.player.isMuted = true
   func cameraReady() -> Bool {
     app.cameraActive && app.phase == .ready && app.camera?.canRate == true && app.visibleVideoCount == 3
@@ -59,12 +62,41 @@ import AVFoundation
   guard let camera = app.camera, let take = camera.current, let master = take.master else {
     fail("no master")
   }
-  check(take.members.count == 3 && camera.muted, "group and silent playback")
+  check(take.members.count == 3 && camera.muted && camera.audio?.muted == true && !camera.playing,
+        "start paused and inherit mute")
+  camera.toggleMute()
+  check(!app.player.isMuted && !camera.playing, "unmute while paused carries over")
+  camera.toggleMute()
+  check(app.player.isMuted && camera.muted, "mute returns to ordinary player")
+  UserDefaults.standard.set(false, forKey: PlayerPreferences.startPaused)
+  print("PASS paused first open and shared mute")
   print("Selected", app.visibleFiles.map { $0.pathExtension }, "first in queue", app.queue?.index ?? -1)
   check(app.visibleFiles.map { $0.path } == [master.path, mp4.path, avi.path], "keep camera-first order")
   app.open([mp4, members[0], avi, members[2], members[1]])
   await wait("ordinary-first multi-select") { ordinaryReady(mp4) }
   check(app.visibleFiles.map { $0.path } == [mp4.path, master.path, avi.path], "keep ordinary-first order")
+  // Change a copied lens between multi-selection and open. A transient
+  // timestamp change needs a full reopen even if the pair ID remains stable.
+  let fm = FileManager.default
+  try! fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 90)], ofItemAtPath: master.path)
+  check(!TakeScan.matchesVersion(take), "timestamp change invalidates snapshot")
+  app.select(master)
+  await wait("new file stamp after metadata change") {
+    cameraReady() && camera.current?.version != take.version && camera.current?.fingerprint == take.fingerprint
+  }
+  app.select(mp4)
+  await wait("return after changed stamp") { ordinaryReady(mp4) }
+  let backup = dir.deletingLastPathComponent().appending(path: "previous-master.insv")
+  try! fm.moveItem(at: master, to: backup)
+  try! fm.copyItem(at: backup, to: master)
+  app.select(master)
+  await wait("new identity on replacement") {
+    cameraReady() && camera.current?.fingerprint != take.fingerprint && camera.bookmarks.isEmpty
+  }
+  check(!camera.playing, "changed recording must reopen paused")
+  print("PASS changed version and replacement revalidated in a multi-selection")
+  app.select(mp4)
+  await wait("return after replacement") { ordinaryReady(mp4) }
   for file in members {
     app.open([file])
     await wait("open group member", cameraReady)
@@ -95,8 +127,17 @@ import AVFoundation
   key(123)
   key(123, down: false)
   await wait("single back step") { app.canRate && camera.frame == after - 1 }
+  for delta in [1, -1] {
+    let start = camera.frame
+    for _ in 0..<4 { app.stepFrame(delta) }
+    await wait("accumulate burst steps") { camera.frame == start + 4 * delta && app.canRate }
+  }
   camera.rotate(156, 15)
   camera.zoom(0.7)
+  func viewPresented() -> Bool {
+    camera.presentedPose == ViewPose(camera.direction, mode: camera.mode) && camera.presentedIndex == camera.frame
+  }
+  await wait("present bookmark view", viewPresented)
   camera.addBookmark()
   guard let mark = camera.bookmarks.first else { fail("add bookmark") }
   key(40, "k")
@@ -129,7 +170,27 @@ import AVFoundation
   }
   // Check that the ordinary sample controller hands over to this session and
   // relinquishes it when the viewer takes over.
-  app.quickReview.start(app, plan: QuickReviewPlan(count: 2, seconds: 1, minimum: 0, sound: false))
+  camera.toggleLockDirection()
+  let locked = camera.direction
+  let tour = QuickReviewPlan(count: 2, seconds: 2, minimum: 0, sound: false)
+  app.quickReview.start(app, plan: tour)
+  await wait("camera tour moves away from locked view") {
+    camera.tour == .guided && camera.playing && camera.direction != locked && camera.canRate
+  }
+  key(49, " ")
+  await wait("space pauses once") { !camera.playing && camera.tour == nil && !app.quickReview.isRunning }
+  app.select(avi)
+  await wait("muted AVI after tour") { ordinaryReady(avi) && app.player.isMuted }
+  app.select(master)
+  await wait("direction restored") { cameraReady() && camera.direction == locked && camera.lockDirection }
+  camera.toggleLockDirection()
+  app.quickReview.start(app, plan: tour)
+  await wait("tour before skip") { camera.tour != nil && camera.playing && camera.canRate }
+  app.skip(1)
+  await wait("skip leaves tour playing") { camera.tour == nil && camera.playing && camera.canRate }
+  camera.pause()
+  print("PASS step bursts, tour pause, skip, locked direction and mute across engines")
+  app.quickReview.start(app, plan: tour)
   await wait("sample handoff") { camera.tour == .guided && camera.sampleTotal == 2 && app.quickReview.isRunning }
   camera.rotate(1, 0)
   await wait("manual handoff") { camera.tour == nil && !app.quickReview.isRunning && !camera.playing }
@@ -141,6 +202,7 @@ import AVFoundation
   camera.pause()
   camera.reset()
   camera.setMode(.dual)
+  await wait("dual view presented", viewPresented)
   let frozen = camera.image
   let rear = canvas.convert(NSPoint(x: canvas.bounds.width * 0.75, y: canvas.bounds.midY), to: nil)
   for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -154,6 +216,7 @@ import AVFoundation
       && camera.image === frozen && !camera.playing
   }
   camera.setMode(.panorama)
+  await wait("panorama presented", viewPresented)
   print("PASS Quick Review and manual input, precise rear inspection in Dual View")
   func doubleClick(_ surface: Canvas) {
     let point = surface.convert(NSPoint(x: surface.bounds.midX, y: surface.bounds.midY), to: nil)

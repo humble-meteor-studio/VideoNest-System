@@ -11,6 +11,8 @@ For the most predictable playback, choose **MP4 with H.264 video and AAC audio**
 | Valid pair with an inconsistent preview | Review the warning. Rating, export and moves remain unavailable until the group is unambiguous. |
 | Missing lens, conflicting roles or unrecognized file | Check Needs Attention. Wait for transfers to finish. Keep original names and both lenses in the same directory. |
 
+A standalone JPEG or exported MP4 with the same base name stays separate. An incomplete transfer or an ambiguous extra camera file can block group actions. Keep the originals together. The player checks lens timing and matching audio samples. Some pairs with silent audio or unfamiliar track lengths may fail verification.
+
 Motion smoothing is experimental, off by default and limited to the validated 500 Hz sensor profile on firmware `v1.2.64_build1`. It reduces some short movements. It does not provide horizon lock. Stitching is approximate, especially for subjects close to a seam. This release has no general spherical MP4 detection, automatic chapter chaining, standalone LRV support or 360° movie export. Other camera models, capture modes and frame rates remain unverified.
 
 ## Compatibility playback

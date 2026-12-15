@@ -103,14 +103,13 @@ struct IntegratedCameraView: View {
     HStack(spacing: 10) {
       button(
         player.playing ? "pause.fill" : "play.fill", player.playing ? "Pause" : "Play",
-        player.toggle)
+        player.onToggle ?? player.toggle)
       button(
         player.audioUnavailable
           ? "speaker.slash" : (player.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"),
         player.audioUnavailable ? "Audio unavailable" : (player.muted ? "Unmute" : "Mute")
       ) {
-        player.muted.toggle()
-        player.activate()
+        player.toggleMute()
       }.disabled(player.audioUnavailable)
       Text(time(player.position)).monospacedDigit()
       Slider(

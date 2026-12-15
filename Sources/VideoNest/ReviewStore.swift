@@ -38,6 +38,41 @@ struct ReviewSession: Codable, Sendable {
     var passIDs: Set<String>? = nil
     var remaining: Int? = nil
     var cameraFrame: Int? = nil
+    fileprivate var cameraKeys: Set<String> {
+        var ids = Set([fileIdentity, lastRatedID].compactMap { $0 })
+        for values in [knownIDs, skippedIDs, passIDs] { if let values { ids.formUnion(values) } }
+        return ids.filter { $0.hasPrefix("pair:") }
+    }
+
+    // An opening session can already have been read when its queue becomes available.
+    func updatingCameraIDs(using takes: [URL: Take]) -> Self {
+        guard !takes.isEmpty else { return self }
+        return replacing(Self.aliases(takes, matching: cameraKeys))
+    }
+
+    fileprivate static func aliases(_ takes: [URL: Take], matching wanted: Set<String>) -> [String: String] {
+        guard !wanted.isEmpty else { return [:] }
+        var result = [String: String]()
+        for (file, take) in takes {
+            guard let old = take.legacyFingerprint, wanted.contains("pair:" + old),
+                  let id = ReviewStore.recordingID(take, for: file) else { continue }
+            result["pair:" + old] = id
+        }
+        return result
+    }
+
+    fileprivate func replacing(_ aliases: [String: String]) -> Self {
+        guard !aliases.isEmpty else { return self }
+        func map(_ key: String) -> String { aliases[key] ?? key }
+        var copy = self
+        copy.fileIdentity = fileIdentity.map(map)
+        copy.lastRatedID = lastRatedID.map(map)
+        copy.knownIDs = knownIDs.map { Set($0.map(map)) }
+        copy.skippedIDs = skippedIDs.map { Set($0.map(map)) }
+        copy.passIDs = passIDs.map { Set($0.map(map)) }
+        return copy
+    }
+
 }
 
 @MainActor
@@ -86,12 +121,21 @@ final class ReviewStore {
                 try ReviewDatabase.upgrade(from: URL.applicationSupportDirectory
                     .appending(path: "VideoNest System/Review.sqlite"), to: database)
             }
+            let views = base.appending(path: "views-v1")
+            if FileManager.default.fileExists(atPath: views.path) {
+                let files = try FileManager.default.contentsOfDirectory(at: views, includingPropertiesForKeys: nil)
+                pendingViewKeys = Set(files.filter { $0.pathExtension == "json" }
+                    .map { $0.deletingPathExtension().lastPathComponent }.filter { $0.count == 64 })
+            }
             guard FileManager.default.fileExists(atPath: database.path) else { return }
             guard let id = Self.identity(for: database) else { throw ReviewDatabase.Failure.invalidStore }
             progress.withLock { $0.databaseID = id }
             try ReviewDatabase.open(database, writable: false) { db in
                 ratings = try ReviewDatabase.read(ReviewStatus.self, table: "ratings", in: db)
                 sessions = try ReviewDatabase.read(ReviewSession.self, table: "sessions", in: db)
+                legacyCandidates = Set(ratings.keys.filter { $0.hasPrefix("pair:") })
+                for session in sessions.values { legacyCandidates.formUnion(session.cameraKeys) }
+                legacyCandidates.formUnion(try ReviewDatabase.importedViewIDs(in: db))
             }
         } catch {
             // Never replace an unsupported or damaged database with an empty snapshot.
@@ -116,8 +160,78 @@ final class ReviewStore {
         return identity(for: url, volumes: &volumes)
     }
 
+    private var pendingViewKeys = Set<String>()
+    private var legacyCandidates = Set<String>()
     private var recordings: [URL: Take] = [:]
+    // Migrate only IDs reproduced from verified original pairs. Unmatched old
+    // hashes are never inferred from filenames, timestamps or a partial group.
+    private func migrate(_ takes: [URL: Take]) {
+        guard storageError == nil, !takes.isEmpty else { return }
+        // An external disk can be renumbered next time it mounts. Promote any
+        // matching old view file while its original identity is still available.
+        if !pendingViewKeys.isEmpty {
+            let views = ViewStore(directory: database.deletingLastPathComponent())
+            for take in takes.values {
+                guard let old = take.legacyFingerprint, pendingViewKeys.contains(old),
+                      !pendingViewKeys.contains(take.fingerprint), TakeScan.stillCurrent(take) else { continue }
+                if (try? views.load(take)) != nil { pendingViewKeys.remove(old) }
+            }
+        }
+        guard !legacyCandidates.isEmpty else { return }
+        let aliases = ReviewSession.aliases(takes, matching: legacyCandidates)
+        guard !aliases.isEmpty else { return }
+        flush()
+        guard storageError == nil, let id = progress.withLock({ $0.databaseID }),
+              Self.identity(for: database) == id else { return }
+        let updates = sessions.filter { !$0.value.cameraKeys.isDisjoint(with: aliases.keys) }
+            .mapValues { $0.replacing(aliases) }
+        var migrated = ratings
+        do {
+            try ReviewDatabase.open(database, writable: true) { db in
+                guard Self.identity(for: database) == id,
+                      sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
+                    throw ReviewDatabase.Failure.invalidStore
+                }
+                do {
+                    for (old, key) in aliases {
+                        if let value = migrated.removeValue(forKey: old) {
+                            if migrated[key] == nil {
+                                try ReviewDatabase.write(JSONEncoder().encode(value), key: key,
+                                                         table: "ratings", in: db, replace: false)
+                                migrated[key] = value
+                            }
+                            try ReviewDatabase.write(nil, key: old, table: "ratings", in: db)
+                        }
+                        let oldView = String(old.dropFirst(5)), newView = String(key.dropFirst(5))
+                        if let entry = try ReviewDatabase.importedView(oldView, in: db),
+                           try ReviewDatabase.importedView(newView, in: db) == nil {
+                            try ReviewDatabase.write(JSONEncoder().encode(entry), key: newView,
+                                                     table: "camera_views", in: db, replace: false)
+                            try ReviewDatabase.write(nil, key: oldView, table: "camera_views", in: db)
+                        }
+                    }
+                    for (key, session) in updates {
+                        try ReviewDatabase.write(JSONEncoder().encode(session), key: key, table: "sessions", in: db)
+                    }
+                    guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
+                        throw ReviewDatabase.Failure.invalidStore
+                    }
+                } catch {
+                    sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+                    throw error
+                }
+            }
+            legacyCandidates.subtract(aliases.keys)
+            ratings = migrated
+            sessions.merge(updates) { _, updated in updated }
+        } catch {
+            storageError = "Camera review data could not be upgraded. Existing data was preserved. Reopen VideoNest to retry."
+            if let storageError { onError?(storageError) }
+        }
+    }
+
     func bind(_ takes: [URL: Take]) {
+        migrate(takes)
         // Queue mutations (including Undo after the last row disappeared)
         // need the cached rating before the next asynchronous directory scan.
         for url in recordings.keys where takes[url] == nil {

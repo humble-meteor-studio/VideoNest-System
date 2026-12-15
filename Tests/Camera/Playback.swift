@@ -152,6 +152,16 @@ func footprint() -> Int {
         try await wait(p, "step") { p.index == to && p.image?.isProxy == false }
       }
       try require(p.index == baseline && p.audio?.isRunning == false, "step")
+      for ms in [0, 10, 25, 55] {
+        for delta in [-1, 1] {
+          let goal = p.index + delta * 2
+          p.step(delta)
+          if ms > 0 { try await Task.sleep(for: .milliseconds(ms)) }
+          p.step(delta)
+          try await wait(p, "two successive steps") { p.index == goal && p.position == goal }
+        }
+      }
+      try require(p.index == baseline && !p.playing, "rapid steps keep accurate position")
       p.toggle()
       try await wait(p, "start") { p.index >= baseline + 5 && p.audio?.isRunning == true }
       for j in 1...20 {

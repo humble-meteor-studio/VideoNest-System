@@ -1,6 +1,6 @@
 # VideoNest System
 
-**3.0.0 · Build 17** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
+**3.0.0 · Build 18** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
 
 Review a folder of local videos on your Mac. Move between clips with the arrow keys, step through a paused shot and compare possible duplicates. Quick Review plays short samples from different points in a video. Ratings, folder sessions and the optional index stay on the Mac.
 
@@ -63,6 +63,8 @@ Ratings stay on this Mac. To save review progress between visits, enable **Setti
 
 Open a folder, drag files into VideoNest or select either lens file in Finder. VideoNest recognizes supported Insta360 ONE R files automatically. A folder with one MP4, one AVI, two matching INSV originals and their optional preview shows **three videos**. Use ↑ and ↓ to browse them in the same window, including in full screen.
 
+In larger camera folders, opening a single recording prioritizes that recording while the rest of the list is verified. Wait for the scan to finish before checking totals. **Start new files paused** and mute apply across ordinary and camera videos.
+
 Keep both lens files in the same folder with their original camera names. The **360°** menu appears for camera recordings. If copying is incomplete, check **Needs Attention** and try again once both files have arrived. See [supported combinations and limits](FORMATS.md).
 
 | Action | Control |
@@ -72,12 +74,14 @@ Keep both lens files in the same folder with their original camera names. The **
 | Inspect an overview | Click a detail once to pause and open it in 360° View. Double-click to toggle full screen. |
 | Return to a precise frame and direction | Press ⌘D, then choose a bookmark from **View → 360° View**. |
 | Compare directions across recordings | Use **Lock Direction** for this session. It takes precedence over **Remember View**. |
-| Sample a recording | Choose **Guided Tour** or **Slow Pan**. Move the view yourself to stop the tour. |
+| Sample a recording | Choose **Guided Tour** or **Slow Pan**. Press Space to pause or skip to continue normal playback. Tour movements leave your locked direction unchanged. |
 | Save the view | Use ⇧⌘S to save a PNG or ⇧⌘C to copy it. A contact sheet captures four directions at up to five times. |
+
+Bookmarks and PNG snapshots use the frame and view last displayed from the originals. Wait for a sharp frame after scrubbing. Bookmarks also remember motion smoothing. If a lens file changes, VideoNest checks the pair again before saving.
 
 One decision applies to the whole recording. **Remove Later** is a rating. **Archive** moves the verified originals and optional preview after confirmation. Check the names and destination first. Trash requires a verifiable recovery path. If unavailable, use Archive or Remove Later. Undo a move with ⌘Z before quitting. If a move was interrupted, check each listed location. VideoNest will not replay the move. Duplicate searches skip camera groups.
 
-For previous test builds, open a folder of verified recordings and choose **Review → Import Preview Data…**. Check matched, missing and conflicting entries. Existing decisions take priority. You can repeat the import. See [local storage and rollback](PRIVACY.md).
+For previous test builds, open a folder of verified recordings and choose **Review → Import Preview Data…**. This imports matched camera recordings in the selection and ordinary video ratings and folder positions across the entire Preview database. Check matched, missing and conflicting entries. Existing decisions take priority. You can repeat the import. See [local storage and rollback](PRIVACY.md).
 
 ## Build and test
 
@@ -119,6 +123,6 @@ Copyright © 2026 Humble Meteor Studio. You may redistribute and modify this sof
 
 ### Camera regression checks
 
-The Swift package includes the Nest360 engine. Use the build script to bundle its Metal shader. Use `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest System 3.0.0 RC 1.app"` for isolated testing without registering document handlers.
+The Swift package includes the Nest360 engine. Use the build script to bundle its Metal shader. Use `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest System 3.0.0 RC 2.app"` for isolated testing without registering document handlers.
 
-Run `./Tests/CameraQueue.sh` for synthetic grouping cases. With local ONE R test footage, pass the fixture folder to that script to cover grouped selections and live updates. For end-to-end testing, use `./Tests/MixedPlayback.sh helper silent.mp4 silent.avi lens00.insv log-directory`. Supply the actual camera filename including its original role and an existing writable test directory on a local disk. The test copies the three members, switches to full screen and exercises file actions only in the temporary folder. Keep private recordings outside the source tree. Repeat these checks when changing routing, presentation, review or file operations.
+Run `bash Tests/Camera/seam.sh` to check moving edges and exposure across the blend. Run `./Tests/CameraQueue.sh` for synthetic grouping cases. With local ONE R test footage, pass the fixture folder to that script to cover grouped selections and live updates. For end-to-end testing, use `./Tests/MixedPlayback.sh helper silent.mp4 silent.avi lens00.insv log-directory`. Supply the actual camera filename including its original role and an existing writable test directory on a local disk. The test copies the three members, switches to full screen and exercises file actions only in the temporary folder. Keep private recordings outside the source tree. Repeat these checks when changing routing, presentation, review or file operations.

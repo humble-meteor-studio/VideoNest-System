@@ -171,19 +171,27 @@ extension ReviewStorage {
         let take = try await TakeScan.scan(folder).first!
         let master = take.master!
         precondition(take.reviewable && take.fingerprint != chosen.fingerprint)
+        try checkLegacyKeys(in: root.appending(path: "rc1"), folder: folder, take: take)
         await store.prepare([master], takes: [master: take])
         let preview = ReviewStore(directory: ordinary)
         let clip = root.appending(path: "a.mov")
         precondition(preview.setStatus(.again, for: clip))
         preview.flush()
         try ResumeStore(directory: legacy).save(folder: folder, take: take, frame: 2)
-        try JSONEncoder().encode([take.fingerprint: "later"]).write(to: legacy.appending(path: "ratings-v1.json"))
+        let legacyID = take.legacyFingerprint!
+        try JSONEncoder().encode([legacyID: "later"]).write(to: legacy.appending(path: "ratings-v1.json"))
+        let oldResume = legacy.appending(path: "resume-v1.json")
+        let updatedResume = try String(contentsOf: oldResume, encoding: .utf8)
+            .replacingOccurrences(of: take.fingerprint, with: legacyID)
+        try Data(updatedResume.utf8).write(to: oldResume)
         let pose = ViewPose(Direction(), mode: .single)
         let mark = ViewBookmark(id: UUID(), frame: 1, view: pose)
         try ViewStore(directory: legacy).update(take) { $0.bookmarks = [mark] }
+        let futurePath = legacy.appending(path: "views-v1/" + take.fingerprint + ".json")
+        try fm.moveItem(at: futurePath, to: legacy.appending(path: "views-v1/" + legacyID + ".json"))
         try Data([1]).write(to: legacy.appending(path: "pending-move.txt"))
         let plan = try store.previewImport(takes: [master: take], preview: legacy, ordinary: ordinary)
-        precondition(plan.hasChanges)
+        precondition(plan.hasChanges && plan.message.contains("even from other folders"))
         // Simulate a failed write after inserting ratings. The new decisions,
         // positions and views must commit atomically or be absent together.
         let database = target.appending(path: "Review.sqlite")
@@ -212,7 +220,7 @@ extension ReviewStorage {
         let imported = try ReviewStore.importedView(for: take, directory: target)
         precondition(imported?.bookmarks == [mark])
         let again = try next.previewImport(takes: [master: take], preview: legacy, ordinary: ordinary)
-        precondition(!again.hasChanges)
+        precondition(!again.hasChanges && !fm.fileExists(atPath: futurePath.path))
         precondition(next.setStatus(.keep, for: clip))
         let conflict = try next.previewImport(takes: [master: take], preview: legacy, ordinary: ordinary)
         precondition(!conflict.hasChanges && next.status(for: clip) == .keep)
@@ -246,9 +254,89 @@ extension ReviewStorage {
         let restored = try await moves.undo(archived)
         next.bind([master: restored])
         precondition(next.setStatus(.keep, for: master))
+        let views = ViewStore(directory: target)
+        let before = try views.update(restored) {
+            $0.bookmarks = [ViewBookmark(id: UUID(), frame: 3, view: pose, motionEnabled: true)]
+        }
+        let reloaded = try views.load(restored)
+        precondition(reloaded == before && reloaded.bookmarks.first?.motionEnabled == true)
+        let savedFile = target.appending(path: "views-v1/" + restored.fingerprint + ".json")
+        let bytes = try Data(contentsOf: savedFile)
+        let swap = restored.members[1]
+        let away = folder.appending(path: "old-lens")
+        try fm.moveItem(at: swap, to: away)
+        try fm.copyItem(at: away, to: swap)
+        precondition((try? views.update(restored) { $0.bookmarks.removeAll() }) == nil)
+        let preserved = try Data(contentsOf: savedFile)
+        precondition(bytes == preserved)
+        print("PASS motion-enabled bookmark round trip and replaced lens refuses edits")
         try fm.removeItem(at: restored.members[1])
         precondition(!next.setStatus(.removeLater, for: master))
         next.flush()
         print("PASS two and three member archive + undo, late LRV, missing lens refuses rating")
+    }
+}
+
+extension ReviewStorage {
+    static func checkLegacyKeys(in base: URL, folder: URL, take: Take) throws {
+        guard let old = take.legacyFingerprint, let master = take.master,
+              let folderID = ReviewStore.identity(for: folder) else {
+            preconditionFailure("Use the local APFS test directory")
+        }
+        let oldKey = "pair:" + old, id = "pair:" + take.fingerprint
+        let session = ReviewSession(file: master, position: 0.1, sort: "Name", search: "", reviewFilter: nil,
+                                    smartFilters: nil, sidebarVisible: true, fileIdentity: oldKey,
+                                    skippedIDs: [oldKey], lastRatedID: oldKey, knownIDs: [oldKey],
+                                    passIDs: [oldKey], cameraFrame: 3)
+        let data = ViewStore.Entry(bookmarks: [ViewBookmark(id: UUID(), frame: 3,
+                                                      view: ViewPose(Direction(), mode: .single))])
+        let views = base.appending(path: "views-v1")
+        let fm = FileManager.default
+        try fm.createDirectory(at: views, withIntermediateDirectories: true)
+        let viewFile = views.appending(path: old + ".json")
+        let encoder = JSONEncoder()
+        try encoder.encode(data).write(to: viewFile)
+        let dbFile = base.appending(path: "Review.sqlite")
+        try ReviewDatabase.open(dbFile, writable: true, create: true) { db in
+            try ReviewDatabase.write(encoder.encode(ReviewStatus.keep), key: oldKey, table: "ratings", in: db)
+            try ReviewDatabase.write(encoder.encode(session), key: folderID, table: "sessions", in: db)
+            precondition(sqlite3_exec(db, "CREATE TABLE camera_views (id TEXT PRIMARY KEY, value BLOB NOT NULL)", nil, nil, nil) == SQLITE_OK)
+            try ReviewDatabase.write(encoder.encode(data), key: old, table: "camera_views", in: db)
+        }
+        try ReviewDatabase.open(dbFile, writable: true) { db in
+            let sql = "CREATE TRIGGER stop_keys BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'interrupted'); END"
+            precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        }
+        let aborted = ReviewStore(directory: base)
+        aborted.bind([master: take])
+        precondition(aborted.storageError != nil)
+        try ReviewDatabase.open(dbFile, writable: true) { db in
+            let ratings = try ReviewDatabase.read(ReviewStatus.self, table: "ratings", in: db)
+            let keys = try ReviewDatabase.importedViewIDs(in: db)
+            precondition(ratings == [oldKey: .keep] && keys == [oldKey])
+            precondition(sqlite3_exec(db, "DROP TRIGGER stop_keys", nil, nil, nil) == SQLITE_OK)
+        }
+        print("PASS interrupted key migration preserves previous ratings and imported views")
+        let store = ReviewStore(directory: base)
+        store.bind([master: take])
+        precondition(store.storageError == nil && oldKey != id)
+        try fm.removeItem(at: viewFile)
+        var remounted = take
+        remounted.legacyFingerprint = String(repeating: "f", count: 64)
+        let reopened = ReviewStore(directory: base)
+        reopened.bind([master: remounted])
+        let session2 = reopened.session(for: folder)!
+        precondition(session2.skippedIDs == [id] && session2.knownIDs == [id] && session2.passIDs == [id])
+        precondition(session2.lastRatedID == id && session2.fileIdentity == id && session2.cameraFrame == 3)
+        precondition(reopened.status(for: master) == .keep && reopened.restoredFile(session2, in: [master]) == master)
+        let view = try ViewStore(directory: base).load(remounted)
+        let imported = try ReviewStore.importedView(for: remounted, directory: base)
+        precondition(view == data && imported == data)
+        precondition(reopened.setStatus(.unreviewed, for: master))
+        reopened.flush()
+        let final = ReviewStore(directory: base)
+        final.bind([master: take])
+        precondition(final.status(for: master) == .unreviewed)
+        print("PASS old keys migrate once, ratings, positions, review sets and views survive a changed legacy key")
     }
 }

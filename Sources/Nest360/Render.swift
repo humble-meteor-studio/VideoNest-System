@@ -75,7 +75,7 @@ public enum ViewMode: String, CaseIterable, Sendable, Codable {
   }
 }
 
-private struct Rig {
+struct Rig {
   var camera: simd_float3x3
   var a: simd_float3x3
   var b: simd_float3x3

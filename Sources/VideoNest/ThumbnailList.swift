@@ -159,6 +159,11 @@ struct ThumbnailList: View {
                 }
                 Text("\(caption) \(unit)\(total == 1 ? "" : "s")")
                     .help("\(videos) video · \(count - videos) audio")
+                if playback.scanningRecordings && !browsing {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel("Checking recordings")
+                        .help("Checking the remaining camera recordings…")
+                }
                 if browser.skipped > 0 {
                     Image(systemName: "exclamationmark.triangle")
                         .help("\(browser.skipped) subfolders could not be read.")

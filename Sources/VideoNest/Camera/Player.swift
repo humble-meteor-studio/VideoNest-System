@@ -12,6 +12,15 @@ struct Notice: Identifiable {
   let text: String
 }
 
+// One presentation receipt owns the exact decoded pair and the projection parameters
+// submitted together. Loading a new pair does not make it the visible picture.
+struct CameraPresentation: Sendable {
+  let image: Surfaces
+  let pose: ViewPose
+  let motion: MotionTrack?
+  let size: CGSize
+}
+
 @MainActor final class Player: ObservableObject {
   @Published var direction = Direction()
   @Published private(set) var mode: ViewMode = .single
@@ -21,6 +30,7 @@ struct Notice: Identifiable {
   private let viewStore: ViewStore
   @Published private(set) var rememberView = false
   @Published private(set) var lockDirection = false
+  private var lockedPose: ViewPose?
   @Published private(set) var bookmarks = [ViewBookmark]()
   @Published private(set) var bookmarkFeedback: String?
   private var feedbackTask: Task<Void, Never>?
@@ -38,6 +48,14 @@ struct Notice: Identifiable {
   private var proxyTask: Task<Void, Never>?
   @Published private(set) var audioUnavailable = false
   @Published var muted = false { didSet { audio?.muted = muted } }
+  var onMuteChange: ((Bool) -> Void)?
+  var onToggle: (() -> Void)?
+  func toggleMute() {
+    muted.toggle()
+    if sampleWasMuted != nil { sampleWasMuted = muted }
+    onMuteChange?(muted)
+    activate()
+  }
   let gpu: Renderer
   weak var window: NSWindow?
   weak var canvas: Canvas?
@@ -49,7 +67,13 @@ struct Notice: Identifiable {
   @Published private(set) var presentedMaster = false
   private var generation = UUID()
   private(set) var presentation = UUID()
+  private(set) var visibleFrame: CameraPresentation?
+  private var presentedAt: CFTimeInterval = 0
+  var presentedPose: ViewPose? { visibleFrame?.pose }
+  var presentedIndex: Int? { visibleFrame?.image.pair.index }
   private func invalidatePresentation() {
+    visibleFrame = nil
+    presentedAt = 0
     presentation = UUID()
     presentedMaster = false
   }
@@ -64,9 +88,22 @@ struct Notice: Identifiable {
     image?.isProxy == false && scrubWasPlaying == nil && notice == nil
   }
   var canExport: Bool { canExportPNG && canRate }
-  func didPresent(_ token: UUID) {
-    guard !presentedMaster, presentation == token, image?.isProxy == false else { return }
-    presentedMaster = true
+  func didPresent(_ frame: CameraPresentation, token: UUID, at time: CFTimeInterval) {
+    guard presentation == token, time > presentedAt, !frame.image.isProxy,
+      pending == nil, scrubWasPlaying == nil else { return }
+    visibleFrame = frame
+    presentedAt = time
+    // Do not publish every presentation. The rest of the window only needs readiness.
+    if !presentedMaster { presentedMaster = true }
+  }
+
+  /// In-flight draws of a newer frame must not change the picture chosen by the user.
+  func freeze(_ frame: CameraPresentation) {
+    pause()
+    presentation = UUID()
+    image = frame.image
+    smoothing = frame.motion
+    restore(frame.pose)
   }
   @Published private var pending: Int?
   private var scrubWasPlaying: Bool?
@@ -77,9 +114,6 @@ struct Notice: Identifiable {
 
   init(gpu: Renderer, viewStore: ViewStore? = nil) {
     self.gpu = gpu
-    #if BRIDGE_TEST
-      muted = true
-    #endif
     self.viewStore = viewStore ?? ViewStore()
     rememberView = (try? self.viewStore.remember()) ?? false
   }
@@ -120,7 +154,13 @@ struct Notice: Identifiable {
   func toggleLockDirection() {
     if !lockDirection { saveView() }
     lockDirection.toggle()
+    lockedPose = lockDirection ? pose : nil
     viewChanged = false
+  }
+
+  private func userChangedView() {
+    viewChanged = true
+    if lockDirection { lockedPose = pose }
   }
 
   private func loadViews(_ take: Take, restorePose: Bool = true) {
@@ -150,7 +190,7 @@ struct Notice: Identifiable {
     return viewOwner
   }
   var canBookmark: Bool {
-    currentOwner != nil && image?.isProxy == false && pending == nil && scrubWasPlaying == nil
+    currentOwner != nil && !loadingMotion && canRate
   }
   private func reportBookmark(_ text: String) {
     feedbackTask?.cancel()
@@ -162,11 +202,16 @@ struct Notice: Identifiable {
     activate()
   }
   func addBookmark() {
-    guard canBookmark, let take = currentOwner else { return }
-    let mark = ViewBookmark(id: UUID(), frame: index, view: pose)
+    guard canBookmark, let take = currentOwner, let visibleFrame else { return }
+    guard TakeScan.matchesVersion(take) else { recordingChanged(); return }
+    let mark = ViewBookmark(id: UUID(), frame: visibleFrame.image.pair.index,
+      view: visibleFrame.pose, motionEnabled: visibleFrame.motion != nil)
     do {
       bookmarks = try viewStore.update(take) { entry in
-        if entry.bookmarks.contains(where: { $0.frame == mark.frame && $0.view == mark.view }) {
+        if entry.bookmarks.contains(where: {
+          $0.frame == mark.frame && $0.view == mark.view &&
+            ($0.motionEnabled ?? false) == mark.motionEnabled
+        }) {
           return
         }
         let i = entry.bookmarks.firstIndex { $0.frame > mark.frame } ?? entry.bookmarks.endIndex
@@ -176,9 +221,16 @@ struct Notice: Identifiable {
     } catch { viewError() }
   }
   func jump(to mark: ViewBookmark) {
-    guard currentOwner != nil, bookmarks.contains(mark) else { return }
+    guard let take = currentOwner, bookmarks.contains(mark) else { return }
+    guard TakeScan.matchesVersion(take) else { recordingChanged(); return }
+    invalidatePresentation()
     seek(mark.frame, resume: false)
     restore(mark.view)
+    if let enabled = mark.motionEnabled {
+      motionTask?.cancel()
+      loadingMotion = false
+      if enabled != (smoothing != nil) { toggleMotion() }
+    }
     viewChanged = true
   }
   func removeBookmark(_ mark: ViewBookmark) {
@@ -196,7 +248,7 @@ struct Notice: Identifiable {
     stopSamples()
     mode = next
     if mode == .panorama || mode == .planet { direction.pitch = 0 }
-    viewChanged = true
+    userChangedView()
     canvas?.needsDisplay = true
     activate()
   }
@@ -273,7 +325,7 @@ struct Notice: Identifiable {
   func reset() {
     stopSamples()
     direction = Direction()
-    viewChanged = true
+    userChangedView()
     activate()
   }
   func zoom(_ factor: Double) {
@@ -281,14 +333,14 @@ struct Notice: Identifiable {
     if mode == .panorama { setMode(.single) }
     canvas?.interact()
     direction.zoom(factor)
-    viewChanged = true
+    userChangedView()
     activate()
   }
   func rotate(_ dx: Double, _ dy: Double) {
     stopSamples()
     canvas?.interact()
     direction.rotate(dx, mode == .panorama || mode == .planet ? 0 : dy)
-    viewChanged = true
+    userChangedView()
     activate()
   }
   func fullscreen() {
@@ -380,8 +432,38 @@ struct Notice: Identifiable {
     if take.issue != nil {
       viewOwner = nil
       bookmarks = []
-    } else if viewOwner == nil { loadViews(take, restorePose: false) }
+    } else if viewOwner == nil {
+      loadViews(take, restorePose: false)
+    } else {
+      viewOwner = take
+    }
     loadProxy(movie, for: take)
+  }
+
+  // Stamps can require filesystem I/O on removable or network volumes.
+  private func validateOpening(_ take: Take) async throws -> Take {
+    while true {
+      try Task.checkCancellation()
+      guard let candidate = current, candidate.fingerprint == take.fingerprint,
+            candidate.master == take.master else { throw CancellationError() }
+      let valid = await Task.detached(priority: .userInitiated) {
+        TakeScan.matchesVersion(candidate)
+      }.value
+      try Task.checkCancellation()
+      if candidate != current { continue }  // The optional preview arrived mid-open.
+      guard valid else {
+        recordingChanged()
+        throw CancellationError()
+      }
+      return candidate
+    }
+  }
+
+  var onRecordingChanged: (() -> Void)?
+  private func recordingChanged() {
+    viewOwner = nil
+    fail(PreviewError("This recording changed. Check both lenses and reopen the folder."))
+    onRecordingChanged?()
   }
 
   func openIntegrated(_ take: Take, at frame: Int = 0, autoplay: Bool = false) {
@@ -397,32 +479,36 @@ struct Notice: Identifiable {
     message = nil
     name = url.lastPathComponent
     loading = true
-    if !lockDirection { direction = Direction(); mode = .single }
+    if let lockedPose { restore(lockedPose) }
+    else { direction = Direction(); mode = .single }
     task = Task {
       do {
+        _ = try await validateOpening(take)
         let source = try await Movie(url)
         try Task.checkCancellation()
         async let sound = try? AudioClock.open(source.masterURL, count: source.count)
         let pair = try await source.frame(first)
         let clock = await sound
         try Task.checkCancellation()
-        guard token == generation, current?.master == source.masterURL,
-              current?.fingerprint == take.fingerprint, source.count == take.count else {
+        let current = try await validateOpening(take)
+        guard token == generation else { clock?.close(); return }
+        guard current.master == source.masterURL, source.count == take.count else {
           clock?.close()
-          throw PreviewError("This recording changed. Check both lenses and reopen it.")
+          recordingChanged()
+          return
         }
         audio = clock
         clock?.muted = muted
         audioUnavailable = clock == nil
         movie = source
-        loadViews(current ?? take)
+        loadViews(current)
         try display(pair, source)
         loading = false
         activate()
-        loadProxy(source, for: current ?? take)
+        loadProxy(source, for: current)
         if autoplay { toggle() }
         onReady?()
-      } catch { if !Task.isCancelled { fail(error) } }
+      } catch { if !Task.isCancelled && generation == token { fail(error) } }
     }
   }
 
@@ -451,9 +537,11 @@ struct Notice: Identifiable {
   }
 
   func step(_ delta: Int) {
-    guard !playing, pending == nil, movie != nil else { return }
-    let goal = min(max(0, index + delta), total - 1)
-    if goal != index { seek(goal, resume: false) }
+    guard !playing, movie != nil, scrubWasPlaying == nil else { return }
+    // A burst of manual steps targets the sum of all presses. Cancel obsolete
+    // decodes rather than dropping a press or allowing an unbounded backlog.
+    let goal = min(max(0, position + delta), total - 1)
+    if goal != position { seek(goal, resume: false) }
   }
   func skip(seconds: Double) {
     guard seconds.isFinite, movie != nil else { return }
@@ -761,17 +849,16 @@ final class Canvas: MTKView {
     let point = convert(event.locationInWindow, from: nil)
     let x = point.x / bounds.width
     let y = isFlipped ? point.y / bounds.height : 1 - point.y / bounds.height
-    let aspect = bounds.width / bounds.height
-    let mode = player.mode
-    let orientation = player.direction
-    guard let frame = player.image, !frame.isProxy, player.position == player.index,
-      mode.focus(x: x, y: y, aspect: aspect, direction: orientation) != nil
-    else { return }
+    guard let visible = player.visibleFrame, visible.pose.mode != .single,
+          player.position == player.index, visible.size.height > 0 else { return }
+    let frame = visible.image
+    let aspect = visible.size.width / visible.size.height
+    let mode = visible.pose.mode
+    let orientation = visible.pose.direction
+    guard mode.focus(x: x, y: y, aspect: aspect, direction: orientation) != nil else { return }
     // Freeze the selected frame immediately. A double click keeps the overview and resumes.
-    if player.playing {
-      interruptedFrame = frame
-      player.pause()
-    }
+    if player.playing { interruptedFrame = frame }
+    player.freeze(visible)
     click = Task { [weak self, weak player, weak frame] in
       do { try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval)) } catch { return }
       self?.interruptedFrame = nil
@@ -821,11 +908,13 @@ final class Canvas: MTKView {
           }
         }
       #endif
-      if !surfaces.isProxy, !player.presentedMaster, player.position == player.index, !scrubbing {
+      if !surfaces.isProxy, player.position == player.index, !scrubbing {
         let token = player.presentation
+        let frame = CameraPresentation(image: surfaces, pose: ViewPose(player.direction, mode: player.mode),
+                                       motion: player.smoothing, size: convertToBacking(bounds).size)
         drawable.addPresentedHandler { [weak player] output in
-          guard output.presentedTime > 0 else { return }
-          Task { @MainActor in player?.didPresent(token) }
+          let time = output.presentedTime
+          Task { @MainActor in player?.didPresent(frame, token: token, at: time) }
         }
       }
       buffer.present(drawable)

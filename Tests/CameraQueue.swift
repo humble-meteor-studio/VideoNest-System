@@ -80,7 +80,17 @@ import Foundation
             for path in paths { try fm.copyItem(at: path, to: sub.appendingPathComponent(path.lastPathComponent)) }
             let other = paths[0].deletingPathExtension().appendingPathExtension("mp4")
             try Data([1]).write(to: other)
-            let deep = try await FolderListing.load(root, options: .init(recursive: true), order: .name)
+            let initial = try await FolderListing.load(root, options: .init(recursive: true), order: .name,
+                                                       preferred: paths[2], fastStart: true)
+            precondition(initial.deferredRecordings && initial.media?.current == paths[0])
+            precondition(initial.media?.takes.count == 1 && initial.media?.currentTake?.reviewable == true)
+            let direct = try await FolderListing.load(root, options: .init(recursive: true), order: .name,
+                                                      preferred: mp4, fastStart: true)
+            precondition(direct.deferredRecordings && direct.media?.files == [mp4] && direct.media?.takes.isEmpty == true)
+            let deep = try await FolderListing.load(root, options: .init(recursive: true), order: .name,
+                                                   reusing: initial.media!.takes)
+            precondition(!deep.deferredRecordings && deep.media?.take(for: paths[2]) == initial.media?.currentTake)
+            print("PASS preferred movie and verified lens first, complete listing reuses the selected recording")
             precondition(deep.media?.files.count == 5 && deep.media?.takes.count == 2)
             precondition(Set(deep.media!.takes.values.map(\.fingerprint)).count == 2)
             precondition(deep.media!.takes.values.allSatisfy(\.reviewable))

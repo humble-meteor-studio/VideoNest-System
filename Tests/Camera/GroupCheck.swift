@@ -61,6 +61,14 @@ import Foundation
       "pair without proxy")
     try await TakeScan.revalidate(pair)
     print("optional proxy and independent duplicate identity OK")
+    for suffix in ["jpg", "JPEG", "mp4"] {
+      let sidecar = files[0].deletingPathExtension().appendingPathExtension(suffix)
+      try Data([1]).write(to: sidecar)
+      try check(try await read() == pair, "sidecar changed pair membership")
+      try await TakeScan.revalidate(pair)
+      try fm.removeItem(at: sidecar)
+    }
+    print("JPEG and exported MP4 excluded from pair OK")
     let locked = try FileHandle(forWritingTo: files[0])
     try check(flock(locked.fileDescriptor, LOCK_EX | LOCK_NB) == 0, "test writer lock")
     if (try? await TakeScan.revalidate(pair)) != nil {
@@ -98,7 +106,7 @@ import Foundation
     try fm.removeItem(at: wrong)
     let extra = renamed[2].appendingPathExtension("part")
     try Data([2]).write(to: extra)
-    try check(try await read().issue != nil, "partial transfer")
+    try check(try await read().issue?.contains(extra.lastPathComponent) == true, "partial transfer")
     try fm.removeItem(at: extra)
     let duplicate = renamed[2].deletingPathExtension().appendingPathExtension("copy.insv")
     try Data([3]).write(to: duplicate)

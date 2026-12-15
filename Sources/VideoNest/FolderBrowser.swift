@@ -33,14 +33,38 @@ struct FolderListing: Sendable {
     let options: FolderOptions
     let audioOnly: Bool?
     let skipped: Int
+    var deferredRecordings = false
 
     /// Production reads always verify camera candidates before delivering a queue.
     static func load(_ root: URL, options: FolderOptions, order: MediaQueue.SortOrder,
                      audioOnly: Bool? = nil, reusing previous: [URL: Take] = [:],
-                     preferred: URL? = nil) async throws -> Self {
+                     preferred: URL? = nil, fastStart: Bool = false) async throws -> Self {
         var listing = try read(root, options: options, order: order, audioOnly: audioOnly,
                                includeCandidates: true)
         if let candidates = listing.media?.files, candidates.contains(where: MediaQueue.isCamera) {
+            // Never hand raw lens URLs to the UI. Return just the requested row
+            // while larger camera folders are validated by the queue refresh.
+            // Sorting role 00 rather than LRV / 10 keeps the final folder order.
+            if fastStart, candidates.lazy.filter(MediaQueue.isCamera).prefix(4).count == 4 {
+                var choice = preferred
+                if choice == nil {
+                    let rows = candidates.filter {
+                        !MediaQueue.isCamera($0) || $0.lastPathComponent.contains("_00_")
+                    }
+                    if !rows.isEmpty {
+                        var ordered = MediaQueue(files: rows, index: 0)
+                        ordered.sort(by: order)
+                        choice = ordered.files.first
+                    }
+                }
+                if let choice, candidates.contains(choice),
+                   let first = try await MediaQueue.grouped([choice], order: nil, preferred: choice),
+                   first.currentTake?.playable != false {
+                    listing.media = first
+                    listing.deferredRecordings = true
+                    return listing
+                }
+            }
             listing.media = try await MediaQueue.grouped(candidates, order: order, reusing: previous,
                                                          preferred: preferred)
         }

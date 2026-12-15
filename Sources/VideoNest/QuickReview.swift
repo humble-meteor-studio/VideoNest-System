@@ -54,6 +54,11 @@ final class QuickReview: ObservableObject {
     private weak var player: AVPlayer?
     private weak var seeking: AVPlayerItem?
     private var previousMute = false
+    // Keep temporary silent samples out of the user's shared volume choice.
+    var mutePreference: Bool? { isRunning ? previousMute : nil }
+    func updateMutePreference(_ value: Bool) {
+        if isRunning { previousMute = value }
+    }
     private var task: Task<Void, Never>?
     private var advancing = false
     private var awaitingDecision = false

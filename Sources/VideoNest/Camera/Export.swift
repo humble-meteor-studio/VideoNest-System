@@ -24,12 +24,12 @@ enum PNGKind {
   }
 
   func copyFrame() {
-    guard canExport, let canvas, let image,
+    guard canExport, let visibleFrame,
       let shader = Bundle.main.url(forResource: "Sphere", withExtension: "metal")
     else { return }
-    pause()
-    let job = PNGExport.view(image, direction, mode, canvas.convertToBacking(canvas.bounds).size)
-    let motion = smoothing
+    freeze(visibleFrame)
+    let job = PNGExport.view(visibleFrame.image, visibleFrame.pose.direction, visibleFrame.pose.mode, visibleFrame.size)
+    let motion = visibleFrame.motion
     let token = presentation
     let change = NSPasteboard.general.changeCount
     let work = Task.detached(priority: .userInitiated) {
@@ -47,15 +47,15 @@ enum PNGKind {
   }
 
   func exportPNG(_ kind: PNGKind) {
-    guard canExport, let window, let canvas, let image, let current,
+    guard canExport, let window, let visibleFrame, let current,
       let shader = Bundle.main.url(forResource: "Sphere", withExtension: "metal")
     else { return }
     // Snapshot when the command is invoked, before opening the sheet.
-    pause()
-    let motion = smoothing
+    freeze(visibleFrame)
+    let motion = visibleFrame.motion
     let job: PNGExport =
       kind == .capture
-      ? .view(image, direction, mode, canvas.convertToBacking(canvas.bounds).size)
+      ? .view(visibleFrame.image, visibleFrame.pose.direction, visibleFrame.pose.mode, visibleFrame.size)
       : .sheet(current)
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.png]

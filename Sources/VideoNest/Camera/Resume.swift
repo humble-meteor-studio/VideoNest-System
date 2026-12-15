@@ -88,7 +88,7 @@ import Foundation
 
   func match(folder: URL, takes: [Take]) -> (take: Take, frame: Int)? {
     guard let id = key(folder), let entry = try? read()[id] else { return nil }
-    let matches = takes.filter { $0.fingerprint == entry.fingerprint }
+    let matches = takes.filter { $0.fingerprint == entry.fingerprint || $0.legacyFingerprint == entry.fingerprint }
     guard matches.count == 1, let take = matches.first,
       valid(take, in: id, frame: entry.frame)
     else { return nil }

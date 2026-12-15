@@ -95,6 +95,13 @@ final class Playback: ObservableObject {
                     guard let self, self.cameraActive else { return }
                     self.quickReview.startTour(self, style: style)
                 }
+                player.onToggle = { [weak self] in self?.togglePlaying() }
+                player.onRecordingChanged = { [weak self] in self?.retryCameraScan() }
+                player.onMuteChange = { [weak self] value in
+                    guard let self else { return }
+                    self.quickReview.updateMutePreference(value)
+                    self.player.isMuted = value
+                }
                 cameraPlayer = player
                 // The canvas and transport observe the camera directly. Rebuilding the
                 // entire sidebar for every frame is especially costly in large archives.
@@ -110,8 +117,10 @@ final class Playback: ObservableObject {
                     }
             }
             let frame = min(Double(max(0, take.count - 1)), max(0, (resume ?? 0) * frameRate))
-            cameraPlayer?.openIntegrated(take, at: Int(frame.rounded()),
-                autoplay: resume == nil && !(reviewing && reviewSamples) && !quickReview.isRunning)
+            cameraPlayer?.muted = quickReview.mutePreference ?? player.isMuted
+            let autoplay = resume == nil && !(reviewing && reviewSamples) && !quickReview.isRunning
+                && !UserDefaults.standard.bool(forKey: PlayerPreferences.startPaused)
+            cameraPlayer?.openIntegrated(take, at: Int(frame.rounded()), autoplay: autoplay)
         } catch { cameraFailure = error.localizedDescription }
     }
     var preparing: Bool { engine.preparing }
@@ -248,6 +257,7 @@ final class Playback: ObservableObject {
     func inspectCurrent() async { await engine.inspectCurrent() }
 
     private var retryTask: Task<Void, Never>?
+    @Published private(set) var scanningRecordings = false
     private var queueWatch: FolderWatch?
     private var previewWatch: FolderWatch?
     // Opening one file expands to siblings of the same kind. A folder includes both.
@@ -280,7 +290,12 @@ final class Playback: ObservableObject {
         if !options.recursive { options.showArchive = FolderOptions.current.showArchive }
         let scope = options
         queueWatch = FolderWatch(root: root, recursive: scope.recursive) { [weak self] in
-            await self?.refreshFolder(root, options: scope, preview: false)
+            // The first watcher event fills a fast-start queue. Reuse its
+            // serialized refresh instead of issuing a second independent scan.
+            guard let self else { return }
+            let session = self.queueID
+            await self.refreshFolder(root, options: scope, preview: false)
+            if !Task.isCancelled, self.queueID == session { self.scanningRecordings = false }
         }
     }
 
@@ -397,7 +412,10 @@ final class Playback: ObservableObject {
         if let current, MediaQueue.isCamera(current), retained != nil,
            let old = previous.currentTake, let take = updated.currentTake, old != take {
             if old.playable, take.playable, old.fingerprint == take.fingerprint, !old.fingerprint.isEmpty,
-               old.master == take.master, cameraPlayer?.current == old, !replaced {
+               old.master == take.master, cameraPlayer?.current == old, !replaced,
+               phase == .ready || phase == .loading {
+                // A failed reader has already released its movie. Only a live
+                // session can accept an in-place proxy or metadata refresh.
                 checkRecordingTrash(take)
                 cameraPlayer?.refreshIntegrated(take)
             } else if visiblePosition != nil {
@@ -542,6 +560,7 @@ final class Playback: ObservableObject {
                     scope.showArchive = saved.includeArchive ?? scope.showArchive
                 }
                 let options = scope
+                let fastStart = session == nil && request == nil && !(reviewing && queue == nil)
                 let order = session.flatMap { MediaQueue.SortOrder(rawValue: $0.sort) } ?? fileSort
                 let listing: FolderListing?
                 let selection: MediaQueue
@@ -551,11 +570,11 @@ final class Playback: ObservableObject {
                     let work = Task.detached(priority: .userInitiated) { () async throws -> (FolderListing?, MediaQueue?) in
                         if let folder, let root {
                             if root.hasDirectoryPath {
-                                let contents = try await FolderListing.load(folder, options: options, order: order)
+                                let contents = try await FolderListing.load(folder, options: options, order: order, fastStart: fastStart)
                                 return (contents, contents.media)
                             }
                             // Preserve single-file opening even without access to the parent directory.
-                            if let contents = try? await FolderListing.load(folder, options: options, order: order, preferred: root),
+                            if let contents = try? await FolderListing.load(folder, options: options, order: order, preferred: root, fastStart: fastStart),
                                let media = contents.media {
                                 if let selected = media.selecting(root) { return (contents, selected) }
                             }
@@ -597,6 +616,7 @@ final class Playback: ObservableObject {
                 reviewing = wantsReview && hasVideo
                 progress = ReviewProgress()
                 heldDecision = nil
+                session = session?.updatingCameraIDs(using: selection.takes)
                 if reviewing, let session { progress.restore(session) }
                 cancelFilter()
                 filter = SmartFilter()
@@ -606,6 +626,7 @@ final class Playback: ObservableObject {
                 activeOptions = listing?.options ?? options
                 sessionFolder = folder
                 siblingAudioOnly = listing?.audioOnly ?? root.flatMap { $0.hasDirectoryPath ? nil : MediaQueue.isAudio($0) }
+                scanningRecordings = listing?.deferredRecordings == true
                 browser.link(to: folder, folders: listing?.folders ?? [], skipped: listing?.skipped ?? 0)
                 pendingResume = nil
                 sortTask?.cancel()
@@ -713,21 +734,44 @@ final class Playback: ObservableObject {
         else if let folder = sessionFolder {
             retryTask?.cancel()
             retryTask = Task { await refreshFolder(folder, options: activeOptions, preview: false) }
-        } else if let files = queue?.files { open(files, expandSingle: false) }
+        } else if let snapshot = queue {
+            // A multi-selection has no folder watcher. Recheck the exact set
+            // and keep its order, including when a lens file was replaced.
+            retryTask?.cancel()
+            let session = queueID
+            retryTask = Task {
+                do {
+                    let fresh = try await MediaQueue.grouped(snapshot.files, order: nil, reusing: snapshot.takes)
+                    guard !Task.isCancelled, session == queueID, queue?.revision == snapshot.revision,
+                          !fileOperation, let fresh else { return }
+                    if reviewing {
+                        await reviews.prepare(fresh.files, takes: fresh.takes)
+                        guard !Task.isCancelled, session == queueID, queue?.revision == snapshot.revision else { return }
+                    }
+                    let listing = FolderListing(root: snapshot.current.deletingLastPathComponent(), folders: [],
+                                                media: fresh, options: activeOptions, audioOnly: nil, skipped: 0)
+                    reconcileQueue(listing, renamed: nil, additions: [], replaced: false)
+                } catch { if !Task.isCancelled { openError = error.localizedDescription } }
+            }
+        }
     }
     func retryPreparation() { loadCurrent() }
     func togglePlaying() {
+        // Camera transport ends a tour itself. Cancelling first would pause the
+        // tour and make the same key press immediately resume normal playback.
+        if cameraActive { camera?.toggle() }
         quickReview.cancel()
-        if cameraActive { camera?.toggle() } else { engine.togglePlaying() }
+        if !cameraActive { engine.togglePlaying() }
     }
     func skip(_ seconds: Double) {
+        if cameraActive { camera?.skip(seconds: seconds) }
         quickReview.cancel()
-        if cameraActive { camera?.skip(seconds: seconds) } else { engine.skip(seconds) }
+        if !cameraActive { engine.skip(seconds) }
     }
     func canStepFrame(_ offset: Int) -> Bool {
         guard cameraActive else { return engine.canStepFrame(offset) }
         guard isPaused, phase == .ready, let camera, let take = queue?.currentTake else { return false }
-        return (0..<take.count).contains(camera.frame + offset)
+        return (0..<take.count).contains(camera.position + offset)
     }
     func stepFrame(_ offset: Int, whileHeld: (() -> Bool)? = nil) {
         quickReview.cancel()
@@ -925,6 +969,7 @@ final class Playback: ObservableObject {
         retryTask?.cancel()
         openTask?.cancel()
         quickReview.cancel()
+        scanningRecordings = false
         closePlayback()
         queue = nil
         openError = nil

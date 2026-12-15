@@ -52,18 +52,40 @@ extension ReviewDatabase {
         }
     }
 
+    static func importedViewIDs(in db: OpaquePointer) throws -> Set<String> {
+        guard try hasImportedViews(in: db) else { return [] }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, "SELECT id FROM camera_views", -1, &statement, nil) == SQLITE_OK
+        else { throw Failure.invalidStore }
+        var result = Set<String>()
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return result
+            case SQLITE_ROW:
+                guard let id = sqlite3_column_text(statement, 0) else { throw Failure.invalidStore }
+                result.insert("pair:" + String(cString: id))
+            default: throw Failure.invalidStore
+            }
+        }
+    }
+
     /// Imported bookmarks are a fallback until the first local edit. Storing
     /// them here makes the entire import a single crash-safe transaction.
-    static func importedView(_ key: String, in db: OpaquePointer) throws -> ViewStore.Entry? {
+    private static func hasImportedViews(in db: OpaquePointer) throws -> Bool {
         var test: OpaquePointer?
         defer { sqlite3_finalize(test) }
         guard sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='camera_views'",
                                  -1, &test, nil) == SQLITE_OK else { throw Failure.invalidStore }
         switch sqlite3_step(test) {
-        case SQLITE_DONE: return nil
-        case SQLITE_ROW: break
+        case SQLITE_DONE: return false
+        case SQLITE_ROW: return true
         default: throw Failure.invalidStore
         }
+    }
+
+    static func importedView(_ key: String, in db: OpaquePointer) throws -> ViewStore.Entry? {
+        guard try hasImportedViews(in: db) else { return nil }
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_prepare_v2(db, "SELECT value FROM camera_views WHERE id=?", -1, &stmt, nil) == SQLITE_OK,
@@ -97,7 +119,9 @@ struct ReviewImport {
         Missing or ambiguous recordings: \(missing)
         Conflicts skipped: \(conflicts)
 
-        Only verified recordings in the current selection are matched. Existing decisions and positions are kept. Preview data and video files remain untouched.
+        For 360° recordings, only verified matches in the current selection are included. For ordinary videos, all Preview ratings and folder positions are included, even from other folders.
+
+        Existing decisions and positions are kept. Preview data and video files remain untouched.
         """
     }
 
@@ -129,7 +153,11 @@ struct ReviewImport {
                     where !MediaQueue.isCamera(value.file) { try addSession(value, id: id) }
             }
         }
-        let grouped = Dictionary(grouping: takes.values, by: \.fingerprint)
+        var grouped = [String: [Take]]()
+        for take in takes.values {
+            grouped[take.fingerprint, default: []].append(take)
+            if let old = take.legacyFingerprint { grouped[old, default: []].append(take) }
+        }
         func match(_ fingerprint: String) -> Take? {
             guard let candidates = grouped[fingerprint], candidates.count == 1, let take = candidates.first,
                   let master = take.master, takes[master] == take,
@@ -143,7 +171,7 @@ struct ReviewImport {
             let values: [String: ReviewStatus] = ["keep": .keep, "again": .again, "later": .removeLater]
             for (key, value) in decoded {
                 guard let status = values[value] else { throw ReviewDatabase.Failure.invalidStore }
-                if match(key) != nil { addRating(status, id: "pair:" + key) }
+                if let take = match(key) { addRating(status, id: "pair:" + take.fingerprint) }
             }
         }
         let savedViews = preview.appending(path: "views-v1")
@@ -156,12 +184,13 @@ struct ReviewImport {
                 where file.pathExtension == "json" && file.lastPathComponent != "remember.json" {
                 let key = file.deletingPathExtension().lastPathComponent
                 guard let take = match(key) else { continue }
-                let value = try old.load(take)
-                let present = try local.load(take)
+                let value = try old.load(take, migrate: false)
+                let present = try local.load(take, migrate: false)
                 if value == present { existing += 1 }
-                else if present != ViewStore.Entry() || fm.fileExists(atPath: destination.appending(path: "views-v1/\(key).json").path) {
+                else if present != ViewStore.Entry() || views[take.fingerprint] != nil ||
+                    fm.fileExists(atPath: destination.appending(path: "views-v1/\(take.fingerprint).json").path) {
                     conflicts += 1
-                } else { views[key] = value }
+                } else { views[take.fingerprint] = value }
             }
         }
         let resume = preview.appending(path: "resume-v1.json")

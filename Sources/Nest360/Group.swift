@@ -17,6 +17,8 @@ public struct Take: Identifiable, Sendable, Equatable {
   public let fingerprint: String
   // Includes filenames and file identities for all roles, including the optional proxy.
   public let version: String
+  // Only for migrating reviews from the old mount-dependent key, never for file operations.
+  public internal(set) var legacyFingerprint: String? = nil
   public var reviewable: Bool {
     playable && issue == nil && fingerprint.utf8.count == 64 && fingerprint.allSatisfy(\.isHexDigit)
   }
@@ -38,7 +40,7 @@ public enum TakeScan {
     let upper = name.uppercased()
     guard upper.contains("VID_") || upper.contains("LRV_") else { return nil }
     if let suffix = upper.split(separator: ".").last,
-      ["MP4", "MOV", "M4V", "AVI", "MKV", "WEBM", "WMV"].contains(suffix)
+      ["MP4", "MOV", "M4V", "AVI", "MKV", "WEBM", "WMV", "JPG", "JPEG"].contains(suffix)
     { return nil }
     guard
       let m = upper.firstMatch(of: /(?:VID|LRV)_([0-9]{8}_[0-9]{6})_[0-9]{2}_([0-9]+)/)
@@ -78,6 +80,29 @@ public enum TakeScan {
         "\(st.st_dev):\(st.st_ino):\(st.st_birthtimespec.tv_sec):\(st.st_birthtimespec.tv_nsec)"
       token =
         "\(identity):\(size):\(st.st_mtimespec.tv_sec):\(st.st_mtimespec.tv_nsec):\(st.st_ctimespec.tv_sec):\(st.st_ctimespec.tv_nsec)"
+    }
+  }
+
+  // Keep the live device stamp for version checks. For persisted state, prefer
+  // the volume UUID so remounting an external disk does not orphan its ratings.
+  private struct PairHash {
+    var stable = SHA256()
+    var legacy = SHA256()
+    mutating func begin(_ file: URL, stamp: Stamp) {
+      let identity = stamp.identity
+      let volume = try? file.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+      let persistent = volume.map { "volume-\($0)" + identity.drop(while: { $0 != ":" }) } ?? identity
+      stable.update(data: Data("\(persistent):\(stamp.size)".utf8))
+      legacy.update(data: Data("\(identity):\(stamp.size)".utf8))
+    }
+    mutating func update(data: Data) {
+      stable.update(data: data)
+      legacy.update(data: data)
+    }
+    var fingerprint: String { TakeScan.digest(stable) }
+    var legacyFingerprint: String? {
+      let old = TakeScan.digest(legacy)
+      return old == fingerprint ? nil : old
     }
   }
 
@@ -130,12 +155,12 @@ public enum TakeScan {
       Set(entries) == Set(take.members)
     else { throw changed }
     let stamp = try version(take.members)
-    var hash = SHA256()
+    var hash = PairHash()
     try envelope(master, trailer: true, hash: &hash, lockedByMover: true)
     try envelope(take.members[1], trailer: false, hash: &hash, lockedByMover: true)
-    guard digest(hash) == take.fingerprint, try version(take.members) == stamp else { throw changed }
+    guard hash.fingerprint == take.fingerprint, try version(take.members) == stamp else { throw changed }
     return Take(id: take.id, members: take.members, master: master, count: take.count,
-                issue: nil, playable: true, fingerprint: take.fingerprint, version: stamp)
+                issue: nil, playable: true, fingerprint: take.fingerprint, version: stamp, legacyFingerprint: hash.legacyFingerprint)
   }
 
   public static func revalidate(_ take: Take) async throws {
@@ -174,8 +199,6 @@ public enum TakeScan {
         playable: false, fingerprint: "", version: key)
     }
     do {
-      key = try version(files)
-      if let previous, previous.version == key { return previous }
       var seen = Set<String>()
       for file in files {
         guard
@@ -185,9 +208,11 @@ public enum TakeScan {
           file.pathExtension == files.first?.pathExtension
         else {
           return blocked(
-            "Unrecognized or duplicate camera files. Check names and wait for copying to finish.")
+            "Unrecognized or duplicate file “\(file.lastPathComponent)”. Check names and wait for copying to finish.")
         }
       }
+      key = try version(files)
+      if let previous, previous.version == key { return previous }
       guard let master else {
         return blocked("Missing lens 00. Keep both original VID files in the same folder.")
       }
@@ -196,10 +221,11 @@ public enum TakeScan {
       }
       let pair = try Recording(master)
       guard pair.a == files[0], pair.b == files[1] else { throw mismatch }
-      var hash = SHA256()
+      var hash = PairHash()
       try envelope(master, trailer: true, hash: &hash)
       try envelope(pair.b, trailer: false, hash: &hash)
-      let fingerprint = digest(hash)
+      let fingerprint = hash.fingerprint
+      let legacy = hash.legacyFingerprint
       let original = try Calibration(master)
       async let first = probe(master, proxy: false)
       async let second = probe(pair.b, proxy: false)
@@ -232,14 +258,14 @@ public enum TakeScan {
       guard try version(files) == key else { throw changed }
       let take = Take(
         id: id, members: files, master: master, count: b.count, issue: issue, playable: true,
-        fingerprint: fingerprint, version: key)
+        fingerprint: fingerprint, version: key, legacyFingerprint: legacy)
       return take
     } catch { return blocked((error as? PreviewError)?.errorDescription) }
   }
 
   // The supported camera writes the MP4 index and a padded free box last.
   // Lens 10 ends exactly there. The other roles carry a trailing calibration block.
-  private static func envelope(_ url: URL, trailer: Bool, hash: inout SHA256, lockedByMover: Bool = false) throws {
+  private static func envelope(_ url: URL, trailer: Bool, hash: inout PairHash, lockedByMover: Bool = false) throws {
     let stamp = try Stamp(url)
     let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     guard fd >= 0 else { throw unsafe }
@@ -269,7 +295,7 @@ public enum TakeScan {
     guard trailer ? offset < stamp.size : offset == stamp.size, stamp.size >= 8192 else {
       throw changed
     }
-    hash.update(data: Data("\(stamp.identity):\(stamp.size)".utf8))
+    hash.begin(url, stamp: stamp)
     for pos in [UInt64(0), stamp.size / 2, stamp.size - 4096] {
       hash.update(data: try read(pos, 4096))
     }
