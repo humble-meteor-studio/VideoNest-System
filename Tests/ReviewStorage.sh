@@ -8,5 +8,5 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-review.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 xcrun swiftc -swift-version 6 -O -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
     -D REVIEW_STORAGE_TEST Sources/Nest360/{Camera,Frames,Proxy,Group,Moves,Render}.swift Sources/VideoNest/Camera/{Views,Resume}.swift \
-    Sources/VideoNest/{MediaQueue,ReviewStore,ReviewMigration,ReviewProgress}.swift Tests/ReviewStorage.swift -o "$scratch/check"
+    Sources/VideoNest/{MediaQueue,ReviewStore,ReviewMigration,ReviewProgress}.swift Tests/Camera/PreviewFixture.swift Tests/ReviewStorage.swift -o "$scratch/check"
 TMPDIR="$scratch/" VIDEONEST_REGRESSION_DIR="$scratch/session" "$scratch/check" "$@"

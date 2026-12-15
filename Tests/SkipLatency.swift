@@ -53,11 +53,16 @@ enum SkipLatency {
         let settle = Int(env["VN_SKIP_SETTLE_MS"] ?? "500") ?? -1
         let seconds = Int(env["VN_SKIP_SECONDS"] ?? "5") ?? 0
         let reversals = Int(env["VN_SKIP_REVERSALS"] ?? "0") ?? -1
+        let burstsOnly = env["VN_SKIP_BURSTS_ONLY"] == "1"
+        let hold = env["VN_SKIP_HOLD"] == "1"
+        if hold && (burstsOnly || env["VN_SKIP_STRESS"] == "1" || reversals != 0) {
+            throw Failure("Run held-key and other skip modes separately")
+        }
         let stress = Int(env["VN_SKIP_STRESS"] ?? "0") ?? -1
         let cold = Int(env["VN_SKIP_COLD_MS"] ?? "0") ?? -1
         guard (1...10).contains(loops), (0...5000).contains(settle),
               (1...3600).contains(seconds), (0...1).contains(reversals),
-              (0...1).contains(stress), cold == 0 || (stress == 0 && (5500...30_000).contains(cold)) else {
+              (0...1).contains(stress), cold == 0 || (!hold && !burstsOnly && stress == 0 && (5500...30_000).contains(cold)) else {
             throw Failure("Check loop count and intervals. Run stress and cold tests separately.")
         }
         UserDefaults.standard.register(defaults: [PlayerPreferences.skipInterval: seconds])
@@ -120,6 +125,13 @@ enum SkipLatency {
             // Account for playback between presses without ever accepting an
             // entire dropped step, even if the main actor was busy.
             let tolerance = min(Double(seconds) * 0.5, (steps.count == 1 ? 0 : key - firstKey) + interval + 0.01)
+            defer {
+                if shown == nil || playing == nil {
+                    print("INCOMPLETE", label, "target", target, "clock", item.currentTime().seconds,
+                          "saw_target_clock", playing != nil, "saw_target_frame", shown != nil,
+                          "status", player.timeControlStatus.rawValue)
+                }
+            }
             try await wait(label) {
                 let t = item.currentTime()
                 if playing == nil && player.timeControlStatus == .playing && abs(t.seconds - target) < tolerance {
@@ -166,15 +178,27 @@ enum SkipLatency {
                 guard player.timeControlStatus == .playing, let pts = picture(at: item.currentTime()) else { return false }
                 return abs(pts - anchor) < 0.2
             }
+            if hold {
+                // Cross several coalescing windows and require the complete distance,
+                // a frame at the final destination and sustained forward motion.
+                for step in [seconds, -seconds] {
+                    try await Task.sleep(for: .milliseconds(settle))
+                    try await measure(Array(repeating: step, count: 18),
+                                      label: step > 0 ? "held-forward" : "held-back", stressGap: 35)
+                }
+                continue
+            }
             if cold != 0 {
                 // Let recent skip prediction expire during ordinary playback.
                 try await Task.sleep(for: .milliseconds(cold))
                 try await measure([seconds], label: "cold-forward")
                 continue
             }
-            for step in [seconds, seconds, -seconds, -seconds] {
-                try await Task.sleep(for: .milliseconds(settle))
-                try await measure([step], label: step > 0 ? "forward" : "back")
+            if !burstsOnly {
+                for step in [seconds, seconds, -seconds, -seconds] {
+                    try await Task.sleep(for: .milliseconds(settle))
+                    try await measure([step], label: step > 0 ? "forward" : "back")
+                }
             }
             for step in [seconds, -seconds] {
                 try await Task.sleep(for: .milliseconds(settle))
@@ -196,6 +220,23 @@ enum SkipLatency {
             }
         }
 
+        if stress == 1, route == .decoded(.matroska) {
+            // Override a coalesced repeat from the native timeline. An older
+            // key must not pull the clock back or resume a paused player.
+            let first = item.currentTime().seconds + Double(seconds)
+            playback.skip(Double(seconds))
+            try await wait("first burst destination") { abs(item.currentTime().seconds - first) < 0.1 }
+            playback.skip(Double(seconds))
+            try await Task.sleep(for: .milliseconds(5))
+            let manual = CMTime(seconds: item.duration.seconds * 0.6, preferredTimescale: 60_000)
+            let accepted = await item.seek(to: manual, toleranceBefore: .zero, toleranceAfter: .zero)
+            try await Task.sleep(for: .milliseconds(300))
+            guard accepted, player.timeControlStatus == .playing,
+                  abs((item.currentTime() - manual).seconds) < 1 else {
+                throw Failure("Queued repeat displaced a timeline seek")
+            }
+            print("TIMELINE", index, "manual seek superseded queued repeat")
+        }
         if stress == 1 {
             // A queued key must not move the playhead after pausing and
             // stepping. Keep observing past the MPEG recovery window.

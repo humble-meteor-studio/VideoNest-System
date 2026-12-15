@@ -1,6 +1,12 @@
 # VideoNest System 3.0.0
 
-Build 18 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
+Build 19 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
+
+## Release candidate 3
+
+- Start the first skip immediately and combine rapid repeats for the built-in WebM and MKV decoder. A new file, pause or manual seek takes priority over a queued repeat.
+- Import saved Preview positions from a single read-only snapshot and check each recording against its original folder.
+- Keep the test profile separate from the production upgrade. Verify existing ratings, sessions and settings when upgrading from 2.2.0.
 
 ## Release candidate 2
 

@@ -50,11 +50,11 @@ import Foundation
     try expect(
       clips.count == 1 && clips[0].count == 281 && clips[0].members.count == 3, "Mixed listing")
     let take = clips[0]
-    let memory = ResumeStore()
-    try memory.save(folder: mixed, take: take, frame: 0)
-    try expect(memory.match(folder: mixed, takes: clips)?.frame == 0, "In-memory frame zero")
-    try expect(!fm.fileExists(atPath: storeDir.path), "Unexpected disk write")
     let store = ResumeStore(directory: storeDir)
+    try expect(store.match(folder: mixed, takes: clips) == nil, "Unexpected initial position")
+    try expect(!fm.fileExists(atPath: storeDir.path), "Unexpected disk write")
+    try store.save(folder: mixed, take: take, frame: 0)
+    try expect(store.match(folder: mixed, takes: clips)?.frame == 0, "Frame zero")
     try store.save(folder: mixed, take: take, frame: 17)
     try store.save(folder: mixed, take: take, frame: 280)
     let persisted = storeDir.appending(path: "resume-v1.json")

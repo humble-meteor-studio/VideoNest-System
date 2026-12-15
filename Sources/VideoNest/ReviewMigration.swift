@@ -195,15 +195,12 @@ struct ReviewImport {
         }
         let resume = preview.appending(path: "resume-v1.json")
         if fm.fileExists(atPath: resume.path) {
-            struct Entry: Decodable { let fingerprint: String; let frame: Int }
-            let entries = try JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: resume))
-            let store = ResumeStore(directory: preview)
-            for entry in entries.values {
+            let positions = try PreviewPositions(file: resume)
+            for (folderID, entry) in positions.entries {
                 guard let take = match(entry.fingerprint), let master = take.master else { continue }
                 let folder = master.deletingLastPathComponent()
                 guard let id = ReviewStore.identity(for: folder),
-                      let info = store.match(folder: folder, takes: [take]),
-                      info.frame == entry.frame else { missing += 1; continue }
+                      positions.matches(take, folderID: folderID) else { missing += 1; continue }
                 let value = ReviewSession(file: master, position: Double(entry.frame) / frameRate, sort: "Name",
                                           search: "", reviewFilter: nil, smartFilters: nil,
                                           sidebarVisible: true, reviewEnabled: true,

@@ -64,6 +64,7 @@ final class PlaybackCoordinator: ObservableObject {
     private var stepTrack: AVAssetTrack?
     private var skipTarget: CMTime?
     private var skipTask: Task<Void, Never>?
+    private var lastMatroskaSeek: (issued: ContinuousClock.Instant, target: CMTime)?
     private var skipReadAhead: SkipReadAhead?
     private var mpegSkip: MPEGSkip?
     private var videoTimeObserver: Any?
@@ -173,6 +174,7 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     private func resetSkips() {
+        lastMatroskaSeek = nil
         skipTask?.cancel()
         skipTask = nil
         skipTarget = nil
@@ -201,6 +203,26 @@ final class PlaybackCoordinator: ObservableObject {
         // from a batch of input events. No timer delays a single key.
         skipTask = Task { @MainActor [weak self, weak item] in
             guard !Task.isCancelled, let self, let item, player.currentItem === item else { return }
+            if itemSource == .decoded(.matroska) {
+                // Three overlapping VP8 seeks can advance the AVPlayer clock
+                // while leaving the picture frozen. Submit the first immediately.
+                // Coalesce only rapid repeats and cap the wait for held keys.
+                if let last = lastMatroskaSeek, .now - last.issued < .milliseconds(100) {
+                    let position = item.currentTime()
+                    let deadline = min(last.issued + .milliseconds(100), .now + .milliseconds(45))
+                    do { try await Task.sleep(until: deadline, clock: .continuous) }
+                    catch { return }
+                    guard !Task.isCancelled, player.currentItem === item else { return }
+                    // A timeline drag can supersede a queued repeat. The clock
+                    // may also have reached the previous in-flight destination.
+                    let current = item.currentTime()
+                    let margin = 0.1 + 0.1 * abs(Double(player.rate))
+                    guard abs((current - position).seconds) <= margin ||
+                          abs((current - last.target).seconds) <= margin else { resetSkips(); return }
+                }
+                guard player.timeControlStatus != .paused else { resetSkips(); return }
+                lastMatroskaSeek = (.now, target)
+            }
             let decoded = localMovie?.usesCompatibilityDecoder == true
             if superseding || decoded { item.cancelPendingSeeks() }
             skipReadAhead?.didSkip(forward: seconds > 0)

@@ -75,7 +75,13 @@ import MetalKit
             !value.isProxy, p.mode == .single, p.tour == style,
             let cmd = try? gpu.encode(value, direction: p.direction, target: target, mode: p.mode)
           else {
-            if p.tour != nil { valid = false }
+            if p.tour != nil {
+              if valid {
+                print("Unexpected frame", n, "after", previous, "section", p.sampleNumber,
+                      "yaw", p.direction.yaw, "proxy", value.isProxy)
+              }
+              valid = false
+            }
             return
           }
           previous = n
@@ -95,7 +101,9 @@ import MetalKit
         try check(
           valid && seen.count == 5 && !p.playing && p.index == clips.last!.end - 1
             && p.audio?.isRunning == false && !p.audioUnavailable,
-          "sample order, rendering or audio")
+          "Invalid tour. Order and rendering \(valid), sections \(seen.count), playing \(p.playing), "
+            + "last frame \(p.index) expected \(clips.last!.end - 1), "
+            + "audio stopped \(p.audio?.isRunning == false), unavailable \(p.audioUnavailable)")
       }
     }
     p.playSamples(.guided)

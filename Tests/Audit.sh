@@ -5,7 +5,7 @@ set -euo pipefail
 inventory=release.txt
 candidate=0
 if [[ "${1:-}" == --candidate ]]; then candidate=1; shift; fi
-if [[ "${1:-}" == --format-preview ]]; then inventory=inventory.txt; shift; fi
+if (( !candidate )) && [[ "${1:-}" == --format-preview ]]; then inventory=inventory.txt; shift; fi
 [[ $# == 1 ]] || { print -u2 "Usage: $0 [--candidate | --format-preview] system.app"; exit 2; }
 app=${1:A}
 root=${0:A:h:h}
@@ -22,7 +22,7 @@ if (( candidate )); then
 import plistlib,sys
 expected=plistlib.load(open(sys.argv[1],"rb"))
 expected["CFBundleIdentifier"]=sys.argv[2]
-expected["VideoNestReleaseChannel"]="RC 2"
+expected["VideoNestReleaseChannel"]="RC 3"
 del expected["CFBundleDocumentTypes"]
 if expected != plistlib.load(open("Info.plist","rb")):
     raise SystemExit("Incorrect candidate metadata")
@@ -37,16 +37,31 @@ cmp Resources/AppIcon.icns "$root/Brand/AppIcon.icns"
 cmp Resources/Licenses/VideoNest-GPL.txt "$root/LICENSE"
 [[ "$(plutil -extract CFBundleIdentifier raw Info.plist)" == "$identity" ]]
 [[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 3.0.0 ]]
-[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 18 ]]
+[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 19 ]]
 [[ "$(plutil -extract CFBundleDisplayName raw Info.plist)" == "VideoNest System" ]]
 cmp Resources/Licenses/Notices.md "$root/THIRD_PARTY_NOTICES.md"
 cmp Resources/Sphere.metal "$root/Sources/Nest360/Sphere.metal"
 if (( !candidate )); then
-plutil -extract CFBundleDocumentTypes.0.CFBundleTypeExtensions xml1 -o - Info.plist | grep -q '<string>insv</string>'
-for i in 0 1; do
-    [[ "$(plutil -extract CFBundleDocumentTypes.$i.LSHandlerRank raw Info.plist)" == Alternate ]]
-    [[ "$(plutil -extract CFBundleDocumentTypes.$i.CFBundleTypeRole raw Info.plist)" == Viewer ]]
-done
+    # Guard the complete Finder contract independently of the packaging plist.
+    python3 - <<'PYPLIST'
+import plistlib
+with open("Info.plist", "rb") as file:
+    documents = plistlib.load(file)["CFBundleDocumentTypes"]
+expected = {
+    "Video": "mp4 m4v mov qt avi asf wmv mkv webm mpg mpeg ts mts m2ts mpegts 3gp 3g2 insv",
+    "Audio": "m4a mp3 wav aif aiff caf flac aac",
+}
+for document in documents:
+    name = document["CFBundleTypeName"]
+    extensions = document["CFBundleTypeExtensions"]
+    if (name not in expected or document["CFBundleTypeRole"] != "Viewer"
+            or document["LSHandlerRank"] != "Alternate"
+            or sorted(extensions) != sorted(expected.pop(name).split())):
+        raise SystemExit("Unexpected Finder association for " + name)
+if expected:
+    raise SystemExit("Missing Finder associations")
+print("PASS alternate viewer for 18 video and 8 audio extensions")
+PYPLIST
 fi
 cmp Resources/Licenses/FFmpeg-LGPL-2.1.txt "$root/Decoder/FFmpeg-LGPL-2.1.txt"
 codesign --verify --strict Helpers/AVIDecoder

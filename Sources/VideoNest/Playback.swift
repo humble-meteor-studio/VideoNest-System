@@ -171,7 +171,6 @@ final class Playback: ObservableObject {
     private var visible = VisibleMedia(files: [], query: "")
     var visibleFiles: [URL] { visible.files }
     var visibleVideoCount: Int { visible.videoCount }
-    var visibleAudioCount: Int { visibleFiles.count(where: MediaQueue.isAudio) }
     var totalVideoCount: Int { visible.totalVideoCount }
     var visiblePosition: Int? { queue.flatMap { visible.position(of: $0.index) } }
     var activeFile: URL? { noMoreMatches ? nil : queue?.current }

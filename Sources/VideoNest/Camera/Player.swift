@@ -69,8 +69,6 @@ struct CameraPresentation: Sendable {
   private(set) var presentation = UUID()
   private(set) var visibleFrame: CameraPresentation?
   private var presentedAt: CFTimeInterval = 0
-  var presentedPose: ViewPose? { visibleFrame?.pose }
-  var presentedIndex: Int? { visibleFrame?.image.pair.index }
   private func invalidatePresentation() {
     visibleFrame = nil
     presentedAt = 0

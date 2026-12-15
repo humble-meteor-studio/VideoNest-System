@@ -135,7 +135,8 @@ import AVFoundation
   camera.rotate(156, 15)
   camera.zoom(0.7)
   func viewPresented() -> Bool {
-    camera.presentedPose == ViewPose(camera.direction, mode: camera.mode) && camera.presentedIndex == camera.frame
+    camera.visibleFrame?.pose == ViewPose(camera.direction, mode: camera.mode)
+      && camera.visibleFrame?.image.pair.index == camera.frame
   }
   await wait("present bookmark view", viewPresented)
   camera.addBookmark()

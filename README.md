@@ -1,6 +1,6 @@
 # VideoNest System
 
-**3.0.0 · Build 18** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
+**3.0.0 · Build 19** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
 
 Review a folder of local videos on your Mac. Move between clips with the arrow keys, step through a paused shot and compare possible duplicates. Quick Review plays short samples from different points in a video. Ratings, folder sessions and the optional index stay on the Mac.
 
@@ -123,6 +123,8 @@ Copyright © 2026 Humble Meteor Studio. You may redistribute and modify this sof
 
 ### Camera regression checks
 
-The Swift package includes the Nest360 engine. Use the build script to bundle its Metal shader. Use `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest System 3.0.0 RC 2.app"` for isolated testing without registering document handlers.
+The Swift package includes the Nest360 engine. Use the build script to bundle its Metal shader. Use `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest System 3.0.0 RC 3.app"` for isolated testing without registering document handlers.
+
+Use `./Tests/ProductionUpgrade.sh /path/to/trusted-2.2.0-source` to test an isolated production-profile upgrade, relaunch and rollback. The harness compiles both versions, creates sample history and ratings in a temporary home and loads test settings from a private preferences fixture. It never needs a live user profile.
 
 Run `bash Tests/Camera/seam.sh` to check moving edges and exposure across the blend. Run `./Tests/CameraQueue.sh` for synthetic grouping cases. With local ONE R test footage, pass the fixture folder to that script to cover grouped selections and live updates. For end-to-end testing, use `./Tests/MixedPlayback.sh helper silent.mp4 silent.avi lens00.insv log-directory`. Supply the actual camera filename including its original role and an existing writable test directory on a local disk. The test copies the three members, switches to full screen and exercises file actions only in the temporary folder. Keep private recordings outside the source tree. Repeat these checks when changing routing, presentation, review or file operations.

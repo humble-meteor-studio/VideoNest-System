@@ -3,6 +3,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Muted, local test on macOS. VN_SKIP_LOOPS=1 (1–10), VN_SKIP_SETTLE_MS=500 (0–5000).
 # VN_SKIP_SECONDS=5 (1–3600, must fit a triple skip from 36% into the clip).
+# Reproduce rapid WebM forward and backward bursts with VN_SKIP_BURSTS_ONLY=1
+# VN_SKIP_LOOPS=10 VN_SKIP_SETTLE_MS=70 on a VP8/Opus clip. This skips only
+# the single-key measurements. The target frame and motion checks still apply.
+# VN_SKIP_HOLD=1 VN_SKIP_SECONDS=2 VN_SKIP_SETTLE_MS=180 on clips of 70+ seconds
+# tests 18 repeated skips in each direction with 35 ms between commands.
 # VN_SKIP_REVERSALS=1 adds a forward, backward, forward burst (off by default).
 # VN_SKIP_STRESS=1 adds rapid same-turn, 7 ms and 20 ms reversals plus a
 # clamped skip to the beginning followed by an immediate forward skip.
