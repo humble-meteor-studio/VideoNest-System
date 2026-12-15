@@ -19,7 +19,7 @@ if [[ "${1:-}" == --candidate ]]; then candidate=1; shift; fi
 if (( !candidate )) && [[ "${1:-}" == --format-preview ]]; then profile=preview; shift; fi
 [[ $# -le 1 && "${1:-}" != --* ]] || { print -u2 "Usage: ./build.sh [--candidate | --format-preview] [new-output.app]"; exit 2; }
 suffix=""
-if (( candidate )); then suffix=" RC 3"; fi
+if (( candidate )); then suffix=" Local Test"; fi
 if [[ $profile == preview ]]; then suffix=" preview"; fi
 output="${1:-$project/outputs/VideoNest System $version$suffix.app}"
 output="${output:a}"
@@ -47,7 +47,7 @@ install -m 755 "$bin/VideoNest" "$contents/MacOS/VideoNest"
 cp -X "$project/Info.plist" "$contents/Info.plist"
 if (( candidate )); then
     plutil -replace CFBundleIdentifier -string app.humblemeteor.videonest.system.rc3 "$contents/Info.plist"
-    plutil -insert VideoNestReleaseChannel -string "RC 3" "$contents/Info.plist"
+    plutil -insert VideoNestReleaseChannel -string "Local Test" "$contents/Info.plist"
     plutil -remove CFBundleDocumentTypes "$contents/Info.plist"
 fi
 cp -X "$project/Sources/Nest360/Sphere.metal" "$contents/Resources/"

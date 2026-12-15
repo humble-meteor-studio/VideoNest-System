@@ -1,28 +1,24 @@
 # VideoNest System 3.0.0
 
-Build 19 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
-
-## Release candidate 3
-
-- Start the first skip immediately and combine rapid repeats for the built-in WebM and MKV decoder. A new file, pause or manual seek takes priority over a queued repeat.
-- Import saved Preview positions from a single read-only snapshot and check each recording against its original folder.
-- Keep the test profile separate from the production upgrade. Verify existing ratings, sessions and settings when upgrading from 2.2.0.
-
-## Release candidate 2
-
-- Open the selected recording first in large camera folders. Keep mute and start-paused behavior consistent when switching videos.
-- Pause a tour with Space, preserve a locked view and step accurately during rapid input. Bookmarks and snapshots follow the displayed view.
-- Recheck changed originals before saving and keep review data linked across disk reconnects on supported volumes.
-- Reduce double edges and exposure changes near the lens seams. Nearby objects may still show stitching artifacts.
+Build 20 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
 
 ## What’s new since 2.2.0
 
-- Open supported Insta360 ONE R originals alongside other videos. VideoNest identifies the pair automatically and shows it once.
-- Look around, scrub, step one frame at a time, bookmark views, sample directions and export PNG images in one player.
-- Rate and archive complete recordings, with confirmation and undo. Incomplete recordings have a separate warning.
-- Retain the previous review database on upgrade. Import eligible preview decisions, positions and bookmarks on request.
+- Open supported Insta360 ONE R originals alongside other videos. VideoNest recognizes each pair automatically and shows it once. In large camera folders, the selected recording opens while the rest of the folder is checked.
+- Drag to look around, step through frames, compare directions, bookmark a view or save it as a PNG. Guided Tour and Slow Pan let you sample a recording. Press Space to pause.
+- Rate a recording once. Archive moves the verified originals and optional preview together after confirmation. Use ⌘Z to undo. Incomplete recordings have a separate warning.
+- Keep mute and start-paused settings when switching between regular video and camera footage.
+- Skip immediately on the first keypress. The built-in VP8 decoder groups rapid repeat commands in WebM and MKV to reduce overlapping seeks.
 
-See [camera format limits](FORMATS.md) for verified hardware and shooting modes.
+See [camera format limits](FORMATS.md) for verified hardware and shooting modes. Objects close to the camera may show stitching artifacts where the lenses overlap.
+
+## Upgrading from 2.2.0
+
+The first production launch copies your existing ratings and sessions into a separate 3.0 profile. Returning to 2.2.0 uses its original database. The test candidates have a separate profile. See [local data and upgrades](PRIVACY.md) before importing older Preview data.
+
+## Known limitation
+
+In stress tests with repeated rapid skips in VP8 video, the player occasionally reached the requested time without a confirmed new frame. If the picture stops updating, pause and select a position on the timeline.
 
 ## Existing review features
 

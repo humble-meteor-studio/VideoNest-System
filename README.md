@@ -1,6 +1,6 @@
 # VideoNest System
 
-**3.0.0 · Build 19** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
+**3.0.0 · Build 20** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
 
 Review a folder of local videos on your Mac. Move between clips with the arrow keys, step through a paused shot and compare possible duplicates. Quick Review plays short samples from different points in a video. Ratings, folder sessions and the optional index stay on the Mac.
 
@@ -123,7 +123,7 @@ Copyright © 2026 Humble Meteor Studio. You may redistribute and modify this sof
 
 ### Camera regression checks
 
-The Swift package includes the Nest360 engine. Use the build script to bundle its Metal shader. Use `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest System 3.0.0 RC 3.app"` for isolated testing without registering document handlers.
+The Swift package includes the Nest360 engine. Use the build script to bundle its Metal shader. Use `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest System 3.0.0 Local Test.app"` for isolated testing without registering document handlers.
 
 Use `./Tests/ProductionUpgrade.sh /path/to/trusted-2.2.0-source` to test an isolated production-profile upgrade, relaunch and rollback. The harness compiles both versions, creates sample history and ratings in a temporary home and loads test settings from a private preferences fixture. It never needs a live user profile.
 
