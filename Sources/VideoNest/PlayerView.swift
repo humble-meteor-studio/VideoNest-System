@@ -339,6 +339,11 @@ struct PlayerView: View {
             Text(playback.browser.root == nil ? "Open a video or folder" : "Choose a file or subfolder").font(.title2.weight(.semibold))
             Text(playback.browser.root == nil ? "You can also drop files here." : "Use ⌘↑ to go up one level.").foregroundStyle(.secondary)
             Button("Open…", action: chooseFiles).buttonStyle(.glassProminent).padding(.top, 5)
+            #if SYSTEM_PREVIEW
+            Button { playback.openCamera?(nil) } label: {
+                Label("Open 360° Recording or Folder…", systemImage: "view.3d")
+            }.buttonStyle(.glass).help("Open paired Insta360 ONE R files (⌥⌘O)")
+            #endif
             if playback.canUndoTrash {
                 Button(playback.undoTitle, action: playback.undoTrash)
                     .buttonStyle(.borderless)

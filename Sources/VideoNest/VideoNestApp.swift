@@ -5,6 +5,9 @@ import AppKit
 import AVKit
 import Combine
 import SwiftUI
+#if SYSTEM_PREVIEW
+import Nest360
+#endif
 
 @main
 @MainActor
@@ -28,6 +31,26 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private var selectionObservation: AnyCancellable?
     private var displayObservation: AnyCancellable?
     private var pendingFiles: [URL] = []
+
+    #if SYSTEM_PREVIEW
+    private let camera = CameraReview()
+    private var ordinaryMenu: NSMenu?
+
+    @objc private func openCamera() { presentCamera(nil) }
+    private func presentCamera(_ url: URL?) {
+        guard window.attachedSheet == nil else { return }
+        camera.show(url, activate: { [weak self] in
+            self?.playback.cameraActive = true
+            self?.playback.quickReview.stop()
+            self?.playback.player.pause()
+        }, close: { [weak self] in
+            guard let self else { return }
+            self.playback.cameraActive = false
+            NSApp.mainMenu = self.ordinaryMenu
+            if !self.window.isVisible { self.window.makeKeyAndOrderFront(nil) }
+        })
+    }
+    #endif
 
     static func main() {
         let application = NSApplication.shared
@@ -123,6 +146,10 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         window.contentView = content
         window.center()
         installMenu()
+        #if SYSTEM_PREVIEW
+        ordinaryMenu = NSApp.mainMenu
+        playback.openCamera = { [weak self] in self?.presentCamera($0) }
+        #endif
         selectionObservation = playback.objectWillChange.receive(on: RunLoop.main).map { [weak self] _ in self?.playback.activeFile }.removeDuplicates().sink { [weak self] file in
             self?.stopFrameRepeat()
             if file != nil { self?.fullScreenFooter.show() }
@@ -131,6 +158,9 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             self?.playerView.resetOrientation()
         }
         window.makeKeyAndOrderFront(nil)
+        #if BRIDGE_TEST
+        Task { await smokeBridge(playback, window, camera) }
+        #endif
         if !pendingFiles.isEmpty {
             playback.open(pendingFiles)
             pendingFiles.removeAll()
@@ -151,7 +181,14 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         return false
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { fullScreenFooter.show() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        #if SYSTEM_PREVIEW
+        if let ordinaryMenu { NSApp.mainMenu = ordinaryMenu }
+        playback.cameraActive = false
+        camera.pause()
+        #endif
+        fullScreenFooter.show()
+    }
 
     func windowDidResignKey(_ notification: Notification) {
         stopFrameRepeat()
@@ -210,6 +247,10 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         stopFrameRepeat()
         restoreCursor()
+        #if SYSTEM_PREVIEW
+        guard !camera.busy else { return .terminateCancel }
+        camera.shutdown()
+        #endif
         // The last window may already be gone when the final write finishes.
         // Report a new failure here instead of presenting a SwiftUI sheet.
         let reportWriteFailure = playback.reviews.storageError == nil
@@ -270,6 +311,9 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = MediaQueue.supportedExtensions.sorted().compactMap { UTType(filenameExtension: $0) }
+        #if SYSTEM_PREVIEW
+        panel.allowedContentTypes += ["insv","lrv"].compactMap { UTType(filenameExtension: $0) }
+        #endif
         panel.prompt = "Open"
         self.panel = panel
         panel.beginSheetModal(for: window) { [weak self] response in
@@ -454,6 +498,9 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(showAbout) || item.action == #selector(showSettings) { return true }
+        #if SYSTEM_PREVIEW
+        if item.action == #selector(openCamera) { return panel == nil && window.attachedSheet == nil }
+        #endif
         if item.action == #selector(chooseFiles) { return panel == nil && window.attachedSheet == nil }
         if item.action == #selector(skipBackward) || item.action == #selector(skipForward) {
             let direction = item.action == #selector(skipBackward) ? "Back" : "Forward"
@@ -614,6 +661,9 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
         let file = addMenu("File", to: main)
         addItem("Open…", #selector(chooseFiles), "o", to: file)
+        #if SYSTEM_PREVIEW
+        addItem("Open 360° Recording or Folder…", #selector(openCamera), "o", modifiers: [.command, .option], to: file)
+        #endif
         addItem("Archive Library…", #selector(showLibrary), "o", modifiers: [.command, .shift], to: file)
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         file.addItem(.separator())

@@ -145,7 +145,12 @@ final class Playback: ObservableObject {
     private var openTask: Task<Void, Never>?
     init() {
         engineChanges = engine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
-        engine.shouldAutoplay = { [weak self] in self?.quickReview.isRunning == false }
+        engine.shouldAutoplay = { [weak self] in
+            #if SYSTEM_PREVIEW
+            if self?.cameraActive == true { return false }
+            #endif
+            return self?.quickReview.isRunning == false
+        }
         engine.onError = { [weak self] in self?.openError = $0 }
         reviews.onRollback = { [weak self] in
             guard let self else { return }
@@ -386,7 +391,19 @@ final class Playback: ObservableObject {
         open([listing.root], expandSingle: true, picked: (listing, media))
     }
 
+    #if SYSTEM_PREVIEW
+    var openCamera: ((URL?) -> Void)?
+    var cameraActive = false
+    #endif
+
     func open(_ urls: [URL], expandSingle: Bool = true) {
+        #if SYSTEM_PREVIEW
+        if let openCamera, let first = urls.first, first.isFileURL,
+           ["insv", "lrv"].contains(first.pathExtension.lowercased()) {
+            openCamera(first)
+            return
+        }
+        #endif
         open(urls, expandSingle: expandSingle, picked: nil)
     }
 

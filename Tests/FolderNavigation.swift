@@ -87,7 +87,12 @@ enum FolderNavigation {
         try await visit(first)
         precondition(p.browser.matches.files == [a,b] && p.queue == nil)
         p.chooseSidebarFile(a)
-        try await wait("play movie") { p.activeFile == a && p.phase == .ready && p.player.rate > 0 }
+        // A nonzero rate may still mean the initial frame is buffering.
+        // Confirm that the clock runs before measuring continuity during updates.
+        try await wait("play movie") {
+            p.activeFile == a && p.phase == .ready && p.player.rate > 0 &&
+            p.player.timeControlStatus == .playing && p.player.currentTime().seconds > 0
+        }
         p.sidebarOffset = 145
         let start = p.player.currentTime().seconds
         let item = p.player.currentItem
