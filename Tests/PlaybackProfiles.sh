@@ -16,7 +16,7 @@ fi
 "$decoder" --inventory > "$scratch/inventory.txt"
 cmp -s "$root/Decoder/release.txt" "$scratch/inventory.txt" || cmp -s "$root/Decoder/baseline.txt" "$scratch/inventory.txt" || diff -u "$root/Decoder/inventory.txt" "$scratch/inventory.txt"
 install -m 755 "$decoder" "$scratch/Contents/Helpers/AVIDecoder"
-sources=("$root"/Sources/VideoNest/*.swift)
+sources=("$root"/Sources/VideoNest/*.swift "$root"/Sources/VideoNest/Camera/*.swift "$root"/Sources/Nest360/*.swift)
 testSource="$root/Tests/PlaybackProfiles.swift"
 if [[ "${VN_ROUTING:-0}" == 1 ]]; then testSource="$root/Tests/Routing.swift"; fi
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \

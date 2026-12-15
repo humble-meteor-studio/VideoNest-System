@@ -33,6 +33,12 @@ struct PlayerView: View {
 
     var body: some View {
         playerPane
+        .disabled(playback.fileOperation)
+        .overlay {
+            if playback.fileOperation {
+                ProgressView("Moving recording…").padding(20).glassEffect()
+            }
+        }
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
             guard !files.isEmpty else { return false }
@@ -94,7 +100,14 @@ struct PlayerView: View {
         VStack(spacing: 0) {
             ZStack {
                 Color.black
+                // Keep one stable NSView for hit testing the shared sidebar and footer.
                 PlayerSurface(view: playerView)
+                    .opacity(playback.cameraActive ? 0 : 1)
+                    .allowsHitTesting(!playback.cameraActive)
+                    .accessibilityHidden(playback.cameraActive)
+                if let camera = playback.camera, camera.current != nil {
+                    IntegratedCameraView(player: camera)
+                } else {
                 switch playback.phase {
                 case .empty:
                     if playback.reviewing && playback.reviewPassEnded {
@@ -149,9 +162,10 @@ struct PlayerView: View {
                         }
                     }.padding(24)
                 }
+                }
             }
             .overlay(alignment: .topTrailing) {
-                QuickReviewBadge(controller: playback.quickReview).padding(10)
+                if !playback.cameraActive { QuickReviewBadge(controller: playback.quickReview).padding(10) }
             }
             .overlay(alignment: .top) {
                 if let hint = playback.reviewHint {
@@ -169,7 +183,7 @@ struct PlayerView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if playback.phase == .ready, !subtitles.text.isEmpty {
+                if !playback.cameraActive, playback.phase == .ready, !subtitles.text.isEmpty {
                     Text(subtitles.text)
                         .font(.title3.weight(.medium)).multilineTextAlignment(.center)
                         .foregroundStyle(.white)
@@ -234,6 +248,14 @@ struct PlayerView: View {
             }
             .accessibilityLabel(fullScreenFooter.isSidebarVisible ? "Hide Thumbnails" : "Show Thumbnails")
             .help(fullScreenFooter.isSidebarVisible ? "Hide Thumbnails" : "Show Thumbnails")
+            if let camera = playback.camera, camera.current != nil {
+                Menu { CameraViewMenu(player: camera) } label: {
+                    Label("360°", systemImage: "location.north.circle")
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .accessibilityLabel("360° View and Bookmarks")
+                .help("Change view, add a bookmark or export the current view")
+            } else if !playback.cameraActive {
             if audioTracks.options.count > 1 || hasSubtitleOptions || showTrackOptions {
                 Button { showTrackOptions.toggle() } label: {
                     Image(systemName: hasSubtitleOptions ? "captions.bubble" : "speaker.wave.2")
@@ -247,6 +269,7 @@ struct PlayerView: View {
                 rotationButton("Rotate Clockwise 90°", icon: "rotate.right", shortcut: "⌘R", turn: 1)
             }
             .disabled(!playback.hasVideo)
+            }
             if fullScreenFooter.isFullScreen, playback.activeFile != nil {
                 Text(queue.current.lastPathComponent)
                     .lineLimit(1)
@@ -339,11 +362,6 @@ struct PlayerView: View {
             Text(playback.browser.root == nil ? "Open a video or folder" : "Choose a file or subfolder").font(.title2.weight(.semibold))
             Text(playback.browser.root == nil ? "You can also drop files here." : "Use ⌘↑ to go up one level.").foregroundStyle(.secondary)
             Button("Open…", action: chooseFiles).buttonStyle(.glassProminent).padding(.top, 5)
-            #if SYSTEM_PREVIEW
-            Button { playback.openCamera?(nil) } label: {
-                Label("Open 360° Recording or Folder…", systemImage: "view.3d")
-            }.buttonStyle(.glass).help("Open paired Insta360 ONE R files (⌥⌘O)")
-            #endif
             if playback.canUndoTrash {
                 Button(playback.undoTitle, action: playback.undoTrash)
                     .buttonStyle(.borderless)

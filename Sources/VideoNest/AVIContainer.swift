@@ -1,6 +1,9 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#if SWIFT_PACKAGE
+import Nest360
+#endif
 import Foundation
 
 /// Copy RIFF/AVI and OpenDML AVIX segments to QuickTime. Rebuild sample tables

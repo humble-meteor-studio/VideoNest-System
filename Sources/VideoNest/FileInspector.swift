@@ -1,6 +1,9 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#if SWIFT_PACKAGE
+import Nest360
+#endif
 import AVFoundation
 import SwiftUI
 
@@ -19,7 +22,9 @@ struct FileInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("File Information").font(.title2.weight(.semibold))
-            if let file = playback.queue?.current {
+            if let take = playback.queue?.currentTake {
+                CameraInspector(take: take)
+            } else if let file = playback.queue?.current {
                 Text(file.lastPathComponent).font(.headline).textSelection(.enabled)
                 Text(file.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     .lineLimit(3).truncationMode(.middle)
@@ -163,6 +168,48 @@ private struct PlaybackMeasurements: View {
                 fps = item.tracks.lazy.map(\.currentVideoFrameRate).first { $0.isFinite && $0 > 0 }
                 try? await Task.sleep(for: .seconds(2))
             }
+        }
+    }
+}
+
+private struct CameraInspector: View {
+    let take: Take
+    @State private var metadata: ArchiveMetadata?
+
+    var body: some View {
+        Form {
+            Section("360° Recording") {
+                if let issue = take.issue {
+                    Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.yellow)
+                }
+                if take.playable {
+                    LabeledContent("Profile", value: "Insta360 ONE R · 5.7K · H.264")
+                    LabeledContent("Lenses", value: "2 × 2880 × 2880 at 29.97 fps")
+                    LabeledContent("Duration", value: (Double(take.count) / frameRate)
+                        .formatted(.number.precision(.fractionLength(0...2))) + " s")
+                    LabeledContent("Seeking", value: take.members.count == 3 && take.issue == nil
+                                   ? "LRV available" : "Original lenses")
+                }
+                if let metadata {
+                    LabeledContent("Combined size", value: ByteCountFormatter.string(fromByteCount: metadata.size,
+                                                                                     countStyle: .file))
+                }
+            }
+            Section("Files in this recording") {
+                ForEach(take.members, id: \.self) { url in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(url.lastPathComponent).fontWeight(.medium)
+                        Text(url.deletingLastPathComponent().path).foregroundStyle(.secondary).font(.caption)
+                    }.textSelection(.enabled)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .task(id: take.version) {
+            metadata = nil
+            guard let master = take.master else { return }
+            let value = await ArchiveIndex.shared.metadata(for: master, take: take)
+            if !Task.isCancelled { metadata = value }
         }
     }
 }

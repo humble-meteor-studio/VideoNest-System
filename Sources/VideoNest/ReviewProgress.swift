@@ -1,6 +1,9 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#if SWIFT_PACKAGE
+import Nest360
+#endif
 import Foundation
 
 /// A pass is a view of the current queue. Skipping never changes a saved rating.
@@ -33,11 +36,11 @@ struct ReviewProgress {
         samples = session.samples == true
     }
 
-    @MainActor mutating func rebuild(_ files: [URL], store: ReviewStore) {
+    @MainActor mutating func rebuild(_ files: [URL], store: ReviewStore, takes: [URL: Take] = [:]) {
         totals.removeAll(keepingCapacity: true)
         indices.removeAll(keepingCapacity: true)
         references.removeAll(keepingCapacity: true)
-        for (index, file) in files.enumerated() where !MediaQueue.isAudio(file) {
+        for (index, file) in files.enumerated() where !MediaQueue.isAudio(file) && (!MediaQueue.isCamera(file) || takes[file]?.reviewable == true) {
             indices[file] = index
             totals[store.status(for: file), default: 0] += 1
             if let id = store.cachedID(for: file) { references[id, default: 0] += 1 }

@@ -1,13 +1,13 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#if SWIFT_PACKAGE
+import Nest360
+#endif
 import AppKit
 import AVKit
 import Combine
 import SwiftUI
-#if SYSTEM_PREVIEW
-import Nest360
-#endif
 
 @main
 @MainActor
@@ -26,31 +26,14 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private var frameExportTask: Task<Void, Never>?
     private lazy var aboutWindow = VideoNestAboutWindow()
     private lazy var settingsWindow = makeSettingsWindow()
+    private weak var cameraMenuItem: NSMenuItem?
+    private let cameraMarks = NSMenu(title: "360° Bookmarks")
     private let audioMenu = NSMenu(title: "Audio Track")
     private let subtitleMenu = NSMenu(title: "Subtitles")
     private var selectionObservation: AnyCancellable?
     private var displayObservation: AnyCancellable?
     private var pendingFiles: [URL] = []
 
-    #if SYSTEM_PREVIEW
-    private let camera = CameraReview()
-    private var ordinaryMenu: NSMenu?
-
-    @objc private func openCamera() { presentCamera(nil) }
-    private func presentCamera(_ url: URL?) {
-        guard window.attachedSheet == nil else { return }
-        camera.show(url, activate: { [weak self] in
-            self?.playback.cameraActive = true
-            self?.playback.quickReview.stop()
-            self?.playback.player.pause()
-        }, close: { [weak self] in
-            guard let self else { return }
-            self.playback.cameraActive = false
-            NSApp.mainMenu = self.ordinaryMenu
-            if !self.window.isVisible { self.window.makeKeyAndOrderFront(nil) }
-        })
-    }
-    #endif
 
     static func main() {
         let application = NSApplication.shared
@@ -118,18 +101,18 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                 self.stopFrameRepeat()
                 return nil
             }
-            guard event.window === self.window, self.window.attachedSheet == nil,
+            guard event.window === self.window, self.window.attachedSheet == nil, !self.playback.fileOperation, NSApp.modalWindow == nil,
                   self.playback.openError == nil else { return event }
             switch event.type {
             case .leftMouseDown:
-                guard event.clickCount == 2, self.playback.hasVideo,
+                guard !self.playback.cameraActive, event.clickCount == 2, self.playback.hasVideo,
                       !self.isFooterClick(event),
                       !self.isSidebarEvent(event),
                       self.playerView.isVideoClick(at: event.locationInWindow) else { return event }
                 self.window.toggleFullScreen(nil)
                 return nil
             case .scrollWheel:
-                return self.playback.hasVideo && !self.isSidebarEvent(event) && self.playerView.pan(with: event) ? nil : event
+                return !self.playback.cameraActive && self.playback.hasVideo && !self.isSidebarEvent(event) && self.playerView.pan(with: event) ? nil : event
             case .keyDown:
                 if self.editingText { return event }
                 return self.handleKey(event) ? nil : event
@@ -146,20 +129,18 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         window.contentView = content
         window.center()
         installMenu()
-        #if SYSTEM_PREVIEW
-        ordinaryMenu = NSApp.mainMenu
-        playback.openCamera = { [weak self] in self?.presentCamera($0) }
-        #endif
         selectionObservation = playback.objectWillChange.receive(on: RunLoop.main).map { [weak self] _ in self?.playback.activeFile }.removeDuplicates().sink { [weak self] file in
             self?.stopFrameRepeat()
+            self?.cameraMenuItem?.isHidden = file.map(MediaQueue.isCamera) != true
             if file != nil { self?.fullScreenFooter.show() }
             self?.window.title = file?.lastPathComponent ?? "VideoNest System"
             self?.playerView.magnification = 1
             self?.playerView.resetOrientation()
         }
         window.makeKeyAndOrderFront(nil)
+        if playback.hasPendingMove { playback.checkPendingMove() }
         #if BRIDGE_TEST
-        Task { await smokeBridge(playback, window, camera) }
+        Task { await smokeBridge(playback, window) }
         #endif
         if !pendingFiles.isEmpty {
             playback.open(pendingFiles)
@@ -182,11 +163,6 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        #if SYSTEM_PREVIEW
-        if let ordinaryMenu { NSApp.mainMenu = ordinaryMenu }
-        playback.cameraActive = false
-        camera.pause()
-        #endif
         fullScreenFooter.show()
     }
 
@@ -235,6 +211,8 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     func applicationDidResignActive(_ notification: Notification) { restoreCursor() }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !playback.fileOperation }
+
     func windowWillClose(_ notification: Notification) {
         stopFrameRepeat()
         restoreCursor()
@@ -247,10 +225,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         stopFrameRepeat()
         restoreCursor()
-        #if SYSTEM_PREVIEW
-        guard !camera.busy else { return .terminateCancel }
-        camera.shutdown()
-        #endif
+        guard !playback.fileOperation else { return .terminateCancel }
         // The last window may already be gone when the final write finishes.
         // Report a new failure here instead of presenting a SwiftUI sheet.
         let reportWriteFailure = playback.reviews.storageError == nil
@@ -289,6 +264,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             restoreCursor()
         default: break
         }
+        playback.camera?.activate()
         fullScreenFooter.show()
     }
 
@@ -311,9 +287,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = MediaQueue.supportedExtensions.sorted().compactMap { UTType(filenameExtension: $0) }
-        #if SYSTEM_PREVIEW
-        panel.allowedContentTypes += ["insv","lrv"].compactMap { UTType(filenameExtension: $0) }
-        #endif
+        if let insv = UTType(filenameExtension: "insv") { panel.allowedContentTypes.append(insv) }
         panel.prompt = "Open"
         self.panel = panel
         panel.beginSheetModal(for: window) { [weak self] response in
@@ -393,7 +367,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     }
 
     private func horizontalArrow(_ direction: Int, event: NSEvent) {
-        guard playback.player.timeControlStatus == .paused else {
+        guard playback.isPaused else {
             stopFrameRepeat()
             skip(byDirection: direction)
             return
@@ -407,7 +381,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             do {
                 try await Task.sleep(for: .milliseconds(300))
                 while let self, self.heldArrow?.id == hold {
-                    if self.playback.player.timeControlStatus != .paused {
+                    if !self.playback.isPaused {
                         self.stopFrameRepeat()
                         return
                     }
@@ -428,9 +402,9 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     @objc private func archive() { playback.archiveCurrent() }
     @objc private func trash() { playback.trashCurrent() }
     @objc private func undoTrash() { playback.undoTrash() }
-    @objc private func zoomIn() { setZoom(playerView.magnification * 1.25) }
-    @objc private func zoomOut() { setZoom(playerView.magnification / 1.25) }
-    @objc private func resetZoom() { setZoom(1) }
+    @objc private func zoomIn() { if let camera = playback.camera { camera.zoom(0.8) } else { setZoom(playerView.magnification * 1.25) } }
+    @objc private func zoomOut() { if let camera = playback.camera { camera.zoom(1.25) } else { setZoom(playerView.magnification / 1.25) } }
+    @objc private func resetZoom() { if let camera = playback.camera { camera.reset() } else { setZoom(1) } }
     @objc private func rotateClockwise() { rotateVideo(by: 1) }
     @objc private func rotateCounterclockwise() { rotateVideo(by: -1) }
     @objc private func mirrorVideo() { if playback.hasVideo { playerView.toggleMirror() } }
@@ -444,6 +418,11 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     private func exportPicture(save: Bool) {
         guard playback.hasVideo, frameExportTask == nil, window.attachedSheet == nil else { return }
+        if let camera = playback.camera {
+            guard camera.canExport else { return }
+            if save { camera.exportPNG(.capture) } else { camera.copyFrame() }
+            return
+        }
         let filename = playback.queue?.current.deletingPathExtension().lastPathComponent ?? "VideoNest System"
         let orientation = playerView.pictureOrientation
         frameExportTask = Task { [weak self] in
@@ -497,17 +476,15 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard !playback.fileOperation else { return false }
         if item.action == #selector(showAbout) || item.action == #selector(showSettings) { return true }
-        #if SYSTEM_PREVIEW
-        if item.action == #selector(openCamera) { return panel == nil && window.attachedSheet == nil }
-        #endif
         if item.action == #selector(chooseFiles) { return panel == nil && window.attachedSheet == nil }
         if item.action == #selector(skipBackward) || item.action == #selector(skipForward) {
             let direction = item.action == #selector(skipBackward) ? "Back" : "Forward"
             let seconds = PlayerPreferences.skipSeconds
             item.title = "Skip \(direction) \(seconds) \(seconds == 1 ? "Second" : "Seconds")"
             return window.isKeyWindow && window.attachedSheet == nil &&
-                playback.phase == .ready && playback.player.timeControlStatus != .paused
+                playback.phase == .ready && !playback.isPaused
         }
         guard window.isKeyWindow, window.attachedSheet == nil else { return false }
         switch item.action {
@@ -556,9 +533,9 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         case #selector(togglePlaying): return playback.phase == .ready
         case #selector(stepBackward): return playback.canStepFrame(-1)
         case #selector(stepForward): return playback.canStepFrame(1)
-        case #selector(zoomIn): return playback.hasVideo && playerView.magnification < 64
-        case #selector(zoomOut), #selector(resetZoom): return playback.hasVideo && playerView.magnification > 1
-        case #selector(rotateClockwise), #selector(rotateCounterclockwise): return playback.hasVideo
+        case #selector(zoomIn): return playback.hasVideo && (playback.cameraActive || playerView.magnification < 64)
+        case #selector(zoomOut), #selector(resetZoom): return playback.hasVideo && (playback.cameraActive || playerView.magnification > 1)
+        case #selector(rotateClockwise), #selector(rotateCounterclockwise): return playback.hasVideo && !playback.cameraActive
         case #selector(showFileInspector): return playback.activeFile != nil
         case #selector(adjustSubtitleTiming):
             guard playback.subtitles.selection.supportsDelay else { return false }
@@ -567,14 +544,62 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             case 1: return playback.subtitles.delay < 60
             default: return playback.subtitles.delay != 0
             }
-        case #selector(copyPicture), #selector(savePicture): return playback.hasVideo && frameExportTask == nil
+        case #selector(copyPicture), #selector(savePicture): return playback.hasVideo && frameExportTask == nil && (!playback.cameraActive || playback.camera?.canExport == true)
         case #selector(mirrorVideo):
             item.state = playerView.isMirrored ? .on : .off
-            return playback.hasVideo
+            return playback.hasVideo && !playback.cameraActive
+        case #selector(toggleRememberView):
+            item.state = playback.camera?.rememberView == true ? .on : .off
+            return playback.camera?.lockDirection == false
+        case #selector(toggleLockDirection):
+            item.state = playback.camera?.lockDirection == true ? .on : .off
+            return playback.camera?.current != nil
+        case #selector(toggleSmoothing):
+            item.state = playback.camera?.smoothing == nil ? .off : .on
+            return playback.camera?.canSmooth == true
+        case #selector(cameraMode(_:)):
+            item.state = playback.camera?.mode == ViewMode.allCases[item.tag] ? .on : .off
+            return playback.cameraActive && playback.hasVideo && !editingText
+        case #selector(bookmark), #selector(chooseTour(_:)):
+            return playback.camera?.canRate == true && !editingText
+        case #selector(contactSheet): return playback.camera?.canExport == true
+        case #selector(checkPendingMove): return playback.hasPendingMove
+        case #selector(previousRated): return playback.reviewing && playback.progressTarget != nil
         default: return true
         }
     }
 
+    @objc private func previousRated() { if let url = playback.progressTarget { playback.select(url) } }
+    @objc private func checkPendingMove() { playback.checkPendingMove() }
+    @objc private func importPreview() { playback.importPreview() }
+    @objc private func cameraMode(_ item: NSMenuItem) {
+        playback.camera?.setMode(ViewMode.allCases[item.tag])
+    }
+    @objc private func chooseTour(_ item: NSMenuItem) {
+        playback.camera?.playConfiguredSamples(item.tag == 0 ? .guided : .pan)
+    }
+    @objc private func contactSheet() { playback.camera?.exportPNG(.sheet) }
+    @objc private func showCameraHelp() {
+        let alert = NSAlert()
+        alert.messageText = "Viewing a 360° recording"
+        alert.informativeText = """
+        Open a folder or either ONE R original. Keep both matching 5.7K AVC lens files (00 and 10) together. The 11 preview is optional.
+
+        Drag or scroll to look around. Pinch to zoom. Use ⌘1–4 to change views and ⌘0 to reset. Click a detail in an overview to inspect it in pause. Use ⌘D to bookmark a frame and viewing direction.
+
+        One recording counts as one video. Archive moves the entire group after confirmation. Use ⌘Z to undo. If a file is missing, check Needs Attention and retry after copying finishes.
+        """
+        alert.runModal()
+    }
+    @objc private func toggleRememberView() { playback.camera?.toggleRememberView() }
+    @objc private func toggleLockDirection() { playback.camera?.toggleLockDirection() }
+    @objc private func toggleSmoothing() { playback.camera?.toggleMotion() }
+    @objc private func goToMark(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? UUID,
+              let mark = playback.camera?.bookmarks.first(where: { $0.id == id }) else { return }
+        playback.camera?.jump(to: mark)
+    }
+    @objc private func bookmark() { playback.camera?.addBookmark() }
     @objc private func quickReview() { playback.quickReview.toggle(playback) }
     @objc private func findDuplicates() {
         playback.quickReview.cancel()
@@ -661,9 +686,6 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
         let file = addMenu("File", to: main)
         addItem("Open…", #selector(chooseFiles), "o", to: file)
-        #if SYSTEM_PREVIEW
-        addItem("Open 360° Recording or Folder…", #selector(openCamera), "o", modifiers: [.command, .option], to: file)
-        #endif
         addItem("Archive Library…", #selector(showLibrary), "o", modifiers: [.command, .shift], to: file)
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         file.addItem(.separator())
@@ -710,6 +732,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             addItem(name, #selector(reviewPass(_:)), "", to: review)
             review.items.last?.representedObject = status
         }
+        addItem("Previous Rated Video", #selector(previousRated), "", to: review)
         addItem("Review Skipped", #selector(reviewSkipped), "", to: review)
         addItem("Play Samples for Each Video", #selector(toggleSamples), "", to: review)
         review.addItem(.separator())
@@ -719,6 +742,8 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
         review.addItem(.separator())
         addItem("Find Duplicates…", #selector(findDuplicates), "", to: review)
+        addItem("Import Preview Data…", #selector(importPreview), "", to: review)
+        addItem("Check Interrupted Move…", #selector(checkPendingMove), "", to: review)
         addItem("Quick Review", #selector(quickReview), "", to: playback)
         let view = addMenu("View", to: main)
         addItem("Enclosing Folder", #selector(parentFolder), "\u{F700}", to: view)
@@ -731,6 +756,28 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         addItem("Zoom In", #selector(zoomIn), "+", to: view)
         addItem("Zoom Out", #selector(zoomOut), "-", to: view)
         addItem("Reset Zoom", #selector(resetZoom), "0", to: view)
+        view.addItem(.separator())
+        let tools = addMenu("360° View", to: view)
+        cameraMenuItem = view.items.last
+        cameraMenuItem?.isHidden = true
+        for (i, mode) in ViewMode.allCases.enumerated() {
+            addItem(mode.title, #selector(cameraMode(_:)), String(i + 1), to: tools)
+            tools.items.last?.tag = i
+        }
+        tools.addItem(.separator())
+        addItem("Add 360° Bookmark", #selector(bookmark), "d", to: tools)
+        cameraMarks.delegate = self
+        let marks = tools.addItem(withTitle: cameraMarks.title, action: nil, keyEquivalent: "")
+        marks.submenu = cameraMarks
+        addItem("Remember View", #selector(toggleRememberView), "", to: tools)
+        addItem("Lock Direction", #selector(toggleLockDirection), "", to: tools)
+        addItem("Motion Smoothing (Experimental)", #selector(toggleSmoothing), "", to: tools)
+        tools.addItem(.separator())
+        for (i, title) in ["Guided Tour", "Slow Pan"].enumerated() {
+            addItem(title, #selector(chooseTour(_:)), "", to: tools)
+            tools.items.last?.tag = i
+        }
+        addItem("360° Contact Sheet…", #selector(contactSheet), "", to: tools)
         view.addItem(.separator())
         addItem("Rotate Clockwise 90°", #selector(rotateClockwise), "r", to: view)
         addItem("Rotate Counterclockwise 90°", #selector(rotateCounterclockwise), "r", modifiers: [.command, .shift], to: view)
@@ -745,12 +792,23 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windows.addItem(.separator())
         windows.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        let help = addMenu("Help", to: main)
+        addItem("Viewing 360° Recordings", #selector(showCameraHelp), "", to: help)
+        NSApp.helpMenu = help
         NSApp.windowsMenu = windows
         NSApp.mainMenu = main
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if menu === cameraMarks {
+            for mark in playback.camera?.bookmarks ?? [] {
+                addItem(mark.title, #selector(goToMark(_:)), "", to: menu)
+                menu.items.last?.representedObject = mark.id
+            }
+            if menu.items.isEmpty { menu.addItem(withTitle: "No Bookmarks", action: nil, keyEquivalent: "") }
+            return
+        }
         if menu === audioMenu, !playback.audioTracks.options.isEmpty {
             addTrack("Automatic", value: nil, selected: playback.audioTracks.selection == nil,
                      action: #selector(chooseAudioTrack(_:)), to: menu)

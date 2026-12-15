@@ -46,7 +46,7 @@ private struct VideoNestAboutView: View {
                 Text("VideoNest System")
                     .font(.system(size: 30, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Playback, Quick Review & duplicate detection").font(.callout)
+                Text("Video playback, 360° viewing & Quick Review").font(.callout)
                 Text("Humble Meteor Studio")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

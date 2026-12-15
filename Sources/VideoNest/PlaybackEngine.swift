@@ -110,9 +110,6 @@ enum SystemPlaybackEngine {
 }
 
 enum SystemStorage {
-    #if SYSTEM_PREVIEW
-    static let folder = "VideoNest System 3 Preview"
-    #else
-    static let folder = "VideoNest System"
-    #endif
+    static let folder = Bundle.main.bundleIdentifier == "app.humblemeteor.videonest.system"
+        ? "VideoNest System 3" : "VideoNest System 3 RC"
 }

@@ -20,7 +20,7 @@ struct DuplicateView: View {
                 Button(result == nil ? "Cancel" : "Done") { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
-            Text("Checking videos in the current list. Nothing will be moved or deleted.")
+            Text("360° recordings are excluded. Nothing will be moved or deleted.")
                 .foregroundStyle(.secondary)
             if let result {
                 HStack {

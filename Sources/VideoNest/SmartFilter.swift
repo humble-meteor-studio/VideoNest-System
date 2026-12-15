@@ -1,6 +1,9 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#if SWIFT_PACKAGE
+import Nest360
+#endif
 import SwiftUI
 
 struct SmartFilter: Codable, Equatable, Sendable {
@@ -140,7 +143,7 @@ struct SmartFilterView: View {
             Divider()
             ScrollView {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                    GridRow { Text("Format"); TextField("mkv, mp4", text: $draft.formats) }
+                    GridRow { Text("Format"); TextField("mkv, mp4, insv", text: $draft.formats) }
                     GridRow { Text("Folder"); TextField("Path contains", text: $draft.folder) }
                     GridRow { Text("Video codec"); TextField("h264, hevc", text: $draft.videoCodec) }
                     GridRow { Text("Audio codec"); TextField("aac, ac3", text: $draft.audioCodec) }
@@ -219,7 +222,7 @@ struct SmartFilterView: View {
 }
 
 extension SmartFilter {
-    func select(from files: [URL], progress: @MainActor @Sendable (Double) -> Void) async -> Set<URL>? {
+    func select(from files: [URL], takes: [URL: Take] = [:], progress: @MainActor @Sendable (Double) -> Void) async -> Set<URL>? {
         if isEmpty { return nil }
         var result = Set<URL>()
         let needsProbe = needsMetadata
@@ -231,7 +234,7 @@ extension SmartFilter {
             if index.isMultiple(of: 32) { await progress(Double(index) / Double(files.count)) }
             guard path.matches(url, metadata: nil) else { continue }
             if !needsProbe { result.insert(url); continue }
-            let metadata = await ArchiveIndex.shared.metadata(for: url)
+            let metadata = await ArchiveIndex.shared.metadata(for: url, take: takes[url])
             if matches(url, metadata: metadata) { result.insert(url) }
         }
         return result

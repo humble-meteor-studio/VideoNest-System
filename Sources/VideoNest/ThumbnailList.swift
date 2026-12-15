@@ -1,6 +1,9 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#if SWIFT_PACKAGE
+import Nest360
+#endif
 import SwiftUI
 
 struct ThumbnailList: View {
@@ -87,11 +90,15 @@ struct ThumbnailList: View {
     private var panel: some View {
         let browser = playback.browser
         let files = browsing ? browser.matches.files : playback.visibleFiles
-        let count = files.count
+        let source = browsing ? browser.preview?.media : playback.queue
+        let takes = source?.takes ?? [:]
         let videos = browsing ? browser.matches.videoCount : playback.visibleVideoCount
+        let hidden = takes.values.count { !$0.playable }
+        let warnings = takes.values.count { $0.issue != nil }
+        let inReview = !browsing && playback.reviewing
+        let total = inReview ? playback.totalVideoCount : (source?.files.count ?? 0) - hidden
+        let count = !inReview && hidden > 0 ? files.count { takes[$0]?.playable != false } : files.count
         let unit = videos == count ? "video" : videos == 0 ? "audio file" : "file"
-        let total = browsing ? browser.preview?.media?.files.count ?? 0
-            : playback.reviewing ? playback.totalVideoCount : playback.queue?.files.count ?? 0
         let caption = count == total ? count.formatted() : "\(count.formatted()) of \(total.formatted())"
         return VStack(spacing: 0) {
             if let root = browser.root { navigation(root) }
@@ -165,6 +172,19 @@ struct ThumbnailList: View {
                 .font(.caption).foregroundStyle(.white.opacity(0.78)).lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 4)
+            if warnings > 0 {
+                HStack {
+                    Label("Needs Attention · \(warnings)", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.yellow)
+                    Spacer()
+                    Button("Retry") {
+                        if browsing { visit(browser.root, .refresh) }
+                        else { playback.retryCameraScan() }
+                    }.buttonStyle(.borderless)
+                }
+                .font(.caption).padding(.horizontal, 10).padding(.bottom, 6)
+                .help("Check camera files again. Unavailable recordings are excluded from playback counts and review.")
+            }
             if !browsing, let progress = playback.filterProgress {
                 HStack {
                     ProgressView(value: progress)
@@ -262,7 +282,8 @@ struct ThumbnailList: View {
                 ForEach(files, id: \.self) { url in
                     let selected = (browsing ? browser.restored.file : playback.activeFile) == url
                     Button { playback.chooseSidebarFile(url) } label: {
-                        ThumbnailRow(url: url, loadsImage: loadsImages)
+                        ThumbnailRow(url: url, loadsImage: loadsImages,
+                                     take: (browsing ? browser.preview?.media : playback.queue)?.takes[url])
                             .id(!browsing && playback.reviewing ? playback.reviews.cachedID(for: url) : nil)
                             .overlay(alignment: .bottomLeading) {
                                 if !browsing && playback.reviewing, !MediaQueue.isAudio(url) {
@@ -316,6 +337,7 @@ struct ThumbnailList: View {
 private struct ThumbnailRow: View {
     let url: URL
     let loadsImage: Bool
+    let take: Take?
     @State private var image: NSImage?
 
     var body: some View {
@@ -331,15 +353,31 @@ private struct ThumbnailRow: View {
             .frame(width: 64, height: 40)
             .clipShape(RoundedRectangle(cornerRadius: 5))
             .accessibilityHidden(true)
-            Text(url.lastPathComponent).font(.callout).lineLimit(2)
+            VStack(alignment: .leading, spacing: 2) {
+                if let take {
+                    HStack(spacing: 4) {
+                        Text("360°").fontWeight(.semibold)
+                        if take.issue != nil {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                            Text(take.playable ? "Check LRV" : "Check files")
+                        } else {
+                            Text("· \(take.members.count) files").foregroundStyle(.secondary)
+                        }
+                    }.font(.caption)
+                }
+                Text(url.lastPathComponent).font(.callout).lineLimit(2).truncationMode(.middle)
+            }
         }
-        .help(url.lastPathComponent)
-        .task(id: loadsImage ? url : nil) {
-            guard loadsImage else { image = nil; return }
-            guard image == nil,
-                  let thumbnail = await ThumbnailLoader.shared.image(for: url),
-                  !Task.isCancelled else { return }
-            image = thumbnail
+        .help(take?.issue ?? url.lastPathComponent)
+        .task(id: loadsImage ? (take?.version ?? url.path) : nil) {
+            image = nil
+            guard loadsImage else { return }
+            if let take {
+                guard let thumbnail = await ReviewThumbnails.image(take), !Task.isCancelled else { return }
+                image = NSImage(cgImage: thumbnail, size: .zero)
+            } else if let thumbnail = await ThumbnailLoader.shared.image(for: url), !Task.isCancelled {
+                image = thumbnail
+            }
         }
         .onDisappear { image = nil }
     }
@@ -366,7 +404,7 @@ final class ThumbnailLoader {
     }
 
     func image(for url: URL) async -> NSImage? {
-        guard !MediaQueue.isAudio(url), !stopping, !Task.isCancelled else { return nil }
+        guard !MediaQueue.isCamera(url), !MediaQueue.isAudio(url), !stopping, !Task.isCancelled else { return nil }
         guard let stamp = await Task.detached(operation: { CacheStamp(url) }).value,
               !stopping, !Task.isCancelled else { return nil }
         let key = url as NSURL

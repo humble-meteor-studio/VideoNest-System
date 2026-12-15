@@ -1,6 +1,9 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#if SWIFT_PACKAGE
+import Nest360
+#endif
 import Darwin
 import Foundation
 import SQLite3
@@ -34,6 +37,7 @@ struct ReviewSession: Codable, Sendable {
     var includeArchive: Bool? = nil
     var passIDs: Set<String>? = nil
     var remaining: Int? = nil
+    var cameraFrame: Int? = nil
 }
 
 @MainActor
@@ -62,13 +66,27 @@ final class ReviewStore {
         didSet { if let storageError { onError?(storageError) } }
     }
 
-    init(directory: URL? = nil) {
-        let regression = ProcessInfo.processInfo.environment["VIDEONEST_REGRESSION_DIR"]
-        let base = directory ?? regression.map { URL(fileURLWithPath: $0) }
-            ?? URL.applicationSupportDirectory.appendingPathComponent(SystemStorage.folder, isDirectory: true)
+    static var storageDirectory: URL {
+        if let root = ProcessInfo.processInfo.environment["VIDEONEST_REGRESSION_DIR"] {
+            return URL(fileURLWithPath: root, isDirectory: true)
+        }
+        // Never allow an older bundle or a shared profile to overwrite the 2.2 store.
+        let name = SystemStorage.folder == "VideoNest System" ? "VideoNest System 3" : SystemStorage.folder
+        return URL.applicationSupportDirectory.appendingPathComponent(name, isDirectory: true)
+    }
+
+    init(directory: URL? = nil, upgradeFrom source: URL? = nil) {
+        let base = directory ?? Self.storageDirectory
         database = base.appendingPathComponent("Review.sqlite")
-        guard FileManager.default.fileExists(atPath: database.path) else { return }
         do {
+            if let source {
+                try ReviewDatabase.upgrade(from: source, to: database)
+            } else if directory == nil && ProcessInfo.processInfo.environment["VIDEONEST_REGRESSION_DIR"] == nil
+                        && base.lastPathComponent == "VideoNest System 3" {
+                try ReviewDatabase.upgrade(from: URL.applicationSupportDirectory
+                    .appending(path: "VideoNest System/Review.sqlite"), to: database)
+            }
+            guard FileManager.default.fileExists(atPath: database.path) else { return }
             guard let id = Self.identity(for: database) else { throw ReviewDatabase.Failure.invalidStore }
             progress.withLock { $0.databaseID = id }
             try ReviewDatabase.open(database, writable: false) { db in
@@ -98,19 +116,50 @@ final class ReviewStore {
         return identity(for: url, volumes: &volumes)
     }
 
+    private var recordings: [URL: Take] = [:]
+    func bind(_ takes: [URL: Take]) {
+        // Queue mutations (including Undo after the last row disappeared)
+        // need the cached rating before the next asynchronous directory scan.
+        for url in recordings.keys where takes[url] == nil {
+            trackVideo(url, from: identities.removeValue(forKey: url), to: nil)
+        }
+        for (url, take) in takes {
+            let key = take.reviewable && take.master == url ? "pair:" + take.fingerprint : nil
+            trackVideo(url, from: identities[url], to: key)
+            identities[url] = key
+        }
+        recordings = takes
+    }
+
+    nonisolated static func recordingID(_ take: Take, for file: URL) -> String? {
+        guard take.master == file, take.issue == nil, take.playable,
+              take.fingerprint.utf8.count == 64, take.fingerprint.allSatisfy(\.isHexDigit),
+              TakeScan.stillCurrent(take) else { return nil }
+        return "pair:" + take.fingerprint
+    }
+
+    func liveID(for file: URL) -> String? {
+        if let take = recordings[file] { return Self.recordingID(take, for: file) }
+        return MediaQueue.isCamera(file) ? nil : Self.identity(for: file)
+    }
+
     // A name alone cannot identify a file. Unless the caller knows which
     // paths changed, inspect every path, including those still in the listing.
-    nonisolated static func scanIdentities(_ files: [URL]) -> [URL: String] {
-        scanIdentities(files, reusing: [:], refreshing: [])
+    nonisolated static func scanIdentities(_ files: [URL], takes: [URL: Take] = [:]) -> [URL: String] {
+        scanIdentities(files, reusing: [:], refreshing: [], takes: takes)
     }
 
     nonisolated static func scanIdentities(_ files: [URL], reusing known: [URL: String],
-                                           refreshing changed: Set<URL>) -> [URL: String] {
+                                           refreshing changed: Set<URL>, takes: [URL: Take] = [:]) -> [URL: String] {
         var volumes: [dev_t: String] = [:]
         var result = [URL: String](minimumCapacity: files.count)
         for file in files {
             if Task.isCancelled { break }
-            if !changed.contains(file), let id = known[file] {
+            if let take = takes[file] {
+                result[file] = recordingID(take, for: file)
+            } else if MediaQueue.isCamera(file) {
+                continue
+            } else if !changed.contains(file), let id = known[file] {
                 result[file] = id
             } else {
                 result[file] = identity(for: file, volumes: &volumes)
@@ -119,10 +168,12 @@ final class ReviewStore {
         return result
     }
 
-    func prepare(_ files: [URL]) async {
+    func prepare(_ files: [URL], takes supplied: [URL: Take]? = nil) async {
+        if let supplied { bind(supplied) }
+        let takes = recordings
         let id = UUID()
         preparationID = id
-        let job = Task.detached(priority: .utility) { Self.scanIdentities(files) }
+        let job = Task.detached(priority: .utility) { Self.scanIdentities(files, takes: takes) }
         let result = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
         if preparationID == id, !Task.isCancelled { updateIdentities(result) }
     }
@@ -171,10 +222,10 @@ final class ReviewStore {
     // Undo must not change a replacement file. If the original name has gone,
     // follow only an unambiguous link to the same identity in the active queue.
     func resolve(_ id: String, preferred: URL, in files: [URL]) -> URL? {
-        if Self.identity(for: preferred) == id { return preferred }
+        if liveID(for: preferred) == id { return preferred }
         var match: URL?
         for file in files where identities[file] == id && file != preferred {
-            guard Self.identity(for: file) == id else { continue }
+            guard liveID(for: file) == id else { continue }
             guard match == nil else { return nil }
             match = file
         }
@@ -188,7 +239,7 @@ final class ReviewStore {
     @discardableResult
     func setStatus(_ status: ReviewStatus, for url: URL, expectedID: String? = nil) -> Bool {
         if let storageError { onError?(storageError); return false }
-        guard let id = Self.identity(for: url) else {
+        guard let id = liveID(for: url) else {
             onError?("The file is unavailable. Its review was not changed.")
             return false
         }
@@ -212,7 +263,7 @@ final class ReviewStore {
         guard storageError == nil, !clearingHistory, let key = Self.identity(for: folder),
               session.position.isFinite, session.position >= 0 else { return }
         var copy = session
-        copy.fileIdentity = session.fileIdentity ?? identities[session.file] ?? Self.identity(for: session.file)
+        copy.fileIdentity = session.fileIdentity ?? identities[session.file] ?? liveID(for: session.file)
         guard copy.fileIdentity != nil || session.finished == true else { return }
         let previous = sessions[key]
         sessions[key] = copy
@@ -305,7 +356,7 @@ final class ReviewStore {
     }
 }
 
-private enum ReviewDatabase {
+enum ReviewDatabase {
     enum Failure: Error { case invalidStore }
 
     static func open(_ url: URL, writable: Bool, create: Bool = false, operation: (OpaquePointer) throws -> Void) throws {
@@ -369,9 +420,9 @@ private enum ReviewDatabase {
         }
     }
 
-    static func write(_ value: Data?, key: String?, table: String, in db: OpaquePointer) throws {
+    static func write(_ value: Data?, key: String?, table: String, in db: OpaquePointer, replace: Bool = true) throws {
         let sql: String
-        if value != nil { sql = "INSERT OR REPLACE INTO \(table) VALUES (?, ?)" }
+        if value != nil { sql = (replace ? "INSERT OR REPLACE" : "INSERT") + " INTO \(table) VALUES (?, ?)" }
         else { sql = "DELETE FROM \(table)" + (key == nil ? "" : " WHERE id = ?") }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
@@ -383,5 +434,71 @@ private enum ReviewDatabase {
             guard code == SQLITE_OK else { throw Failure.invalidStore }
         }
         guard sqlite3_step(statement) == SQLITE_DONE else { throw Failure.invalidStore }
+    }
+}
+
+extension ReviewStore {
+    static var previewDirectory: URL {
+        storageDirectory.deletingLastPathComponent().appending(path: "app.humblemeteor.videonest.preview360")
+    }
+
+    static func importedView(for take: Take, directory: URL = storageDirectory) throws -> ViewStore.Entry? {
+        let file = directory.appending(path: "Review.sqlite")
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        var result: ViewStore.Entry?
+        try ReviewDatabase.open(file, writable: false) { db in
+            result = try ReviewDatabase.importedView(take.fingerprint, in: db)
+        }
+        return result
+    }
+
+    func previewImport(takes: [URL: Take], preview: URL? = nil, ordinary: URL? = nil) throws -> ReviewImport {
+        flush()
+        guard storageError == nil else { throw ReviewDatabase.Failure.invalidStore }
+        return try ReviewImport(takes: takes, ratings: ratings, sessions: sessions,
+            destination: database.deletingLastPathComponent(), preview: preview ?? Self.previewDirectory,
+            ordinary: ordinary ?? Self.storageDirectory.deletingLastPathComponent().appending(path: "VideoNest System 3 Preview"))
+    }
+
+    func applyImport(_ plan: ReviewImport) throws {
+        guard plan.hasChanges else { return }
+        flush()
+        let id = progress.withLock { $0.databaseID }
+        guard storageError == nil, id == Self.identity(for: database),
+              plan.ratings.keys.allSatisfy({ ratings[$0] == nil }),
+              plan.sessions.keys.allSatisfy({ sessions[$0] == nil }),
+              plan.matched.allSatisfy({ recordings[$0.key] == $0.value && TakeScan.stillCurrent($0.value) })
+        else { throw ReviewDatabase.Failure.invalidStore }
+        let directory = database.deletingLastPathComponent()
+        for key in plan.views.keys where FileManager.default.fileExists(atPath: directory.appending(path: "views-v1/\(key).json").path) {
+            throw ReviewDatabase.Failure.invalidStore
+        }
+        try ReviewDatabase.open(database, writable: true, create: id == nil) { db in
+            guard let storeID = Self.identity(for: database), id == nil || id == storeID else {
+                throw ReviewDatabase.Failure.invalidStore
+            }
+            progress.withLock { $0.databaseID = storeID }
+            func execute(_ sql: String) throws {
+                guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw ReviewDatabase.Failure.invalidStore }
+            }
+            try execute("BEGIN IMMEDIATE")
+            do {
+                try execute("CREATE TABLE IF NOT EXISTS camera_views (id TEXT PRIMARY KEY, value BLOB NOT NULL)")
+                func insert<T: Encodable>(_ additions: [String: T], table: String) throws {
+                    for (key, value) in additions {
+                        try ReviewDatabase.write(JSONEncoder().encode(value), key: key, table: table, in: db, replace: false)
+                    }
+                }
+                try insert(plan.ratings, table: "ratings")
+                try insert(plan.sessions, table: "sessions")
+                try insert(plan.views, table: "camera_views")
+                try execute("COMMIT")
+            } catch {
+                try? execute("ROLLBACK")
+                throw error
+            }
+        }
+        ratings.merge(plan.ratings) { existing, _ in existing }
+        sessions.merge(plan.sessions) { existing, _ in existing }
     }
 }

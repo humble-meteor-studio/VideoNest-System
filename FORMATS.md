@@ -2,7 +2,18 @@
 
 For the most predictable playback, choose **MP4 with H.264 video and AAC audio**. VideoNest plays local files on Apple silicon with macOS 27 or later. It uses macOS playback first and includes a limited compatibility decoder. A file extension identifies a container, and the tracks inside determine whether it plays.
 
-## New in 2.1.0
+## Insta360 ONE R originals in 3.0.0
+
+| Input | Result |
+| --- | --- |
+| ONE R 5.7K AVC, 30000/1001 fps, matching INSV lens files 00 and 10 | One 360° item in the regular list. The player decodes both originals locally and projects the view using Metal. No prior export required. |
+| Matching LRV role 11 with an INSV extension | Optional fast scrub preview. Final frames come from the originals. |
+| Valid pair with an inconsistent preview | Review the warning. Rating, export and moves remain unavailable until the group is unambiguous. |
+| Missing lens, conflicting roles or unrecognized file | Check Needs Attention. Wait for transfers to finish. Keep original names and both lenses in the same directory. |
+
+Motion smoothing is experimental, off by default and limited to the validated 500 Hz sensor profile on firmware `v1.2.64_build1`. It reduces some short movements. It does not provide horizon lock. Stitching is approximate, especially for subjects close to a seam. This release has no general spherical MP4 detection, automatic chapter chaining, standalone LRV support or 360° movie export. Other camera models, capture modes and frame rates remain unverified.
+
+## Compatibility playback
 
 | Container | Video and sound | Limits |
 | --- | --- | --- |

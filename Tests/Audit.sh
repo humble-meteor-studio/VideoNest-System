@@ -3,17 +3,31 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 inventory=release.txt
+candidate=0
+if [[ "${1:-}" == --candidate ]]; then candidate=1; shift; fi
 if [[ "${1:-}" == --format-preview ]]; then inventory=inventory.txt; shift; fi
-[[ $# == 1 ]] || { print -u2 "Usage: $0 [--format-preview] system.app"; exit 2; }
+[[ $# == 1 ]] || { print -u2 "Usage: $0 [--candidate | --format-preview] system.app"; exit 2; }
 app=${1:A}
 root=${0:A:h:h}
 codesign --verify --deep --strict --verbose=2 "$app"
 cd "$app/Contents"
 [[ -z "$(find .. ! -type d ! -type f -print)" ]]
 actual=$(find .. -type f | LC_ALL=C sort)
-expected=$(printf '%s\n' ../Contents/{Info.plist,MacOS/VideoNest,Helpers/AVIDecoder,Resources/Licenses/FFmpeg-LGPL-2.1.txt,Resources/AppIcon.icns,Resources/Licenses/VideoNest-GPL.txt,Resources/Licenses/Notices.md,_CodeSignature/CodeResources} | LC_ALL=C sort)
+expected=$(printf '%s\n' ../Contents/{Info.plist,MacOS/VideoNest,Helpers/AVIDecoder,Resources/Licenses/FFmpeg-LGPL-2.1.txt,Resources/AppIcon.icns,Resources/Sphere.metal,Resources/Licenses/VideoNest-GPL.txt,Resources/Licenses/Notices.md,_CodeSignature/CodeResources} | LC_ALL=C sort)
 [[ "$actual" == "$expected" ]] || { print -u2 "Unexpected inventory $actual"; exit 1; }
-if [[ $inventory == inventory.txt ]]; then
+identity=app.humblemeteor.videonest.system
+if (( candidate )); then
+    identity=app.humblemeteor.videonest.system.rc3
+    python3 - "$root/Info.plist" "$identity" <<'PYPLIST'
+import plistlib,sys
+expected=plistlib.load(open(sys.argv[1],"rb"))
+expected["CFBundleIdentifier"]=sys.argv[2]
+expected["VideoNestReleaseChannel"]="RC 1"
+del expected["CFBundleDocumentTypes"]
+if expected != plistlib.load(open("Info.plist","rb")):
+    raise SystemExit("Incorrect candidate metadata")
+PYPLIST
+elif [[ $inventory == inventory.txt ]]; then
     plutil -replace VideoNestReleaseChannel -string "Format Preview" -o - "$root/Info.plist" | cmp Info.plist -
 else
     cmp Info.plist "$root/Info.plist"
@@ -21,15 +35,19 @@ else
 fi
 cmp Resources/AppIcon.icns "$root/Brand/AppIcon.icns"
 cmp Resources/Licenses/VideoNest-GPL.txt "$root/LICENSE"
-[[ "$(plutil -extract CFBundleIdentifier raw Info.plist)" == app.humblemeteor.videonest.system ]]
-[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 2.2.0 ]]
-[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 16 ]]
+[[ "$(plutil -extract CFBundleIdentifier raw Info.plist)" == "$identity" ]]
+[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 3.0.0 ]]
+[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 17 ]]
 [[ "$(plutil -extract CFBundleDisplayName raw Info.plist)" == "VideoNest System" ]]
 cmp Resources/Licenses/Notices.md "$root/THIRD_PARTY_NOTICES.md"
+cmp Resources/Sphere.metal "$root/Sources/Nest360/Sphere.metal"
+if (( !candidate )); then
+plutil -extract CFBundleDocumentTypes.0.CFBundleTypeExtensions xml1 -o - Info.plist | grep -q '<string>insv</string>'
 for i in 0 1; do
     [[ "$(plutil -extract CFBundleDocumentTypes.$i.LSHandlerRank raw Info.plist)" == Alternate ]]
     [[ "$(plutil -extract CFBundleDocumentTypes.$i.CFBundleTypeRole raw Info.plist)" == Viewer ]]
 done
+fi
 cmp Resources/Licenses/FFmpeg-LGPL-2.1.txt "$root/Decoder/FFmpeg-LGPL-2.1.txt"
 codesign --verify --strict Helpers/AVIDecoder
 Helpers/AVIDecoder --inventory | diff -u "$root/Decoder/$inventory" -

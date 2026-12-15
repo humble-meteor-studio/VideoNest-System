@@ -10,3 +10,7 @@ Include the app version and build, macOS version, expected behavior and what hap
 - Container readers run in the app. Selected AVI, WebM and MKV files use a separate FFmpeg process with limited codecs, read-only media input and no registered protocols. This process is not a security sandbox. Turning off **Allow Compatibility Playback** limits playback to the system path. It does not isolate a file from the rest of the system.
 - Archive and Move to Trash affect real files. Keep backups. Temporary playback copies can remain after an unexpected exit. See [Privacy](PRIVACY.md) for local storage details.
 - A local signature does not establish a developer identity or Apple notarization. Follow [Apple's guidance](https://support.apple.com/en-us/102445) if macOS flags a download. Leave system security protections enabled.
+
+## Camera recordings
+
+Keep original lens names together on a trusted local volume. Check the whole group before moving it. Report the camera model, capture mode and affected role numbers without attaching private video, motion data, local paths or the recovery journal.

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
+import SQLite3
 
 // Keep the isolated storage test independent of the playback engine and GUI.
 enum SystemStorage { static let folder = "VideoNest Review Test" }
@@ -77,6 +78,10 @@ enum PlaybackError: Error { case noMedia }
         precondition(reopened.storageError != nil && reopened.status(for: a) == .keep)
         precondition(!fm.fileExists(atPath: database.path))
         print("PASS clearing history preserves ratings, lost database rolls back without recreation")
+        try upgrade(root)
+        if let source = ProcessInfo.processInfo.environment["VIDEONEST_CAMERA_FIXTURE"] {
+            try await recordings(root, fixture: URL(fileURLWithPath: source))
+        }
         if CommandLine.arguments.contains("--benchmark") { try benchmark(folder) }
     }
 
@@ -110,5 +115,140 @@ enum PlaybackError: Error { case noMedia }
         let apply = clock.measure { precondition(store.updateIdentities(snapshot) == [replaced]) }
         precondition(store.currentIDs.count == paths.count)
         print("PASS 10,000 empty files. Scan \(initial), apply \(indexing), one replacement scan \(refreshed), apply \(apply)")
+    }
+}
+
+extension ReviewStorage {
+    static func upgrade(_ root: URL) throws {
+        let old = root.appending(path: "2.2")
+        let current = root.appending(path: "3.0")
+        let first = ReviewStore(directory: old)
+        let file = root.appending(path: "a.mov")
+        try Data([7]).write(to: file)
+        precondition(first.setStatus(.again, for: file))
+        first.save(ReviewSession(file: file, position: 9, sort: "Name", search: "", reviewFilter: nil,
+                                 smartFilters: nil, sidebarVisible: true), for: root)
+        first.flush()
+        let previous = old.appending(path: "Review.sqlite")
+        let snapshot = try Data(contentsOf: previous)
+        let newer = ReviewStore(directory: current, upgradeFrom: previous)
+        newer.updateIdentities(ReviewStore.scanIdentities([file]))
+        precondition(newer.status(for: file) == .again && newer.session(for: root)?.position == 9)
+        precondition(newer.setStatus(.keep, for: file))
+        newer.flush()
+        let reopened = ReviewStore(directory: current, upgradeFrom: previous)
+        reopened.updateIdentities(ReviewStore.scanIdentities([file]))
+        precondition(reopened.status(for: file) == .keep)
+        let restored = ReviewStore(directory: old)
+        restored.updateIdentities(ReviewStore.scanIdentities([file]))
+        let now = try Data(contentsOf: previous)
+        precondition(restored.status(for: file) == .again && now == snapshot)
+        let damaged = root.appending(path: "damaged")
+        try Data([3,5,7]).write(to: damaged)
+        let partial = root.appending(path: "partial")
+        precondition(ReviewStore(directory: partial, upgradeFrom: damaged).storageError != nil)
+        precondition(!FileManager.default.fileExists(atPath: partial.appending(path: "Review.sqlite").path))
+        let retry = ReviewStore(directory: partial, upgradeFrom: previous)
+        precondition(retry.storageError == nil && retry.session(for: root)?.position == 9)
+        print("PASS SQLite upgrade, legacy data remains byte-identical, failed upgrade and safe retry")
+    }
+
+    static func recordings(_ root: URL, fixture: URL) async throws {
+        let fm = FileManager.default
+        let folder = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+            .appending(path: "recording-" + UUID().uuidString, directoryHint: .isDirectory)
+        let legacy = root.appending(path: "preview")
+        let ordinary = root.appending(path: "preview-ordinary")
+        let target = root.appending(path: "integrated")
+        let store = ReviewStore(directory: target)
+        let candidates = try await TakeScan.scan(fixture.deletingLastPathComponent())
+        guard let chosen = candidates.first(where: { $0.members.contains(fixture) && $0.members.count == 3 }) else {
+            preconditionFailure("Provide one member of a verified three-file recording")
+        }
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        for file in chosen.members { try fm.copyItem(at: file, to: folder.appending(path: file.lastPathComponent)) }
+        let take = try await TakeScan.scan(folder).first!
+        let master = take.master!
+        precondition(take.reviewable && take.fingerprint != chosen.fingerprint)
+        await store.prepare([master], takes: [master: take])
+        let preview = ReviewStore(directory: ordinary)
+        let clip = root.appending(path: "a.mov")
+        precondition(preview.setStatus(.again, for: clip))
+        preview.flush()
+        try ResumeStore(directory: legacy).save(folder: folder, take: take, frame: 2)
+        try JSONEncoder().encode([take.fingerprint: "later"]).write(to: legacy.appending(path: "ratings-v1.json"))
+        let pose = ViewPose(Direction(), mode: .single)
+        let mark = ViewBookmark(id: UUID(), frame: 1, view: pose)
+        try ViewStore(directory: legacy).update(take) { $0.bookmarks = [mark] }
+        try Data([1]).write(to: legacy.appending(path: "pending-move.txt"))
+        let plan = try store.previewImport(takes: [master: take], preview: legacy, ordinary: ordinary)
+        precondition(plan.hasChanges)
+        // Simulate a failed write after inserting ratings. The new decisions,
+        // positions and views must commit atomically or be absent together.
+        let database = target.appending(path: "Review.sqlite")
+        precondition(store.clearHistory())
+        store.flush()
+        try ReviewDatabase.open(database, writable: true) { db in
+            let sql = "CREATE TRIGGER interrupt BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'interrupted'); END"
+            precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        }
+        do {
+            try store.applyImport(plan)
+            preconditionFailure("An interrupted import committed changes")
+        } catch { }
+        let unchanged = ReviewStore(directory: target)
+        unchanged.bind([master: take])
+        let bookmark = try ReviewStore.importedView(for: take, directory: target)
+        precondition(unchanged.status(for: master) == .unreviewed && unchanged.session(for: folder) == nil && bookmark == nil)
+        try ReviewDatabase.open(database, writable: true) { db in
+            precondition(sqlite3_exec(db, "DROP TRIGGER interrupt", nil, nil, nil) == SQLITE_OK)
+        }
+        try store.applyImport(plan)
+        let next = ReviewStore(directory: target)
+        await next.prepare([master, clip], takes: [master: take])
+        precondition(next.status(for: master) == .removeLater && next.status(for: clip) == .again)
+        precondition(next.session(for: folder)?.cameraFrame == 2)
+        let imported = try ReviewStore.importedView(for: take, directory: target)
+        precondition(imported?.bookmarks == [mark])
+        let again = try next.previewImport(takes: [master: take], preview: legacy, ordinary: ordinary)
+        precondition(!again.hasChanges)
+        precondition(next.setStatus(.keep, for: clip))
+        let conflict = try next.previewImport(takes: [master: take], preview: legacy, ordinary: ordinary)
+        precondition(!conflict.hasChanges && next.status(for: clip) == .keep)
+        print("PASS failed import rolled back all tables, existing rating conflict preserved")
+        let blocked = RecordingMoves(directory: target, legacy: legacy)
+        precondition(blocked.pending == nil)
+        precondition((try? blocked.prepare(take, trash: false, archiveName: "archive")) == nil)
+        print("PASS combined import, bookmark + position + rating, repeat import, unresolved preview move blocked")
+        let moves = RecordingMoves(directory: target, legacy: nil)
+        let request = try moves.prepare(take, trash: false, archiveName: "archive")
+        let receipt = try await moves.perform(request)
+        let back = try await moves.undo(receipt)
+        precondition(back.fingerprint == take.fingerprint && TakeScan.stillCurrent(back))
+        next.bind([:])
+        precondition(next.cachedID(for: master) == nil)
+        next.bind([master: back])
+        precondition(next.status(for: master) == .removeLater && moves.pending == nil)
+        let proxy = take.members.last!
+        try fm.moveItem(at: proxy, to: root.appending(path: "held"))
+        let pair = try await TakeScan.scan(folder).first!
+        precondition(pair.members.count == 2 && pair.fingerprint == take.fingerprint)
+        let stale = try moves.prepare(pair, trash: false, archiveName: "archive")
+        try fm.moveItem(at: root.appending(path: "held"), to: proxy)
+        do {
+            _ = try await moves.perform(stale)
+            preconditionFailure("Moved after a new LRV arrived")
+        } catch { }
+        try fm.removeItem(at: proxy)
+        let pair2 = try await TakeScan.scan(folder).first!
+        let archived = try await moves.perform(moves.prepare(pair2, trash: false, archiveName: "archive"))
+        let restored = try await moves.undo(archived)
+        next.bind([master: restored])
+        precondition(next.setStatus(.keep, for: master))
+        try fm.removeItem(at: restored.members[1])
+        precondition(!next.setStatus(.removeLater, for: master))
+        next.flush()
+        print("PASS two and three member archive + undo, late LRV, missing lens refuses rating")
     }
 }

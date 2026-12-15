@@ -105,7 +105,7 @@ struct DuplicateScan: Sendable {
         var result = Self()
         var files: [DuplicateFile] = []
         var seen = Set<URL>()
-        for url in urls where !MediaQueue.isAudio(url) && seen.insert(url.standardizedFileURL).inserted {
+        for url in urls where !MediaQueue.isCamera(url) && !MediaQueue.isAudio(url) && seen.insert(url.standardizedFileURL).inserted {
             try Task.checkCancellation()
             if let file = DuplicateFile(url) { files.append(file) } else { result.skipped += 1 }
         }

@@ -8,5 +8,8 @@ let package = Package(
     name: "VideoNest",
     platforms: [.macOS("27.0")],
     products: [.executable(name: "VideoNest", targets: ["VideoNest"])],
-    targets: [.executableTarget(name: "VideoNest")]
+    targets: [
+        .target(name: "Nest360", exclude: ["Sphere.metal"]),
+        .executableTarget(name: "VideoNest", dependencies: ["Nest360"])
+    ]
 )

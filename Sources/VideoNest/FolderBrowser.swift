@@ -1,6 +1,9 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#if SWIFT_PACKAGE
+import Nest360
+#endif
 import CoreServices
 import Darwin
 import Foundation
@@ -31,9 +34,22 @@ struct FolderListing: Sendable {
     let audioOnly: Bool?
     let skipped: Int
 
+    /// Production reads always verify camera candidates before delivering a queue.
+    static func load(_ root: URL, options: FolderOptions, order: MediaQueue.SortOrder,
+                     audioOnly: Bool? = nil, reusing previous: [URL: Take] = [:],
+                     preferred: URL? = nil) async throws -> Self {
+        var listing = try read(root, options: options, order: order, audioOnly: audioOnly,
+                               includeCandidates: true)
+        if let candidates = listing.media?.files, candidates.contains(where: MediaQueue.isCamera) {
+            listing.media = try await MediaQueue.grouped(candidates, order: order, reusing: previous,
+                                                         preferred: preferred)
+        }
+        return listing
+    }
+
     // Inspect only the current level unless the user explicitly includes descendants.
     static func read(_ root: URL, options: FolderOptions, order: MediaQueue.SortOrder,
-                     audioOnly: Bool? = nil) throws -> Self {
+                     audioOnly: Bool? = nil, includeCandidates: Bool = false) throws -> Self {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey]
         var pending = [root]
         var folders = [URL]()
@@ -60,7 +76,9 @@ struct FolderListing: Sendable {
                     }
                     if directory == root && options.showFolders { folders.append(child.standardizedFileURL) }
                     if options.recursive { pending.append(child.standardizedFileURL) }
-                } else if info.isRegularFile == true, MediaQueue.supportedExtensions.contains(child.pathExtension.lowercased()) {
+                } else if info.isRegularFile == true,
+                          MediaQueue.supportedExtensions.contains(child.pathExtension.lowercased()) ||
+                          (includeCandidates && MediaQueue.isCamera(child)) {
                     let audio = MediaQueue.isAudio(child)
                     if let audioOnly, audio != audioOnly { continue }
                     if directory == root || !audio { files.append(child.standardizedFileURL) }
@@ -72,8 +90,10 @@ struct FolderListing: Sendable {
         var media: MediaQueue?
         if !files.isEmpty {
             var sorted = MediaQueue(files: files, index: 0)
-            sorted.sort(by: order)
-            _ = sorted.move(-sorted.index)
+            if !includeCandidates || !files.contains(where: MediaQueue.isCamera) {
+                sorted.sort(by: order)
+                _ = sorted.move(-sorted.index)
+            }
             media = sorted
         }
         return Self(root: root, folders: folders, media: media, options: options, audioOnly: audioOnly, skipped: skipped)
@@ -119,9 +139,10 @@ final class FolderWatch {
         }
         source.setCancelHandler { Darwin.close(fd) }
         source.activate()
-        let subtree = recursive ? SubtreeEvents(root: root, signal: signal) : nil
+        // Directory writes alone do not report the last bytes of a camera copy.
+        let subtree = SubtreeEvents(root: root, recursive: recursive, signal: signal)
         // Network volumes may not report changes made by another client.
-        let fallback = local && (!recursive || subtree != nil) ? nil : Task {
+        let fallback = local && subtree != nil ? nil : Task {
             while !Task.isCancelled {
                 try await Task.sleep(for: .seconds(4))
                 signal.yield(())
@@ -143,23 +164,41 @@ final class FolderWatch {
     private final class SubtreeEvents {
         private final class Sink {
             let signal: AsyncStream<Void>.Continuation
-            init(_ signal: AsyncStream<Void>.Continuation) { self.signal = signal }
+            let cameraParent: String?
+            init(_ signal: AsyncStream<Void>.Continuation, cameraParent: String?) {
+                self.signal = signal
+                self.cameraParent = cameraParent
+            }
+
+            func receive(_ paths: UnsafeMutableRawPointer, count: Int) {
+                if let cameraParent {
+                    let names = paths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
+                    guard (0..<count).contains(where: { index in
+                        let path = String(cString: names[index])
+                        guard path.lowercased().hasSuffix(".insv") else { return false }
+                        let parent = (path as NSString).deletingLastPathComponent
+                        return parent == cameraParent ||
+                            URL(fileURLWithPath: parent, isDirectory: true).resolvingSymlinksInPath().path == cameraParent
+                    }) else { return }
+                }
+                signal.yield(())
+            }
         }
         private let stream: FSEventStreamRef
 
-        init?(root: URL, signal: AsyncStream<Void>.Continuation) {
-            let sink = Sink(signal)
+        init?(root: URL, recursive: Bool, signal: AsyncStream<Void>.Continuation) {
+            let sink = Sink(signal, cameraParent: recursive ? nil : root.resolvingSymlinksInPath().path)
             var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(sink).toOpaque(),
                 retain: { info in
                     _ = Unmanaged<Sink>.fromOpaque(info!).retain()
                     return info
                 }, release: { info in Unmanaged<Sink>.fromOpaque(info!).release() }, copyDescription: nil)
             let created = withExtendedLifetime(sink) {
-                FSEventStreamCreate(nil, { _, info, _, _, _, _ in
+                FSEventStreamCreate(nil, { _, info, count, paths, _, _ in
                     guard let info else { return }
-                    Unmanaged<Sink>.fromOpaque(info).takeUnretainedValue().signal.yield(())
+                    Unmanaged<Sink>.fromOpaque(info).takeUnretainedValue().receive(paths, count: count)
                 }, &context, [root.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-                0.1, FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer))
+                0.1, FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagFileEvents))
             }
             guard let created else { return nil }
             stream = created
@@ -217,7 +256,8 @@ struct FolderBrowser {
 
     private mutating func refreshMatches() {
         matches = VisibleMedia(files: preview?.media?.files ?? [],
-                               query: query.trimmingCharacters(in: .whitespacesAndNewlines))
+                               query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+                               takes: preview?.media?.takes ?? [:])
     }
 
     // Keep navigation, search and scroll state intact on passive changes.

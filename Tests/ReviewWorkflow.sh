@@ -6,7 +6,7 @@ set -euo pipefail
 root=${0:A:h:h}
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-review-flow.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
-sources=("$root"/Sources/VideoNest/*.swift)
+sources=("$root"/Sources/VideoNest/*.swift "$root"/Sources/VideoNest/Camera/*.swift "$root"/Sources/Nest360/*.swift)
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
     "${(@)sources:#*/VideoNestApp.swift}" "$root/Tests/ReviewWorkflow.swift" -o "$scratch/check"
 mkdir "$scratch"/{home,tmp,session}

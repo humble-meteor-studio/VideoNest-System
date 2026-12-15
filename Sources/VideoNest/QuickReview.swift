@@ -49,6 +49,8 @@ final class QuickReview: ObservableObject {
     var isRunning: Bool { progress != nil }
     var menuTitle: String { isRunning ? "Stop Quick Review" : "Quick Review" }
 
+    private weak var camera: Player?
+    private var tourFinished: Bool?
     private weak var player: AVPlayer?
     private weak var seeking: AVPlayerItem?
     private var previousMute = false
@@ -76,7 +78,12 @@ final class QuickReview: ObservableObject {
         begin(playback, plan: plan, forRating: playback.reviewing)
     }
 
-    private func begin(_ playback: Playback, plan: QuickReviewPlan, forRating: Bool) {
+    func startTour(_ playback: Playback, style: TourStyle) {
+        cancel()
+        begin(playback, plan: .current, forRating: playback.reviewing, style: style)
+    }
+
+    private func begin(_ playback: Playback, plan: QuickReviewPlan, forRating: Bool, style: TourStyle = .guided) {
         guard !isRunning else { return }
         player = playback.player
         previousMute = playback.player.isMuted
@@ -87,7 +94,7 @@ final class QuickReview: ObservableObject {
             defer { if !Task.isCancelled { self.cancel() } }
             do {
                 repeat {
-                    guard try await self.review(playback, plan: plan, forRating: forRating), !Task.isCancelled else { return }
+                    guard try await self.review(playback, plan: plan, forRating: forRating, style: style), !Task.isCancelled else { return }
                     // During review only a decision can advance the queue.
                 } while !forRating && !playback.reviewing && plan.advance && self.advancePlayback(playback)
             } catch {
@@ -105,6 +112,9 @@ final class QuickReview: ObservableObject {
         guard !advancing, isRunning else { return }
         task?.cancel()
         task = nil
+        camera?.onSamplesEnded = nil
+        camera?.stopSamples()
+        camera = nil
         scrub = nil
         clipID = UUID()
         seeking?.cancelPendingSeeks()
@@ -133,7 +143,23 @@ final class QuickReview: ObservableObject {
         return playback.hasVideo ? playback.player.currentItem : nil
     }
 
-    private func review(_ playback: Playback, plan: QuickReviewPlan, forRating: Bool) async throws -> Bool {
+    private func review(_ playback: Playback, plan: QuickReviewPlan, forRating: Bool, style: TourStyle) async throws -> Bool {
+        if playback.cameraActive {
+            while playback.phase == .loading { try await Task.sleep(for: .milliseconds(50)) }
+            try Task.checkCancellation()
+            guard let camera = playback.camera, playback.hasVideo, camera.current?.reviewable == true else { return false }
+            self.camera = camera
+            tourFinished = nil
+            camera.onSamplesEnded = { [weak self] completed in self?.tourFinished = completed }
+            camera.playSamples(style, count: plan.count, seconds: plan.seconds, minimum: plan.minimum, sound: plan.sound)
+            while camera.tour != nil && tourFinished == nil {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            try Task.checkCancellation()
+            camera.onSamplesEnded = nil
+            self.camera = nil
+            return tourFinished == true
+        }
         guard let item = try await readyItem(playback) else { return false }
         let duration = playback.mediaInfo?.duration ?? item.duration.seconds
         let fullVideo = forRating && duration.isFinite && duration > 0 && duration < Double(plan.minimum)

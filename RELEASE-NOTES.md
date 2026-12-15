@@ -1,8 +1,17 @@
-# VideoNest System 2.2.0
+# VideoNest System 3.0.0
 
-Build 16 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
+Build 17 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
 
-## What’s new since 2.1.0
+## What’s new since 2.2.0
+
+- Open supported Insta360 ONE R originals alongside other videos. VideoNest identifies the pair automatically and shows it once.
+- Look around, scrub, step one frame at a time, bookmark views, sample directions and export PNG images in one player.
+- Rate and archive complete recordings, with confirmation and undo. Incomplete recordings have a separate warning.
+- Retain the previous review database on upgrade. Import eligible preview decisions, positions and bookmarks on request.
+
+See [camera format limits](FORMATS.md) for verified hardware and shooting modes.
+
+## Existing review features
 
 - Browse subfolders from the sidebar. Go up one level with ⌘↑ and use ⌘[ or ⌘] to move through recently visited folders. Your current video keeps playing while you browse.
 - The sidebar follows additions, removals and renames in Finder. Search and folder counts update with the list.
@@ -19,7 +28,7 @@ Keep **Allow Compatibility Playback** enabled for the extended formats. VideoNes
 
 WMV and ASF support depends on the tracks inside. The release excludes Windows Media Video 1–3, WMA, DivX 3 and a separate VP9 decoder. HEVC requires direct macOS playback. HEVC in MKV, DTS, Dolby TrueHD and Atmos passthrough remain unsupported. See [format support](FORMATS.md).
 
-The app is locally signed and has not been notarized by Apple. Read the [installation guide](INSTALLATION.md) before first launch. The version is part of the filename. After testing 2.2.0, you can remove the older app from Applications.
+The app is locally signed and has not been notarized by Apple. Read the [installation guide](INSTALLATION.md) before first launch. The version is part of the filename. After testing 3.0.0, you can remove the older app from Applications.
 
 ## Source and verification
 

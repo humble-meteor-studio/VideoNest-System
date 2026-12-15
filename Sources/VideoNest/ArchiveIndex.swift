@@ -1,6 +1,10 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#if SWIFT_PACKAGE
+import Nest360
+#endif
+import AVFoundation
 import Foundation
 import CryptoKit
 import ImageIO
@@ -39,6 +43,7 @@ actor ArchiveIndex {
     private struct Entry: Codable {
         let stamp: CacheStamp
         let embedded: ArchiveMetadata
+        var cameraVersion: String?
     }
     private struct Snapshot: Codable {
         var version = 1
@@ -68,7 +73,8 @@ actor ArchiveIndex {
         }
     }
 
-    func clear() throws {
+    func clear() async throws {
+        await ReviewThumbnails.clear()
         generation = UUID()
         paused = false
         snapshot = Snapshot()
@@ -87,11 +93,46 @@ actor ArchiveIndex {
         guard id == generation else { throw CancellationError() }
     }
 
-    func metadata(for url: URL) async -> ArchiveMetadata? {
+    func metadata(for url: URL, take: Take? = nil) async -> ArchiveMetadata? {
+        if MediaQueue.isCamera(url) {
+            guard let take else { return nil }
+            return await cameraEntry(for: url, take: take, refresh: false)?.embedded
+        }
         guard !Task.isCancelled, var result = await entry(for: url)?.embedded else { return nil }
         if !result.hasSubtitles, !MediaQueue.isAudio(url) {
             result.hasSubtitles = !(await SubtitleDirectory.shared.tracks(for: url)).isEmpty
         }
+        return result
+    }
+
+    // A lens is square but a spherical recording has no fixed viewport aspect.
+    // Avoid persisting the dimensions or duration of just one of the source files.
+    private func cameraEntry(for url: URL, take: Take, refresh: Bool) async -> Entry? {
+        guard take.playable, take.master == url, !Task.isCancelled,
+              let stamp = CacheStamp(url), TakeScan.matchesVersion(take) else { return nil }
+        load()
+        let key = url.path
+        if !refresh, let hit = transient[key] ?? snapshot.entries[key],
+           hit.cameraVersion == take.version, hit.stamp == stamp { return hit }
+        let stamps = take.members.compactMap(CacheStamp.init)
+        guard stamps.count == take.members.count else { return nil }
+        var bytes: Int64 = 0
+        for member in stamps {
+            guard member.size >= 0, bytes <= Int64.max - member.size else { return nil }
+            bytes += member.size
+        }
+        let id = generation
+        let asset = AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: "video/mp4"])
+        let audio = try? await asset.loadTracks(withMediaType: .audio).first
+        let format = try? await audio?.load(.formatDescriptions).first
+        guard id == generation, !Task.isCancelled, TakeScan.matchesVersion(take) else { return nil }
+        let metadata = ArchiveMetadata(duration: Double(take.count) / frameRate, width: nil, height: nil,
+                                       frameRate: frameRate, size: bytes, modified: stamp.modified,
+                                       videoCodecs: ["h264"], audioCodecs: format?.mediaSubType.rawValue == kAudioFormatMPEG4AAC ? ["aac"] : [],
+                                       hasAudio: true, hasSubtitles: false)
+        let result = Entry(stamp: stamp, embedded: metadata, cameraVersion: take.version)
+        if transient.count >= 1024 { transient.removeAll(keepingCapacity: true) }
+        transient[key] = result
         return result
     }
 
@@ -146,15 +187,24 @@ actor ArchiveIndex {
                 guard let values = try? child.resourceValues(forKeys: keys), values.isSymbolicLink != true else { continue }
                 if values.isDirectory == true {
                     if selection.recursive, values.isPackage != true { folders.append(child.standardizedFileURL) }
-                } else if values.isRegularFile == true, MediaQueue.supportedExtensions.contains(child.pathExtension.lowercased()) {
+                } else if values.isRegularFile == true, MediaQueue.isCamera(child) ||
+                           MediaQueue.supportedExtensions.contains(child.pathExtension.lowercased()) {
                     scan.files.append(child.standardizedFileURL)
                 }
             }
         }
+        let grouped = try await MediaQueue.grouped(scan.files, order: nil)
+        scan.files = grouped?.files ?? []
         var fresh = Snapshot()
         for (number, url) in scan.files.enumerated() {
             try await checkpoint(id)
-            if let item = await entry(for: url, refresh: rebuild) { fresh.entries[url.path] = item }
+            let item: Entry?
+            if let take = grouped?.takes[url] {
+                item = await cameraEntry(for: url, take: take, refresh: rebuild)
+            } else {
+                item = await entry(for: url, refresh: rebuild)
+            }
+            if let item { fresh.entries[url.path] = item }
             else { scan.unprobed += 1 }
             if number.isMultiple(of: 32) || number + 1 == scan.files.count {
                 await progress(number + 1, scan.files.count)
