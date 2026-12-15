@@ -26,6 +26,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private let audioMenu = NSMenu(title: "Audio Track")
     private let subtitleMenu = NSMenu(title: "Subtitles")
     private var selectionObservation: AnyCancellable?
+    private var displayObservation: AnyCancellable?
     private var pendingFiles: [URL] = []
 
     static func main() {
@@ -40,6 +41,15 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     func applicationDidFinishLaunching(_ notification: Notification) {
         PlayerPreferences.registerDefaults()
         playerView.player = playback.player
+        playback.displayReady = playerView.isReadyForDisplay
+        displayObservation = playerView.publisher(for: \.isReadyForDisplay, options: [.new])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                // Read the current value in case the item changed again before delivery.
+                let ready = self.playerView.isReadyForDisplay
+                if self.playback.displayReady != ready { self.playback.displayReady = ready }
+            }
         playerView.controlsStyle = .floating
         playerView.showsFrameSteppingButtons = true
         playerView.allowsVideoFrameAnalysis = false
@@ -98,7 +108,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             case .scrollWheel:
                 return self.playback.hasVideo && !self.isSidebarEvent(event) && self.playerView.pan(with: event) ? nil : event
             case .keyDown:
-                if self.window.firstResponder is NSTextView { return event }
+                if self.editingText { return event }
                 return self.handleKey(event) ? nil : event
             default:
                 return event
@@ -272,11 +282,25 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == .command {
             switch event.keyCode {
+            case 126:
+                if !event.isARepeat { parentFolder() }
+                return true
+            case 125:
+                if !event.isARepeat { enterFolder() }
+                return true
             case 51:
                 if !event.isARepeat { trash() }
                 return true
             default:
                 break
+            }
+            if event.charactersIgnoringModifiers == "[" {
+                if !event.isARepeat { backFolder() }
+                return true
+            }
+            if event.charactersIgnoringModifiers == "]" {
+                if !event.isARepeat { forwardFolder() }
+                return true
             }
             if event.charactersIgnoringModifiers == "z" {
                 if !event.isARepeat { undoTrash() }
@@ -442,21 +466,46 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         switch item.action {
         case #selector(previous): return playback.canMove(-1)
         case #selector(next): return playback.canMove(1)
-        case #selector(archive): return playback.canArchive && playback.openError == nil
+        case #selector(archive):
+            item.subtitle = "Shortcut: " + ArchiveShortcut.label(for: ArchiveShortcut.current)
+            return playback.canArchive && playback.openError == nil && !editingText
         case #selector(findDuplicates): return playback.visibleVideoCount > 1 && playback.filterProgress == nil
         case #selector(quickReview):
             item.title = playback.quickReview.menuTitle
             return playback.quickReview.isRunning || (playback.hasVideo && playback.visiblePosition != nil)
         case #selector(toggleReview):
-            item.state = playback.reviewing ? .on : .off
-            return true
+            item.title = playback.reviewing ? "End Review" : "Start Review"
+            return playback.reviewing || canStartReview
+        case #selector(resumeReview):
+            item.title = playback.canResumeReview ? playback.resumeReviewTitle : "Resume Last Session"
+            return playback.canResumeReview && !playback.browser.loading
+        case #selector(reviewPass(_:)):
+            return canStartReview
+        case #selector(reviewSkipped):
+            item.title = "Review Skipped (\(playback.skippedCount))"
+            return canUseReviewActions && playback.skippedCount > 0 && !playback.preparingReviews
+        case #selector(toggleSamples):
+            item.state = playback.reviewSamples ? .on : .off
+            return canUseReviewActions
         case #selector(reviewAction(_:)):
-            return playback.reviewing && !playback.preparingReviews && playback.canArchive && !(window.firstResponder is NSTextView)
-        case #selector(findFile): return playback.queue != nil
-        case #selector(trash): return playback.canTrash && !(window.firstResponder is NSTextView)
+            let action = ReviewKey.allCases[item.tag]
+            // Plain shortcuts are routed by handleKey so typing in a field,
+            // holding a key or recording a shortcut cannot trigger a decision.
+            let name = action == .undo && playback.canUndoTrash ? playback.undoTitle : action.title
+            item.title = action.shortcutLabel.isEmpty ? name : "\(name)    ·    \(action.shortcutLabel)"
+            return canUseReviewActions && action.isEnabled(playback)
+        case #selector(findFile): return playback.hasSidebar
+        case #selector(parentFolder): return playback.browser.parent != nil && !editingText
+        case #selector(enterFolder): return playback.markedFolder != nil && !editingText
+        case #selector(backFolder): return !playback.browser.back.isEmpty && !editingText
+        case #selector(forwardFolder): return !playback.browser.forward.isEmpty && !editingText
+        case #selector(trash):
+            item.subtitle = playback.reviewing && !ReviewKey.trash.key.isEmpty
+                ? "Review shortcut: " + ReviewKey.trash.shortcutLabel : nil
+            return playback.canTrash && !editingText
         case #selector(undoTrash):
             item.title = playback.undoTitle
-            return playback.canUndoTrash && !(window.firstResponder is NSTextView)
+            return playback.canUndoTrash && !editingText
         case #selector(togglePlaying): return playback.phase == .ready
         case #selector(stepBackward): return playback.canStepFrame(-1)
         case #selector(stepForward): return playback.canStepFrame(1)
@@ -488,10 +537,63 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         playback.quickReview.cancel()
         playback.showsLibrary = true
     }
-    @objc private func toggleReview() { playback.setReviewMode(!playback.reviewing) }
-    @objc private func reviewAction(_ item: NSMenuItem) {
-        ReviewKey.allCases[item.tag].run(playback)
+    private var editingText: Bool {
+        window.firstResponder is NSText || window.firstResponder is NSTextField
     }
+
+    private var canUseReviewActions: Bool {
+        playback.reviewing && playback.browser.preview == nil && !playback.browser.loading && !editingText
+    }
+
+    private var canStartReview: Bool {
+        guard !playback.browser.loading else { return false }
+        return playback.browser.preview == nil ? playback.totalVideoCount > 0 : playback.browser.matches.totalVideoCount > 0
+    }
+
+    @objc private func toggleReview() {
+        if playback.reviewing { playback.endReview() }
+        else { beginReview(nil) }
+    }
+
+    private func beginReview(_ status: ReviewStatus?) {
+        fullScreenFooter.revealSidebar()
+        playback.startReview(status)
+    }
+
+    @objc private func reviewPass(_ item: NSMenuItem) {
+        beginReview(item.representedObject as? ReviewStatus)
+    }
+
+    @objc private func resumeReview() {
+        fullScreenFooter.revealSidebar()
+        playback.resumeReview()
+    }
+
+    @objc private func reviewSkipped() {
+        fullScreenFooter.revealSidebar()
+        playback.showSkipped()
+    }
+
+    @objc private func toggleSamples() {
+        playback.setReviewSamples(!playback.reviewSamples)
+    }
+
+    @objc private func reviewAction(_ item: NSMenuItem) {
+        let action = ReviewKey.allCases[item.tag]
+        guard canUseReviewActions, action.isEnabled(playback) else { return }
+        action.run(playback)
+    }
+
+    private func navigate(_ url: URL?, _ direction: FolderBrowser.Direction = .visit) {
+        guard let url else { return }
+        fullScreenFooter.revealSidebar()
+        playback.browse(url, direction: direction)
+    }
+
+    @objc private func parentFolder() { navigate(playback.browser.parent) }
+    @objc private func enterFolder() { navigate(playback.markedFolder) }
+    @objc private func backFolder() { navigate(playback.browser.back.last, .back) }
+    @objc private func forwardFolder() { navigate(playback.browser.forward.last, .forward) }
 
     @objc private func findFile() { fullScreenFooter.focusSearch() }
 
@@ -548,17 +650,32 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
 
         let review = addMenu("Review", to: main)
-        addItem("Review Mode", #selector(toggleReview), "", to: review)
+        addItem("Start Review", #selector(toggleReview), "", to: review)
+        addItem("Resume Last Session", #selector(resumeReview), "", to: review)
         review.addItem(.separator())
-        for (index, key) in ReviewKey.allCases.enumerated() where key != .trash && key != .undo {
-            addItem(key.rawValue, #selector(reviewAction(_:)), "", to: review)
+        for (name, status): (String, ReviewStatus?) in [
+            ("Review All Videos", nil), ("Continue Unreviewed", .unreviewed),
+            ("Videos Marked “Review Again”", .again), ("Videos Marked “Remove Later”", .removeLater)
+        ] {
+            addItem(name, #selector(reviewPass(_:)), "", to: review)
+            review.items.last?.representedObject = status
+        }
+        addItem("Review Skipped", #selector(reviewSkipped), "", to: review)
+        addItem("Play Samples for Each Video", #selector(toggleSamples), "", to: review)
+        review.addItem(.separator())
+        for (index, key) in ReviewKey.allCases.enumerated() where key != .trash {
+            addItem(key.title, #selector(reviewAction(_:)), "", to: review)
             review.items.last?.tag = index
         }
-
         review.addItem(.separator())
         addItem("Find Duplicates…", #selector(findDuplicates), "", to: review)
         addItem("Quick Review", #selector(quickReview), "", to: playback)
         let view = addMenu("View", to: main)
+        addItem("Enclosing Folder", #selector(parentFolder), "\u{F700}", to: view)
+        addItem("Open Selected Folder", #selector(enterFolder), "\u{F701}", to: view)
+        addItem("Back to Previous Folder", #selector(backFolder), "[", to: view)
+        addItem("Forward to Next Folder", #selector(forwardFolder), "]", to: view)
+        view.addItem(.separator())
         addItem("Show File Information…", #selector(showFileInspector), "i", to: view)
         view.addItem(.separator())
         addItem("Zoom In", #selector(zoomIn), "+", to: view)

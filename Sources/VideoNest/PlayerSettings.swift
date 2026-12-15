@@ -132,6 +132,7 @@ struct PlayerSettings: View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             PlaybackSettings().tabItem { Label("Playback", systemImage: "play.circle") }
+            SidebarSettings().tabItem { Label("Sidebar", systemImage: "sidebar.left") }
             ReviewSettings(playback: playback).tabItem { Label("Review", systemImage: "checkmark.circle") }
         }.frame(width: 490, height: 520)
             .alert("This shortcut is already in use.", isPresented: $keyConflict) {}
@@ -239,5 +240,37 @@ private struct PlaybackSettings: View {
                 Text(language.name).tag(language.code)
             }
         }
+    }
+}
+
+
+private struct SidebarSettings: View {
+    @AppStorage("sidebarShowFolders") private var showFolders = true
+    @AppStorage("sidebarShowArchive") private var showArchive = false
+    @AppStorage("sidebarRecursive") private var recursive = false
+    @AppStorage("sidebarRemember") private var remember = true
+    @AppStorage("sidebarAutoplay") private var autoplay = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Show Subfolders", isOn: $showFolders)
+                Toggle("Show Archive Folder", isOn: $showArchive)
+                Toggle("Include Videos in Subfolders", isOn: $recursive)
+            } header: {
+                Text("Folders")
+            } footer: {
+                Text("Include videos from nested folders in one list. Large folders can take longer to load. Hidden archive folders are skipped.")
+            }
+            Section {
+                Toggle("Remember Folder Position", isOn: $remember)
+                Toggle("Auto-play When Entering Folder", isOn: $autoplay)
+            } header: {
+                Text("Browsing")
+            } footer: {
+                Text("VideoNest remembers the selected file and scroll position during this session. With auto-play off, browsing leaves the current video playing until you choose another file.")
+            }
+        }
+        .formStyle(.grouped)
     }
 }

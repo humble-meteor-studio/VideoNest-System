@@ -65,7 +65,16 @@ struct PlayerView: View {
             FileInspector(playback: playback)
         }
         .onChange(of: pinned, initial: true) { fullScreenFooter.setPinned(pinned) }
-        .onChange(of: playback.queue != nil) { if pinned { fullScreenFooter.setPinned(true) } }
+        .onChange(of: playback.browser.root) {
+            if playback.browser.preview != nil { fullScreenFooter.revealSidebar() }
+        }
+        .onChange(of: playback.reviewing) {
+            if playback.reviewing { fullScreenFooter.revealSidebar() }
+        }
+        .onChange(of: playback.reviewPassEnded) {
+            if playback.reviewPassEnded { fullScreenFooter.revealSidebar() }
+        }
+        .onChange(of: playback.hasSidebar) { if pinned { fullScreenFooter.setPinned(true) } }
         .onChange(of: keepBottomBarVisible, initial: true) {
             fullScreenFooter.setAutoHideEnabled(!keepBottomBarVisible)
         }
@@ -78,7 +87,7 @@ struct PlayerView: View {
     }
 
     private var floatingSidebarWidth: CGFloat {
-        fullScreenFooter.isSidebarVisible && playback.queue != nil ? ThumbnailList.floatingWidth : 0
+        (fullScreenFooter.isSidebarVisible || playback.queue == nil) && playback.hasSidebar ? ThumbnailList.floatingWidth : 0
     }
 
     private var playerPane: some View {
@@ -88,12 +97,14 @@ struct PlayerView: View {
                 PlayerSurface(view: playerView)
                 switch playback.phase {
                 case .empty:
-                    if playback.noMoreMatches {
+                    if playback.reviewing && playback.reviewPassEnded {
+                        reviewCompletion.padding(.leading, floatingSidebarWidth)
+                    } else if playback.noMoreMatches {
                         VStack(spacing: 12) {
-                            Text(playback.reviewing && playback.reviewed > 0 && playback.reviewed == playback.totalVideoCount ? "Review complete" : "No more matching files").font(.title2)
+                            Text("No more matching files").font(.title2)
                             Button("Clear All Filters", action: playback.clearAllFilters)
                         }.padding(.leading, floatingSidebarWidth)
-                    } else { emptyState }
+                    } else { emptyState.padding(.leading, floatingSidebarWidth) }
                 case .loading:
                     ProgressView("Opening file…").padding(20)
                 case .converting:
@@ -143,10 +154,16 @@ struct PlayerView: View {
                 QuickReviewBadge(controller: playback.quickReview).padding(10)
             }
             .overlay(alignment: .top) {
-                if let message = playback.undoMessage {
+                if let hint = playback.reviewHint {
+                    Text(hint).font(.callout).multilineTextAlignment(.center).lineLimit(2).truncationMode(.middle)
+                        .padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.top, 12).padding(.leading, floatingSidebarWidth)
+                        .allowsHitTesting(false)
+                } else if let message = playback.undoMessage {
                     HStack {
                         Text(message).lineLimit(2).truncationMode(.middle)
-                        Button("Undo", action: playback.undoTrash)
+                        Button("Undo  ⌘Z", action: playback.undoTrash)
+                            .controlSize(.small).fixedSize().help(playback.undoTitle)
                     }.padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                         .padding(.top, 12).padding(.leading, floatingSidebarWidth)
                 }
@@ -165,12 +182,12 @@ struct PlayerView: View {
             .environment(\.colorScheme, .dark)
             .clipped()
             .overlay(alignment: .topLeading) {
-                if let queue = playback.queue {
-                    let visible = fullScreenFooter.isSidebarVisible
+                if playback.hasSidebar {
+                    let visible = fullScreenFooter.isSidebarVisible || playback.queue == nil
                     GeometryReader { geometry in
                         // Keep the floating playback controls reachable in narrow windows.
-                        let bottomClearance: CGFloat = geometry.size.width < 900 ? 184 : 52
-                        ThumbnailList(playback: playback, queue: queue,
+                        let bottomClearance: CGFloat = playback.queue == nil ? 0 : (geometry.size.width < 900 ? min(184, max(52, geometry.size.height - 270)) : 52)
+                        ThumbnailList(playback: playback,
                                       onInteraction: fullScreenFooter.setSidebarEditing, loadsImages: visible, focusRequest: fullScreenFooter.focusRequest)
                             .frame(height: max(0, geometry.size.height - bottomClearance))
                             .onGeometryChange(for: CGSize.self) { $0.size } action: {
@@ -301,11 +318,26 @@ struct PlayerView: View {
         .frame(width: 290).padding(14)
     }
 
+    private var reviewCompletion: some View {
+        VStack(spacing: 10) {
+            Text(playback.reviewEndTitle).font(.title2.weight(.semibold))
+            Text(playback.reviewFolderName).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+            if floatingSidebarWidth == 0 || playback.browser.preview != nil {
+                ScrollView {
+                    ReviewGroups(playback: playback, releaseFocus: {})
+                }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 215)
+            }
+            Button("Done", action: playback.endReview).buttonStyle(.glassProminent)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 240).padding(.horizontal, 12).padding(.bottom, 50)
+    }
+
     private var emptyState: some View {
         VStack(spacing: 14) {
             Image(systemName: "play.rectangle").font(.system(size: 44, weight: .light)).accessibilityHidden(true)
-            Text("Open a video or folder").font(.title2.weight(.semibold))
-            Text("You can also drop files here.").foregroundStyle(.secondary)
+            Text(playback.browser.root == nil ? "Open a video or folder" : "Choose a file or subfolder").font(.title2.weight(.semibold))
+            Text(playback.browser.root == nil ? "You can also drop files here." : "Use ⌘↑ to go up one level.").foregroundStyle(.secondary)
             Button("Open…", action: chooseFiles).buttonStyle(.glassProminent).padding(.top, 5)
             if playback.canUndoTrash {
                 Button(playback.undoTitle, action: playback.undoTrash)
@@ -399,6 +431,12 @@ final class FullScreenFooter: ObservableObject {
         } else {
             scheduleSidebarHide()
         }
+    }
+
+    func revealSidebar() {
+        sidebarHide?.cancel()
+        isSidebarVisible = true
+        if !pointerOverSidebar { scheduleSidebarHide() }
     }
 
     func toggleSidebar() {

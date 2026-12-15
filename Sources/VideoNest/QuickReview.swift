@@ -54,29 +54,51 @@ final class QuickReview: ObservableObject {
     private var previousMute = false
     private var task: Task<Void, Never>?
     private var advancing = false
+    private var awaitingDecision = false
     private var scrub: AnyCancellable?
     private var clipID = UUID()
 
     func toggle(_ playback: Playback) {
-        if isRunning { cancel() } else { start(playback, plan: .current) }
+        if isRunning { stop() }
+        else if playback.reviewing { startSamples(playback) }
+        else { start(playback, plan: .current) }
+    }
+
+    // Called immediately after opening the video so the player doesn't start
+    // normal playback while the first sample is still being prepared.
+    func startSamples(_ playback: Playback, plan: QuickReviewPlan = .current) {
+        guard playback.reviewing, let file = playback.activeFile, !MediaQueue.isAudio(file) else { return }
+        begin(playback, plan: plan, forRating: true)
     }
 
     func start(_ playback: Playback, plan: QuickReviewPlan) {
-        guard !isRunning, playback.hasVideo, playback.visiblePosition != nil else { return }
+        guard playback.hasVideo, playback.visiblePosition != nil else { return }
+        begin(playback, plan: plan, forRating: playback.reviewing)
+    }
+
+    private func begin(_ playback: Playback, plan: QuickReviewPlan, forRating: Bool) {
+        guard !isRunning else { return }
         player = playback.player
         previousMute = playback.player.isMuted
-        progress = "Quick Review"
+        awaitingDecision = forRating
+        progress = forRating ? "Preparing samples…" : "Quick Review"
         task = Task { [weak self, weak playback] in
-            guard let self, let playback else { return }
+            guard let self, let playback, !Task.isCancelled else { return }
             defer { if !Task.isCancelled { self.cancel() } }
             do {
                 repeat {
-                    guard try await self.review(playback, plan: plan), !Task.isCancelled else { return }
-                } while plan.advance && self.advancePlayback(playback)
+                    guard try await self.review(playback, plan: plan, forRating: forRating), !Task.isCancelled else { return }
+                    // During review only a decision can advance the queue.
+                } while !forRating && !playback.reviewing && plan.advance && self.advancePlayback(playback)
             } catch {
                 if !Task.isCancelled { playback.openError = error.localizedDescription }
             }
         }
+    }
+
+    func stop() {
+        if awaitingDecision { player?.pause() }
+        cancel()
     }
 
     func cancel() {
@@ -88,6 +110,7 @@ final class QuickReview: ObservableObject {
         seeking?.cancelPendingSeeks()
         seeking = nil
         player?.isMuted = previousMute
+        awaitingDecision = false
         progress = nil
     }
 
@@ -110,10 +133,11 @@ final class QuickReview: ObservableObject {
         return playback.hasVideo ? playback.player.currentItem : nil
     }
 
-    private func review(_ playback: Playback, plan: QuickReviewPlan) async throws -> Bool {
+    private func review(_ playback: Playback, plan: QuickReviewPlan, forRating: Bool) async throws -> Bool {
         guard let item = try await readyItem(playback) else { return false }
         let duration = playback.mediaInfo?.duration ?? item.duration.seconds
-        let clips = plan.clips(duration: duration)
+        let fullVideo = forRating && duration.isFinite && duration > 0 && duration < Double(plan.minimum)
+        let clips = fullVideo ? [0..<duration] : plan.clips(duration: duration)
         guard !clips.isEmpty else {
             if duration.isFinite && duration > 0 && plan.advance { playback.player.pause(); return true }
             playback.openError = duration.isFinite && duration > 0
@@ -123,7 +147,7 @@ final class QuickReview: ObservableObject {
         }
         playback.player.isMuted = previousMute || !plan.sound
         for (index, clip) in clips.enumerated() {
-            progress = "Quick Review · \(index + 1) of \(clips.count)"
+            progress = fullVideo ? "Full video · Short clip" : "Quick Review · \(index + 1) of \(clips.count)"
             var start = clip.lowerBound
             // The seekable stream can be replaced during a seek or during a
             // clip. Continue from the last observed media time on the new item.
@@ -192,7 +216,9 @@ struct QuickReviewSettings: View {
             Stepper("Clip length: \(seconds) s", value: $seconds, in: 1...60)
             Stepper("Minimum video length: \(minimum) s", value: $minimum, in: 0...3600, step: 5)
             Toggle("Play sound", isOn: $sound)
-            Toggle("Continue to the next video", isOn: $advance)
+            Toggle("Continue to the next video outside Review Mode", isOn: $advance)
+            Text("In Review Mode, short videos play in full. Playback pauses for a decision after the last sample.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -204,7 +230,7 @@ struct QuickReviewBadge: View {
         if let progress = controller.progress {
             HStack(spacing: 8) {
                 Text(progress).monospacedDigit()
-                Button(action: controller.cancel) {
+                Button(action: controller.stop) {
                     Image(systemName: "xmark.circle.fill")
                 }
                 .buttonStyle(.plain)

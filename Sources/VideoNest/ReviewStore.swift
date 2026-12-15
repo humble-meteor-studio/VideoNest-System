@@ -23,6 +23,17 @@ struct ReviewSession: Codable, Sendable {
     let sidebarVisible: Bool
     var reviewEnabled: Bool? = nil
     var fileIdentity: String? = nil
+    // Additive fields let existing folder history open without migrating ratings.
+    var scope: String? = nil
+    var recursive: Bool? = nil
+    var finished: Bool? = nil
+    var samples: Bool? = nil
+    var skippedIDs: Set<String>? = nil
+    var lastRatedID: String? = nil
+    var knownIDs: Set<String>? = nil
+    var includeArchive: Bool? = nil
+    var passIDs: Set<String>? = nil
+    var remaining: Int? = nil
 }
 
 @MainActor
@@ -32,6 +43,9 @@ final class ReviewStore {
     private var ratings: [String: ReviewStatus] = [:]
     private var sessions: [String: ReviewSession] = [:]
     private var identities: [URL: String] = [:]
+    var cachedIdentities: [URL: String] { identities }
+    private var videoReferences: [String: Int] = [:]
+    private(set) var currentIDs: Set<String> = []
     private var preparationID = UUID()
     private(set) var storageError: String?
     private struct PendingWrite {
@@ -84,20 +98,87 @@ final class ReviewStore {
         return identity(for: url, volumes: &volumes)
     }
 
+    // A name alone cannot identify a file. Unless the caller knows which
+    // paths changed, inspect every path, including those still in the listing.
+    nonisolated static func scanIdentities(_ files: [URL]) -> [URL: String] {
+        scanIdentities(files, reusing: [:], refreshing: [])
+    }
+
+    nonisolated static func scanIdentities(_ files: [URL], reusing known: [URL: String],
+                                           refreshing changed: Set<URL>) -> [URL: String] {
+        var volumes: [dev_t: String] = [:]
+        var result = [URL: String](minimumCapacity: files.count)
+        for file in files {
+            if Task.isCancelled { break }
+            if !changed.contains(file), let id = known[file] {
+                result[file] = id
+            } else {
+                result[file] = identity(for: file, volumes: &volumes)
+            }
+        }
+        return result
+    }
+
     func prepare(_ files: [URL]) async {
         let id = UUID()
         preparationID = id
-        let job = Task.detached(priority: .utility) {
-            var result: [URL: String] = [:]
-            var volumes: [dev_t: String] = [:]
-            for file in files {
-                if Task.isCancelled { break }
-                result[file] = Self.identity(for: file, volumes: &volumes)
-            }
-            return result
-        }
+        let job = Task.detached(priority: .utility) { Self.scanIdentities(files) }
         let result = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
-        if preparationID == id, !Task.isCancelled { identities = result }
+        if preparationID == id, !Task.isCancelled { updateIdentities(result) }
+    }
+
+    private func trackVideo(_ file: URL, from old: String?, to new: String?) {
+        guard old != new, !MediaQueue.isAudio(file) else { return }
+        // Hard links share a rating. Keep an ID until its last path leaves.
+        if let old, let count = videoReferences[old] {
+            if count > 1 { videoReferences[old] = count - 1 }
+            else {
+                videoReferences[old] = nil
+                currentIDs.remove(old)
+            }
+        }
+        if let new {
+            videoReferences[new, default: 0] += 1
+            currentIDs.insert(new)
+        }
+    }
+
+    @discardableResult
+    func updateIdentities(_ fresh: [URL: String]) -> Set<URL> {
+        preparationID = UUID()
+        var changed = Set<URL>()
+        var additions = 0
+        for (file, id) in fresh {
+            let old = identities[file]
+            guard old != id else { continue }
+            if old == nil { additions += 1 }
+            trackVideo(file, from: old, to: id)
+            changed.insert(file)
+        }
+        // Unchanged folders, replacements and imports need only one pass.
+        if identities.count + additions > fresh.count {
+            for (file, old) in identities where fresh[file] == nil {
+                trackVideo(file, from: old, to: nil)
+                changed.insert(file)
+            }
+        }
+        if !changed.isEmpty { identities = fresh }
+        return changed
+    }
+
+    func cachedID(for file: URL) -> String? { identities[file] }
+
+    // Undo must not change a replacement file. If the original name has gone,
+    // follow only an unambiguous link to the same identity in the active queue.
+    func resolve(_ id: String, preferred: URL, in files: [URL]) -> URL? {
+        if Self.identity(for: preferred) == id { return preferred }
+        var match: URL?
+        for file in files where identities[file] == id && file != preferred {
+            guard Self.identity(for: file) == id else { continue }
+            guard match == nil else { return nil }
+            match = file
+        }
+        return match
     }
 
     func status(for url: URL) -> ReviewStatus {
@@ -105,13 +186,22 @@ final class ReviewStore {
     }
 
     @discardableResult
-    func setStatus(_ status: ReviewStatus, for url: URL) -> Bool {
+    func setStatus(_ status: ReviewStatus, for url: URL, expectedID: String? = nil) -> Bool {
         if let storageError { onError?(storageError); return false }
         guard let id = Self.identity(for: url) else {
             onError?("The file is unavailable. Its review was not changed.")
             return false
         }
-        identities[url] = id
+        if let expected = expectedID ?? identities[url], id != expected {
+            onError?("The file changed. Its review was not changed.")
+            return false
+        }
+        // An undo from an earlier folder must not add files to this session.
+        let cached = identities[url]
+        if cached != id && (expectedID == nil || cached != nil) {
+            trackVideo(url, from: cached, to: id)
+            identities[url] = id
+        }
         let previous = ratings[id]
         ratings[id] = status == .unreviewed ? nil : status
         write("ratings", key: id, value: ratings[id]) { $0.ratings[id] = previous }
@@ -119,10 +209,11 @@ final class ReviewStore {
     }
 
     func save(_ session: ReviewSession, for folder: URL) {
-        guard storageError == nil, !clearingHistory, let key = Self.identity(for: folder), let fileID = identities[session.file] ?? Self.identity(for: session.file),
+        guard storageError == nil, !clearingHistory, let key = Self.identity(for: folder),
               session.position.isFinite, session.position >= 0 else { return }
         var copy = session
-        copy.fileIdentity = fileID
+        copy.fileIdentity = session.fileIdentity ?? identities[session.file] ?? Self.identity(for: session.file)
+        guard copy.fileIdentity != nil || session.finished == true else { return }
         let previous = sessions[key]
         sessions[key] = copy
         write("sessions", key: key, value: copy) { $0.sessions[key] = previous }

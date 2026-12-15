@@ -7,16 +7,44 @@ enum ReviewKey: String, CaseIterable {
     case keep = "Keep", again = "Review Again", remove = "Remove Later", reset = "Unreviewed"
     case skip = "Skip", trash = "Move to Trash", undo = "Undo"
     var setting: String { "reviewKey." + rawValue }
+    var title: String { self == .reset ? "Clear Rating" : rawValue }
     var key: String {
-        rawKey == ArchiveShortcut.current ? "" : rawKey
-    }
-    private var rawKey: String {
-        if let saved = UserDefaults.standard.string(forKey: setting) { return saved }
+        let defaults = UserDefaults.standard
+        if let saved = defaults.string(forKey: setting) {
+            return saved == ArchiveShortcut.current ? "" : saved
+        }
+        let candidate: String
         switch self {
-        case .keep: return "k"
-        case .again: return "r"
-        case .skip: return "s"
+        case .keep: candidate = "k"
+        case .again: candidate = "r"
+        case .skip: candidate = "s"
+        case .remove: candidate = "x"
+        case .reset: candidate = "u"
         default: return ""
+        }
+        // New defaults must not take over a shortcut already assigned in an older version.
+        guard candidate != ArchiveShortcut.current,
+              !Self.allCases.contains(where: { defaults.string(forKey: $0.setting) == candidate }) else { return "" }
+        return candidate
+    }
+
+    var shortcutLabel: String {
+        let assigned = key
+        if !assigned.isEmpty { return ArchiveShortcut.label(for: assigned) }
+        switch self {
+        case .undo: return "⌘Z"
+        case .trash: return "⌘Delete"
+        default: return ""
+        }
+    }
+
+    @MainActor func isEnabled(_ playback: Playback) -> Bool {
+        switch self {
+        case .skip: playback.canSkipReview
+        case .undo: playback.canUndoTrash
+        case .trash: playback.canTrash
+        case .reset: playback.canRate && playback.activeFile.map { playback.reviews.status(for: $0) != .unreviewed } == true
+        default: playback.canRate
         }
     }
 
@@ -26,7 +54,7 @@ enum ReviewKey: String, CaseIterable {
         case .again: playback.rate(.again)
         case .reset: playback.rate(.unreviewed)
         case .remove: playback.rate(.removeLater)
-        case .skip: playback.move(1)
+        case .skip: playback.skipReview()
         case .trash: playback.trashCurrent()
         case .undo: playback.undoTrash()
         }
@@ -42,22 +70,355 @@ extension ReviewStatus {
         case .removeLater: "minus.circle.fill"
         }
     }
+
+    var tint: Color {
+        switch self {
+        case .unreviewed: .white.opacity(0.8)
+        case .keep: Color(red: 0.39, green: 0.93, blue: 0.84)
+        case .again: Color(red: 1.0, green: 0.67, blue: 0.26)
+        case .removeLater: Color(red: 1, green: 0.58, blue: 0.55)
+        }
+    }
 }
 
-struct ReviewSummary: View {
+// Keep the folder and search controls available at any window height. In small
+// windows the same actions open beside the sidebar instead of hiding the list.
+struct SidebarReview: View {
     @ObservedObject var playback: Playback
+    @Binding var presenting: Bool
+    let compact: Bool
+    let releaseFocus: () -> Void
+    @State private var collapsed = false
+    @State private var recursive = false
+
+    private var active: Bool { playback.reviewing && playback.browser.preview == nil }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Picker("Review", selection: Binding(get: { playback.reviewFilter }, set: playback.setReviewFilter)) {
-                Text("All statuses").tag(ReviewStatus?.none)
-                ForEach(ReviewStatus.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
-            }.labelsHidden().disabled(playback.preparingReviews)
-            let remaining = playback.totalVideoCount - playback.reviewed
-            if playback.reviews.storageError != nil { Text("Reviews are read-only").foregroundStyle(.secondary) }
-            if playback.preparingReviews { Text("Loading reviews…") }
-            else if remaining == 0 && playback.reviewed > 0 { Text("Review complete · \(playback.reviewed)") }
-            else { Text("\(playback.reviewed) reviewed · \(remaining) left") }
-        }.font(.caption).padding(.horizontal, 10).padding(.bottom, 6)
+        VStack(spacing: 5) {
+            if active {
+                HStack(spacing: 6) {
+                    Button {
+                        releaseFocus()
+                        if compact { presenting.toggle() } else { collapsed.toggle() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: compact || collapsed ? "chevron.right" : "chevron.down")
+                                .font(.caption2.weight(.bold)).foregroundStyle(Color(red: 0.37, green: 0.82, blue: 1))
+                            Text(playback.reviewRecursive ? "Review + Subfolders" : "Review")
+                                .font(.callout.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                        }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(compact || collapsed ? "Show Review Controls" : "Hide Review Controls")
+                    .popover(isPresented: $presenting, arrowEdge: .trailing) {
+                        ReviewSummary(playback: playback, releaseFocus: releaseFocus)
+                            .frame(width: 224).padding(12)
+                    }
+                    Spacer(minLength: 0)
+                    Button(playback.reviewPassEnded ? "Done" : "End Review") {
+                        releaseFocus()
+                        playback.endReview()
+                    }.buttonStyle(.borderless).font(.caption)
+                }
+                if compact || collapsed {
+                    ReviewProgressRow(playback: playback)
+                } else {
+                    ReviewSummary(playback: playback, releaseFocus: releaseFocus)
+                }
+            } else {
+                Button {
+                    releaseFocus()
+                    recursive = FolderOptions.current.recursive
+                    presenting.toggle()
+                } label: {
+                    HStack {
+                        Image(systemName: "checkmark.circle").foregroundStyle(Color(red: 0.37, green: 0.82, blue: 1))
+                        Text(playback.reviewing ? "Start Review Here" : "Start Review")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }
+                    .font(.callout.weight(.medium)).padding(.horizontal, 8).frame(height: 26)
+                    .background(.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(playback.browser.loading)
+                .popover(isPresented: $presenting, arrowEdge: .trailing) { startOptions }
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .onChange(of: active) { presenting = false; collapsed = false }
+        .onChange(of: compact) { presenting = false }
+        .onChange(of: playback.reviewPassEnded) { if playback.reviewPassEnded { collapsed = false } }
+    }
+
+    private var canStart: Bool {
+        if playback.browser.preview != nil { return recursive || playback.browser.matches.totalVideoCount > 0 }
+        return playback.totalVideoCount > 0 || (recursive && playback.browser.root != nil)
+    }
+
+    private var startOptions: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if let root = playback.browser.root {
+                Label(root.lastPathComponent, systemImage: "folder").fontWeight(.semibold)
+                    .lineLimit(1).truncationMode(.middle).help(root.path)
+                Toggle("Include subfolders", isOn: $recursive)
+                Divider()
+            }
+            Group {
+                startChoice("Review All Videos", "film", nil)
+                startChoice("Continue Unreviewed", "circle", .unreviewed)
+                startChoice("Review Again", "arrow.clockwise.circle", .again)
+            }.disabled(!canStart)
+            if playback.browser.root != nil {
+                Divider()
+                Button {
+                    presenting = false
+                    playback.resumeReview()
+                } label: {
+                    Label(playback.resumeReviewTitle, systemImage: "arrow.uturn.backward")
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .disabled(!playback.canResumeReview)
+                .help(playback.canResumeReview ? playback.resumeReviewTitle : "No saved review here. Enable folder resume in Settings → Review.")
+            }
+            Divider()
+            Text("Ratings stay on this Mac. They never move or delete files.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(.plain).padding(14).frame(width: 246)
+    }
+
+    private func startChoice(_ title: String, _ symbol: String, _ status: ReviewStatus?) -> some View {
+        Button {
+            presenting = false
+            playback.startReview(status, recursive: playback.browser.root == nil ? nil : recursive)
+        } label: {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+    }
+}
+
+private struct ReviewProgressRow: View {
+    @ObservedObject var playback: Playback
+
+    var body: some View {
+        let total = playback.totalVideoCount
+        let rated = min(playback.reviewed, total)
+        VStack(spacing: 4) {
+            HStack {
+                if playback.preparingReviews {
+                    Text("Loading reviews…")
+                } else {
+                    Text("\(rated.formatted()) of \(total.formatted()) rated").fontWeight(.medium)
+                    Spacer(minLength: 4)
+                    Text("\((total - rated).formatted()) left").foregroundStyle(.secondary)
+                }
+            }.font(.caption).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            GeometryReader { proxy in
+                Capsule().fill(.white.opacity(0.14))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(rated == total ? ReviewStatus.keep.tint : Color(red: 0.37, green: 0.82, blue: 1))
+                            .frame(width: proxy.size.width * CGFloat(rated) / CGFloat(max(1, total)))
+                    }
+            }.frame(height: 4).accessibilityHidden(true)
+        }
+    }
+}
+
+private struct ReviewSummary: View {
+    @ObservedObject var playback: Playback
+    let releaseFocus: () -> Void
+    @AppStorage("reviewAdvance") private var advance = true
+    private static var keyLabels: [ReviewKey: String] {
+        Dictionary(uniqueKeysWithValues: ReviewKey.allCases.map { ($0, $0.shortcutLabel) })
+    }
+
+    @State private var keys = ReviewSummary.keyLabels
+
+    private var currentStatus: ReviewStatus {
+        guard let file = playback.activeFile else { return .unreviewed }
+        return playback.reviews.status(for: file)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ReviewProgressRow(playback: playback)
+            if playback.reviews.storageError != nil {
+                Label("Reviews are read-only", systemImage: "exclamationmark.triangle")
+            }
+            if playback.reviewPassEnded {
+                HStack {
+                    Text(playback.reviewEndTitle).font(.callout.weight(.semibold))
+                    Spacer(minLength: 0)
+                    newVideos
+                }
+                ReviewGroups(playback: playback, releaseFocus: releaseFocus)
+                if playback.canUndoTrash {
+                    Button("Undo  ⌘Z") { releaseFocus(); playback.undoTrash() }
+                        .buttonStyle(.borderless).help(playback.undoTitle)
+                }
+            } else {
+                scope
+                if let file = playback.activeFile {
+                    HStack(spacing: 5) {
+                        Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle).help(file.path)
+                        Spacer(minLength: 0)
+                        Text(currentStatus.rawValue).foregroundStyle(currentStatus.tint).fixedSize()
+                    }
+                }
+                VStack(spacing: 4) {
+                    decision(.keep, .keep)
+                    decision(.again, .again)
+                    decision(.remove, .removeLater)
+                    decision(.skip, nil)
+                }
+                HStack {
+                    Toggle("Advance after rating", isOn: $advance)
+                    Spacer(minLength: 0)
+                    Button("Undo  ⌘Z") { releaseFocus(); playback.undoTrash() }
+                        .buttonStyle(.borderless).disabled(!playback.canUndoTrash)
+                        .opacity(playback.canUndoTrash ? 1 : 0.5).help(playback.undoTitle)
+                }
+                HStack {
+                    Toggle("Play samples", isOn: Binding(get: { playback.reviewSamples }, set: playback.setReviewSamples))
+                        .help("Play short clips and pause for a decision")
+                    Spacer(minLength: 0)
+                    Button {
+                        releaseFocus()
+                        ReviewKey.reset.run(playback)
+                    } label: {
+                        Text("Clear Rating" + hint(.reset))
+                    }
+                    .buttonStyle(.borderless).disabled(!ReviewKey.reset.isEnabled(playback))
+                    .opacity(ReviewKey.reset.isEnabled(playback) ? 1 : 0.5)
+                }
+            }
+            Text("Ratings never move or delete files.").foregroundStyle(.secondary)
+        }
+        .toggleStyle(.checkbox).controlSize(.small).font(.caption)
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            let updated = Self.keyLabels
+            if keys != updated { keys = updated }
+        }
+    }
+
+    private var scope: some View {
+        HStack {
+            Menu {
+                ReviewGroups(playback: playback, releaseFocus: releaseFocus, menu: true)
+            } label: {
+                Label(playback.showingSkipped ? "Skipped" : playback.reviewFilter?.rawValue ?? "All Videos",
+                      systemImage: "line.3.horizontal.decrease.circle")
+            }
+            .menuStyle(.borderlessButton).fixedSize().disabled(playback.preparingReviews)
+            Spacer(minLength: 0)
+            newVideos
+        }
+    }
+
+    @ViewBuilder private var newVideos: some View {
+        if playback.newVideoCount > 0 {
+            Text("\(playback.newVideoCount) new").foregroundStyle(Color(red: 0.37, green: 0.82, blue: 1))
+                .fixedSize().help("New videos since the previous session")
+        }
+    }
+
+    private func shortcut(_ action: ReviewKey) -> String {
+        keys[action, default: ""]
+    }
+
+    private func hint(_ action: ReviewKey) -> String {
+        let key = shortcut(action)
+        return key.isEmpty ? "" : "  " + key
+    }
+
+    private func decision(_ action: ReviewKey, _ status: ReviewStatus?) -> some View {
+        let key = shortcut(action)
+        let enabled = action.isEnabled(playback)
+        return Button {
+            releaseFocus()
+            action.run(playback)
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: status?.symbol ?? "forward.end.fill")
+                    .font(.system(size: 13)).foregroundStyle(status?.tint ?? .white.opacity(0.8))
+                    .frame(width: 16)
+                Text(action.title).font(.callout.weight(.medium))
+                Spacer()
+                if !key.isEmpty {
+                    Text(key).font(.caption.weight(.medium)).padding(.horizontal, 5)
+                        .frame(minWidth: 20, minHeight: 18)
+                        .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
+                }
+            }
+            .padding(.horizontal, 9).frame(height: 27)
+            .background(status == currentStatus ? Color.accentColor.opacity(0.28) : .white.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.6)
+        .help(action == .skip ? "Set aside without changing the rating" : action.title + hint(action))
+    }
+}
+
+// Shared by the status menu and the end-of-pass summary.
+struct ReviewGroups: View {
+    @ObservedObject var playback: Playback
+    let releaseFocus: () -> Void
+    var menu = false
+
+    @ViewBuilder var body: some View {
+        if menu {
+            groups
+        } else {
+            VStack(spacing: 4) {
+                groups
+                if !playback.sidebarQuery.isEmpty || !playback.filter.isEmpty {
+                    Button("Clear All Filters") { releaseFocus(); playback.clearAllFilters() }
+                        .buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+
+    private var groups: some View {
+        Group {
+            ForEach(ReviewStatus.allCases, id: \.self) { status in
+                group(status.rawValue, status.symbol, status.tint, playback.reviewCount(status)) {
+                    playback.setReviewFilter(status)
+                }
+            }
+            if playback.skippedCount > 0 {
+                group("Skipped", "forward.end.fill", .white, playback.skippedCount) { playback.showSkipped() }
+            }
+            group("All Videos", "square.stack", .white, playback.totalVideoCount) { playback.setReviewFilter(nil) }
+        }
+    }
+
+    private func group(_ title: String, _ symbol: String, _ color: Color, _ count: Int,
+                       action: @escaping () -> Void) -> some View {
+        Button {
+            releaseFocus()
+            action()
+        } label: {
+            if menu {
+                Label("\(title) (\(count.formatted()))", systemImage: symbol)
+            } else {
+                HStack(spacing: 7) {
+                    Image(systemName: symbol).frame(width: 16).foregroundStyle(color)
+                    Text(title)
+                    Spacer(minLength: 3)
+                    Text(count.formatted()).monospacedDigit().fontWeight(.semibold)
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                }.font(.callout).padding(.horizontal, 9).frame(height: 27)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(count == 0 || playback.preparingReviews)
     }
 }
 
@@ -74,11 +435,15 @@ struct ReviewSettings: View {
             Section {
                 Toggle("Review Mode", isOn: Binding(get: { playback.reviewing }, set: playback.setReviewMode))
                 Toggle("Advance after rating", isOn: $advance)
+                Toggle("Play samples during review", isOn: Binding(get: { playback.reviewSamples }, set: playback.setReviewSamples))
+                    .disabled(!playback.reviewing)
+                Text("Play short clips and pause for a decision. Adjust the clips in Quick Review below.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Resume folders paused at the last position", isOn: $resume)
             }
             Section("Review shortcuts") {
                 ForEach(ReviewKey.allCases, id: \.self) { action in
-                    LabeledContent(action.rawValue) {
+                    LabeledContent(action.title) {
                         ArchiveKeyRecorder(key: Binding(get: { action.key.isEmpty ? "–" : action.key }, set: { value in
                             if value == ArchiveShortcut.current || ReviewKey.allCases.contains(where: { $0 != action && $0.key == value }) {
                                 warning = true

@@ -72,6 +72,12 @@ final class Playback: ObservableObject {
     @Published private(set) var reviewFilter: ReviewStatus?
     @Published private(set) var reviewed = 0
     @Published private(set) var preparingReviews = false
+    @Published var displayReady = true
+    @Published private(set) var reviewHint: String?
+    private var hintTask: Task<Void, Never>?
+    private var checkpointTask: Task<Void, Never>?
+    private var heldDecision: URL?
+    private var progress = ReviewProgress()
     private var reviewTask: Task<Void, Never>?
     private var pendingResume: (file: URL, seconds: Double)?
     private var sessionFolder: URL?
@@ -87,13 +93,20 @@ final class Playback: ObservableObject {
     func refreshVisibleFiles() {
         let total = countedRevision == queue?.revision ? visible.totalVideoCount : nil
         visible = VisibleMedia(files: queue?.files ?? [], query: searchTerm, knownTotal: total,
-                               includes: reviewFilter == nil && allowed == nil ? nil : { self.matchesFilters($0) })
+                               includes: !reviewing && reviewFilter == nil && allowed == nil ? nil : { self.matchesFilters($0) })
         if countedRevision != queue?.revision { recountReviews() }
         countedRevision = queue?.revision
     }
 
     func matchesFilters(_ url: URL) -> Bool {
         if let allowed, !allowed.contains(url) { return false }
+        if reviewing {
+            if MediaQueue.isAudio(url) { return false }
+            if showingSkipped {
+                guard let id = reviews.cachedID(for: url) else { return false }
+                return progress.skipped.contains(id)
+            }
+        }
         guard let reviewFilter else { return true }
         return !MediaQueue.isAudio(url) && reviews.status(for: url) == reviewFilter
     }
@@ -116,7 +129,11 @@ final class Playback: ObservableObject {
         return !MediaQueue.isAudio(file)
     }
 
-    var canTrash: Bool { filterProgress == nil && visiblePosition != nil && activeFile != nil && openError == nil }
+    var canTrash: Bool {
+        guard browser.preview == nil, !browser.loading, filterProgress == nil,
+              visiblePosition != nil, activeFile != nil, openError == nil else { return false }
+        return !reviewing || canSkipReview
+    }
     var canArchive: Bool { canTrash && activeFile.map { !MediaQueue.isAudio($0) } == true }
 
     private var queueID = UUID()
@@ -141,60 +158,377 @@ final class Playback: ObservableObject {
 
     func inspectCurrent() async { await engine.inspectCurrent() }
 
-    func open(_ urls: [URL], expandSingle: Bool = true) {
-        quickReview.cancel()
+    private var queueWatch: FolderWatch?
+    private var previewWatch: FolderWatch?
+    // Opening one file expands to siblings of the same kind. A folder includes both.
+    private var siblingAudioOnly: Bool?
+    @Published private(set) var browser = FolderBrowser() {
+        didSet {
+            guard browser.revision != oldValue.revision else { return }
+            watchBrowser()
+        }
+    }
+
+    private func watchBrowser() {
+        previewWatch = nil
+        if let listing = browser.preview {
+            let root = listing.root
+            let options = listing.options
+            previewWatch = FolderWatch(root: root, recursive: options.recursive) { [weak self] in
+                await self?.refreshFolder(root, options: options, preview: true)
+            }
+        } else {
+            watchQueue()
+        }
+    }
+
+    private func watchQueue() {
+        queueWatch = nil
+        guard let root = sessionFolder else { return }
+        var options = activeOptions
+        options.showFolders = FolderOptions.current.showFolders
+        if !options.recursive { options.showArchive = FolderOptions.current.showArchive }
+        let scope = options
+        queueWatch = FolderWatch(root: root, recursive: scope.recursive) { [weak self] in
+            await self?.refreshFolder(root, options: scope, preview: false)
+        }
+    }
+
+    // Reads are serialized by each watch. A navigation, sort or local move cancels
+    // that watch, so an older snapshot cannot undo a newer selection or file move.
+    private func refreshFolder(_ root: URL, options: FolderOptions, preview: Bool) async {
+        while !Task.isCancelled {
+            if !preview && (filterProgress != nil || preparingReviews) {
+                try? await Task.sleep(for: .milliseconds(150))
+                continue
+            }
+            let order = fileSort
+            let audioOnly = preview ? browser.preview?.audioOnly : siblingAudioOnly
+            let selected = preview ? nil : activeFile
+            let identity = selected == nil ? nil : selectedIdentity
+            let previous = preview ? browser.preview?.media?.files ?? [] : queue?.files ?? []
+            let criteria = filter
+            let trackIDs = !preview && reviewing
+            let filteredIDs = trackIDs && !criteria.isEmpty ? reviews.cachedIdentities : nil
+            let work = Task.detached(priority: .utility) {
+                let listing = try FolderListing.read(root, options: options, order: order, audioOnly: audioOnly)
+                let files = listing.media?.files ?? []
+                let changed = files != previous
+                // Directory notifications do not include a changed path. Revalidate
+                // identity off the main actor even when the filenames are identical.
+                let ids = trackIDs ? ReviewStore.scanIdentities(files) : nil
+                var renamed: URL?
+                var additions = Set<URL>()
+                if changed, !preview {
+                    let old = Set(previous)
+                    let added = files.filter { !old.contains($0) }
+                    if let selected, let identity, !files.contains(selected) || (try? MediaSelection(selected)) != identity {
+                        // Only follow an unambiguous rename of the same file within its directory.
+                        for file in added {
+                            try Task.checkCancellation()
+                            if (try? MediaIdentity(file)) == identity.file, (try? MediaSelection(file)) == identity {
+                                if renamed != nil { renamed = nil; break }
+                                renamed = file
+                            }
+                        }
+                    }
+                    if !criteria.isEmpty && !trackIDs {
+                        additions = await criteria.select(from: added) { _ in } ?? []
+                    }
+                }
+                // A new file can replace a filtered video without changing the listing.
+                // Recheck only new identities, off the main actor.
+                if let filteredIDs, let ids {
+                    let candidates = files.filter { ids[$0] != filteredIDs[$0] }
+                    if !candidates.isEmpty {
+                        additions = await criteria.select(from: candidates) { _ in } ?? []
+                    }
+                }
+                return (listing, changed, renamed, additions, ids)
+            }
+            let result = await withTaskCancellationHandler {
+                try? await work.value
+            } onCancel: { work.cancel() }
+            guard !Task.isCancelled, let (listing, changed, renamed, additions, ids) = result else { return }
+            if order != fileSort { continue }
+            if !preview && (trackIDs != reviewing || selected != activeFile || criteria != filter || filterProgress != nil || preparingReviews) {
+                continue
+            }
+            if preview || (browser.preview == nil && browser.root == root) {
+                if let focusedFolder, !listing.folders.contains(focusedFolder) { self.focusedFolder = nil }
+                if browser.folders != listing.folders || browser.skipped != listing.skipped || (preview && changed) {
+                    browser.updateContents(listing)
+                }
+            }
+            if !preview {
+                let updates = ids.map { reviews.updateIdentities($0) } ?? []
+                let replaced = renamed == nil && selected.map { updates.contains($0) && ids?[$0] != nil } == true
+                if changed || !updates.isEmpty {
+                    if allowed != nil { allowed?.subtract(updates) }
+                    reconcileQueue(listing, renamed: renamed, additions: additions, replaced: replaced)
+                }
+            }
+            return
+        }
+    }
+
+    private func reconcileQueue(_ listing: FolderListing, renamed: URL?, additions: Set<URL>, replaced: Bool) {
+        guard let previous = queue else { return }
+        let current = activeFile
+        sortTask?.cancel()
+        sortTask = nil
+        guard var updated = listing.media else {
+            quickReview.cancel()
+            engine.close()
+            selectedIdentity = nil
+            queue = nil
+            noMoreMatches = false
+            queueWatch = nil
+            if browser.preview == nil {
+                browser.updateContents(listing, detachedQuery: fileQuery)
+                watchBrowser()
+            }
+            return
+        }
+        let retained = (renamed ?? current).flatMap { updated.files.firstIndex(of: $0) }
+        let index = retained ?? min(previous.index, updated.files.count - 1)
+        _ = updated.move(index - updated.index)
+        if let allowed { self.allowed = allowed.intersection(updated.files).union(additions) }
+        queue = updated
+        if reviewPassEnded { return }
+        if replaced, let current, visiblePosition != nil {
+            pendingResume = (current, 0)
+            activate(current)
+            hint("The original was replaced. Check this video before rating.")
+        } else if let renamed {
+            browser.updateSelection(in: sessionFolder, file: renamed)
+            engine.followRename(to: renamed)
+        } else if retained == nil || replaced {
+            // External deletion should never unexpectedly start another video.
+            let next = visiblePosition != nil ? updated.current : neighbor(1) ?? neighbor(-1)
+            if let next {
+                pendingResume = (next, 0)
+                activate(next)
+            } else { endSelection() }
+        }
+    }
+
+    private var activeOptions = FolderOptions()
+    var sidebarOffset: CGFloat = 0
+    var focusedFolder: URL?
+    var markedFolder: URL? {
+        if let focusedFolder, browser.folders.contains(focusedFolder) { return focusedFolder }
+        return browser.highlighted
+    }
+    var canShowPlayingFolder: Bool { (activeFile != nil || reviewing) && sessionFolder != nil }
+    func showPlayingFolder() { browse(sessionFolder, direction: .playing) }
+    var hasSidebar: Bool { queue != nil || browser.root != nil }
+    var sidebarQuery: String {
+        get { browser.preview == nil ? fileQuery : browser.query }
+        set {
+            if browser.preview != nil { browser.query = newValue }
+            else if newValue.isEmpty { clearSearch() }
+            else { fileQuery = newValue }
+        }
+    }
+
+    private func rememberFolder() {
+        guard UserDefaults.standard.object(forKey: "sidebarRemember") as? Bool ?? true else {
+            browser.forgetPositions()
+            return
+        }
+        let selected = browser.preview == nil ? activeFile : browser.restored.file
+        browser.remember(.init(offset: sidebarOffset, file: selected))
+    }
+
+    func forgetFolderPositions() { browser.forgetPositions() }
+
+    // Browsing never changes the active player or the queue behind the arrow keys.
+    func browse(_ folder: URL?, direction: FolderBrowser.Direction = .visit) {
+        guard let folder, folder.isFileURL else { return }
+        let options = direction == .playing ? activeOptions : FolderOptions.current
+        let order = fileSort
         openTask?.cancel()
+        browser.loading = true
         openTask = Task {
+            defer { if !Task.isCancelled { browser.loading = false } }
             do {
-                saveSession()
-                let root = expandSingle && urls.count == 1 ? urls[0].standardizedFileURL : nil
-                let folder = root.flatMap { $0.hasDirectoryPath ? $0 : $0.deletingLastPathComponent() }
-                let session = UserDefaults.standard.bool(forKey: "resumeFolder") && root?.hasDirectoryPath == true
-                    ? folder.flatMap { reviews.session(for: $0) } : nil
-                let order = session.flatMap { MediaQueue.SortOrder(rawValue: $0.sort) } ?? fileSort
-                let work = Task.detached(priority: .userInitiated) { try MediaQueue.open(urls, order: order, expandSingle: expandSingle) }
-                let selection = try await withTaskCancellationHandler {
+                let work = Task.detached(priority: .userInitiated) {
+                    try FolderListing.read(folder.standardizedFileURL, options: options, order: order)
+                }
+                let listing = try await withTaskCancellationHandler {
                     try await work.value
                 } onCancel: { work.cancel() }
                 try Task.checkCancellation()
+                rememberFolder()
+                let sameScope = options.recursive == activeOptions.recursive &&
+                    options.includesArchiveFiles == activeOptions.includesArchiveFiles &&
+                    (!options.recursive || options.archive == activeOptions.archive)
+                let linked = queue != nil && listing.root == sessionFolder &&
+                    (direction == .playing || sameScope)
+                browser.display(listing, direction: direction, linked: linked)
+                sidebarOffset = browser.restored.offset
+                guard direction != .refresh, direction != .playing, !linked,
+                      UserDefaults.standard.bool(forKey: "sidebarAutoplay"),
+                      let media = listing.media else { return }
+                let saved = browser.restored.file.flatMap { media.files.contains($0) ? $0 : nil }
+                chooseSidebarFile(saved ?? media.current)
+            } catch {
+                if !Task.isCancelled { openError = error.localizedDescription }
+            }
+        }
+    }
+
+    func chooseSidebarFile(_ url: URL) {
+        guard let listing = browser.preview else { select(url); return }
+        guard var media = listing.media, let index = media.files.firstIndex(of: url),
+              media.move(index - media.index) else { return }
+        open([listing.root], expandSingle: true, picked: (listing, media))
+    }
+
+    func open(_ urls: [URL], expandSingle: Bool = true) {
+        open(urls, expandSingle: expandSingle, picked: nil)
+    }
+
+    private enum ReviewRequest {
+        case start(ReviewStatus?, Bool)
+        case resume(ReviewSession)
+    }
+
+    private func open(_ urls: [URL], expandSingle: Bool, picked: (FolderListing, MediaQueue)?, request: ReviewRequest? = nil) {
+        quickReview.cancel()
+        openTask?.cancel()
+        browser.loading = false
+        openTask = Task {
+            do {
+                let root = expandSingle && urls.count == 1 ? urls[0].standardizedFileURL : nil
+                let folder = root.flatMap { $0.hasDirectoryPath ? $0 : $0.deletingLastPathComponent() }
+                var session: ReviewSession?
+                var scope = FolderOptions.current
+                var initialStatus: ReviewStatus?
+                switch request {
+                case let .start(status, recursive):
+                    scope.recursive = recursive
+                    initialStatus = status
+                case let .resume(saved): session = saved
+                case nil:
+                    if picked == nil, UserDefaults.standard.bool(forKey: "resumeFolder"),
+                       root?.hasDirectoryPath == true, let folder {
+                        if let saved = reviews.session(for: folder), saved.scope == nil || saved.reviewEnabled == true {
+                            session = saved
+                        }
+                    }
+                }
+                checkpointTask?.cancel()
+                saveSession()
+                if let saved = session, saved.reviewEnabled == true {
+                    scope.recursive = saved.recursive ?? scope.recursive
+                    scope.showArchive = saved.includeArchive ?? scope.showArchive
+                }
+                let options = scope
+                let order = session.flatMap { MediaQueue.SortOrder(rawValue: $0.sort) } ?? fileSort
+                let listing: FolderListing?
+                let selection: MediaQueue
+                if let picked {
+                    (listing, selection) = picked
+                } else {
+                    let work = Task.detached(priority: .userInitiated) { () throws -> (FolderListing?, MediaQueue?) in
+                        if let folder, let root {
+                            if root.hasDirectoryPath {
+                                let contents = try FolderListing.read(folder, options: options, order: order)
+                                return (contents, contents.media)
+                            }
+                            // Preserve single-file opening even without access to the parent directory.
+                            if let contents = try? FolderListing.read(folder, options: options, order: order),
+                               let media = contents.media {
+                                let siblings = media.files.filter { MediaQueue.isAudio($0) == MediaQueue.isAudio(root) }
+                                if let index = siblings.firstIndex(of: root) {
+                                    return (contents, MediaQueue(files: siblings, index: index))
+                                }
+                            }
+                        }
+                        try Task.checkCancellation()
+                        return (nil, try MediaQueue.open(urls, order: order, expandSingle: expandSingle))
+                    }
+                    let result = try await withTaskCancellationHandler {
+                        try await work.value
+                    } onCancel: { work.cancel() }
+                    try Task.checkCancellation()
+                    listing = result.0
+                    guard let media = result.1 else {
+                        if request != nil { hint("No videos in this folder.") }
+                        if let listing {
+                            rememberFolder()
+                            browser.display(listing, direction: .visit, linked: false)
+                            sidebarOffset = browser.restored.offset
+                        }
+                        return
+                    }
+                    selection = media
+                }
                 reviewTask?.cancel()
                 preparingReviews = false
-                if let enabled = session?.reviewEnabled { reviewing = enabled }
-                if reviewing || session != nil {
-                    await reviews.prepare(selection.files)
-                    try Task.checkCancellation()
+                let wantsReview = request != nil || (session?.reviewEnabled ?? (reviewing && queue == nil))
+                let hasVideo = selection.files.contains { !MediaQueue.isAudio($0) }
+                if wantsReview && !hasVideo && request != nil {
+                    hint("No videos in this folder.")
+                    return
                 }
+                if wantsReview || session != nil {
+                    let files = selection.files
+                    let scan = Task.detached(priority: .userInitiated) { ReviewStore.scanIdentities(files) }
+                    let ids = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+                    try Task.checkCancellation()
+                    reviews.updateIdentities(ids)
+                }
+                reviewing = wantsReview && hasVideo
+                progress = ReviewProgress()
+                heldDecision = nil
+                if reviewing, let session { progress.restore(session) }
                 cancelFilter()
                 filter = SmartFilter()
                 allowed = nil
+                if picked == nil && request == nil { browser = FolderBrowser() }
+                let query = request != nil && browser.preview == nil ? fileQuery : browser.query
+                activeOptions = listing?.options ?? options
                 sessionFolder = folder
+                siblingAudioOnly = listing?.audioOnly ?? root.flatMap { $0.hasDirectoryPath ? nil : MediaQueue.isAudio($0) }
+                browser.link(to: folder, folders: listing?.folders ?? [], skipped: listing?.skipped ?? 0)
                 pendingResume = nil
                 sortTask?.cancel()
                 queueID = UUID()
                 noMoreMatches = false
-                reviewFilter = reviewing ? session?.reviewFilter : nil
-                fileQuery = session?.search ?? ""
+                reviewFilter = reviewing ? session?.reviewFilter ?? initialStatus : nil
+                fileQuery = session?.search ?? query
                 if session != nil { fileSort = order }
                 queue = selection
                 if order != fileSort { scheduleSort() }
                 if let session {
                     UserDefaults.standard.set(session.sidebarVisible, forKey: "sidebarPinned")
                     if let data = session.smartFilters, let saved = try? JSONDecoder().decode(SmartFilter.self, from: data), !saved.isEmpty {
-                        endSelection()
+                        engine.close()
+                        noMoreMatches = true
                         applyFilter(saved, resume: session)
-                    } else if let file = reviews.restoredFile(session, in: selection.files), visibleFiles.contains(file) {
-                        pendingResume = (file, session.position)
-                        activate(file)
-                    } else if let file = visibleFiles.first {
-                        pendingResume = (file, 0)
-                        activate(file)
-                    } else { endSelection() }
+                    } else { restoreSelection(session, files: selection.files) }
+                } else if reviewing && visiblePosition == nil {
+                    if let first = visibleFiles.first { activate(first) } else { endSelection() }
                 } else { loadCurrent() }
             } catch {
                 guard !Task.isCancelled else { return }
                 openError = error.localizedDescription
             }
         }
+    }
+
+    private func restoreSelection(_ saved: ReviewSession, files: [URL]) {
+        if saved.finished == true && reviewing { endSelection(); return }
+        let restored = reviews.restoredFile(saved, in: files)
+        guard let file = restored.flatMap({ visibleFiles.contains($0) ? $0 : nil }) ?? visibleFiles.first else {
+            endSelection()
+            return
+        }
+        pendingResume = (file, file == restored ? saved.position : 0)
+        activate(file)
     }
 
     private func neighbor(_ direction: Int) -> URL? {
@@ -211,9 +545,11 @@ final class Playback: ObservableObject {
     func canMove(_ direction: Int) -> Bool { neighbor(direction) != nil }
 
     func setFileSort(_ order: MediaQueue.SortOrder) {
-        guard fileSort != order, queue != nil else { return }
+        guard fileSort != order, hasSidebar else { return }
         fileSort = order
+        watchQueue()
         scheduleSort()
+        if browser.preview != nil { browse(browser.root, direction: .refresh) }
     }
 
     private func scheduleSort() {
@@ -242,8 +578,9 @@ final class Playback: ObservableObject {
     }
 
     private func activate(_ url: URL) {
-        guard var selection = queue, let index = selection.files.firstIndex(of: url),
+        guard var selection = queue, let index = (reviewing ? progress.indices[url] : nil) ?? selection.files.firstIndex(of: url),
               selection.move(index - selection.index) else { return }
+        progress.ended = false
         noMoreMatches = false
         queue = selection
         loadCurrent()
@@ -267,10 +604,14 @@ final class Playback: ObservableObject {
     private func loadCurrent() {
         quickReview.cancel()
         guard let url = activeFile else { engine.close(); return }
+        browser.updateSelection(in: sessionFolder, file: url)
+        heldDecision = nil
         selectedIdentity = try? MediaSelection(url)
         let resume = pendingResume?.file == url ? pendingResume?.seconds : nil
         pendingResume = nil
         engine.open(url, resume: resume)
+        if reviewing && reviewSamples && resume == nil { quickReview.startSamples(self) }
+        checkpointReview()
     }
 
     func archiveCurrent() {
@@ -293,7 +634,7 @@ final class Playback: ObservableObject {
             guard let selectedIdentity else { throw MediaMove.MoveError.changed }
             let move = try perform(selection.current, selectedIdentity)
             let destination = move.isTrash ? "Trash" : move.folder.lastPathComponent
-            registerUndo(title: move.isTrash ? "Undo Move to Trash" : "Undo Archive",
+            registerUndo(title: (move.isTrash ? "Undo Move to Trash" : "Undo Archive") + " · " + move.source.lastPathComponent,
                          message: "\(move.source.lastPathComponent) → \(destination)") {
                 [id = queueID, index = selection.index] playback in
                 try move.restore()
@@ -306,6 +647,7 @@ final class Playback: ObservableObject {
             return
         }
         openTask?.cancel()
+        browser.loading = false
         let next = neighbor(1) ?? neighbor(-1)
         let hasFiles = selection.removeCurrent()
         if let next, hasFiles, let index = selection.files.firstIndex(of: next) {
@@ -317,11 +659,17 @@ final class Playback: ObservableObject {
             engine.close()
             queue = hasFiles ? selection : nil
             noMoreMatches = hasFiles || !searchTerm.isEmpty
+            if reviewing { progress.ended = true }
         }
+        if queue == nil { queueWatch = nil } else { watchQueue() }
         if sortTask != nil { scheduleSort() }
+        if queue == nil || browser.preview != nil || FolderOptions.current.showArchive {
+            browse(browser.root, direction: .refresh)
+        }
     }
 
     private func restore(_ url: URL, at index: Int) {
+        watchQueue()
         let matches = MediaQueue.matches(url, query: searchTerm) && matchesFilters(url)
         if var selection = queue {
             selection.restore(url, at: index, select: matches)
@@ -329,7 +677,9 @@ final class Playback: ObservableObject {
         } else {
             queue = MediaQueue(files: [url], index: 0)
         }
+        if browser.preview != nil || FolderOptions.current.showArchive { browse(browser.root, direction: .refresh) }
         if matches {
+            progress.ended = false
             noMoreMatches = false
             loadCurrent()
         }
@@ -372,10 +722,19 @@ final class Playback: ObservableObject {
 
     func close() {
         saveSession()
+        checkpointTask?.cancel()
+        hintTask?.cancel()
+        reviewHint = nil
+        reviewing = false
+        reviewFilter = nil
+        progress = ReviewProgress()
+        heldDecision = nil
         cancelFilter()
         allowed = nil
         filter = SmartFilter()
         sessionFolder = nil
+        browser = FolderBrowser()
+        sidebarOffset = 0
         reviewTask?.cancel()
         preparingReviews = false
         pendingResume = nil
@@ -397,73 +756,275 @@ final class Playback: ObservableObject {
 }
 
 extension Playback {
-    func saveSession() {
-        guard UserDefaults.standard.bool(forKey: "resumeFolder"), let folder = sessionFolder,
-              let file = activeFile, phase == .ready else { return }
-        let seconds = player.currentTime().seconds
-        reviews.save(ReviewSession(file: file, position: seconds.isFinite ? seconds : 0, sort: fileSort.rawValue,
-                                   search: fileQuery, reviewFilter: reviewFilter, smartFilters: try? JSONEncoder().encode(currentFilter),
-                                   sidebarVisible: UserDefaults.standard.bool(forKey: "sidebarPinned"), reviewEnabled: reviewing), for: folder)
+    var reviewSamples: Bool { progress.samples }
+    var reviewPassEnded: Bool { reviewing && progress.ended }
+    var reviewFolderName: String { sessionFolder?.lastPathComponent ?? "Selected files" }
+    var reviewRecursive: Bool { activeOptions.recursive }
+    var showingSkipped: Bool { progress.showingSkipped }
+    var skippedCount: Int { progress.skipped.count }
+    var newVideoCount: Int { progress.newCount }
+    func reviewCount(_ status: ReviewStatus) -> Int { progress.totals[status] ?? 0 }
+    var reviewEndTitle: String {
+        if !searchTerm.isEmpty || !filter.isEmpty { return visibleFiles.isEmpty ? "No videos match these filters" : "Filtered pass finished" }
+        if showingSkipped { return "Skipped pass finished" }
+        if reviewFilter == .again { return "Review Again pass finished" }
+        if reviewFilter == .removeLater { return "Removal check finished" }
+        if reviewFilter == .keep { return "Keep pass finished" }
+        if totalVideoCount == 0 { return "No videos in this folder" }
+        return reviewed == totalVideoCount ? "First pass complete" : "Pass finished"
     }
 
-    func setReviewMode(_ enabled: Bool) {
+    private var resumeCandidate: ReviewSession? {
+        guard UserDefaults.standard.bool(forKey: "resumeFolder"),
+              let root = browser.root, let saved = reviews.session(for: root),
+              saved.scope != nil || saved.reviewEnabled == true else { return nil }
+        return saved
+    }
+    var canResumeReview: Bool { resumeCandidate != nil }
+    var resumeReviewTitle: String {
+        guard let saved = resumeCandidate else { return "Resume Last Session" }
+        if saved.finished == true { return "Review Summary" }
+        if let n = saved.remaining { return "Resume Review · " + n.formatted() + " left" }
+        return "Resume Last Session"
+    }
+
+    private func checkpointReview() {
+        checkpointTask?.cancel()
+        guard reviewing, UserDefaults.standard.bool(forKey: "resumeFolder") else { return }
+        checkpointTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            self?.saveSession()
+        }
+    }
+
+    func saveSession(ending: Bool = false) {
+        guard UserDefaults.standard.bool(forKey: "resumeFolder"), let folder = sessionFolder,
+              !preparingReviews, let file = activeFile ?? queue?.current else { return }
+        if !reviewing {
+            guard phase == .ready, reviews.session(for: folder)?.scope == nil else { return }
+        }
+        let seconds = phase == .ready ? player.currentTime().seconds : 0
+        var saved = ReviewSession(file: file, position: seconds.isFinite ? max(0, seconds) : 0, sort: fileSort.rawValue,
+                                  search: fileQuery, reviewFilter: reviewFilter, smartFilters: try? JSONEncoder().encode(currentFilter),
+                                  sidebarVisible: UserDefaults.standard.bool(forKey: "sidebarPinned"), reviewEnabled: reviewing && !ending)
+        if reviewing {
+            saved.scope = showingSkipped ? "skipped" : reviewFilter?.rawValue ?? "all"
+            saved.recursive = activeOptions.recursive
+            saved.includeArchive = activeOptions.showArchive
+            saved.finished = reviewPassEnded
+            saved.samples = reviewSamples
+            saved.skippedIDs = progress.skipped
+            saved.passIDs = progress.visited
+            saved.remaining = reviewCount(.unreviewed)
+            saved.lastRatedID = progress.lastRatedID
+            saved.knownIDs = reviews.currentIDs
+        }
+        reviews.save(saved, for: folder)
+    }
+
+    func resumeReview() {
+        guard let root = browser.root, var saved = resumeCandidate else { return }
+        saved.reviewEnabled = true
+        open([root], expandSingle: true, picked: nil, request: .resume(saved))
+    }
+
+    func startReview(_ status: ReviewStatus? = nil, recursive: Bool? = nil) {
+        if let root = browser.root, browser.preview != nil || (recursive != nil && recursive != activeOptions.recursive) {
+            open([root], expandSingle: true, picked: nil, request: .start(status, recursive ?? FolderOptions.current.recursive))
+            return
+        }
+        if reviewing, !preparingReviews {
+            setReviewFilter(status)
+            return
+        }
         reviewTask?.cancel()
-        reviewing = enabled
-        preparingReviews = false
-        setReviewFilter(nil)
-        guard enabled, let files = queue?.files else { return }
+        progress = ReviewProgress()
+        reviewing = true
+        reviewFilter = status
+        guard let files = queue?.files else { return }
+        guard totalVideoCount > 0 else {
+            reviewing = false
+            reviewFilter = nil
+            hint("No videos in this folder.")
+            return
+        }
         preparingReviews = true
         reviewTask = Task { [weak self] in
             await self?.reviews.prepare(files)
             guard !Task.isCancelled, let self else { return }
             self.preparingReviews = false
             self.recountReviews()
-            self.refreshVisibleFiles()
+            self.setReviewFilter(status)
         }
+    }
+
+    func setReviewMode(_ enabled: Bool) {
+        if enabled { startReview() } else { endReview() }
+    }
+
+    func endReview() {
+        checkpointTask?.cancel()
+        saveSession(ending: true)
+        reviewTask?.cancel()
+        quickReview.cancel()
+        preparingReviews = false
+        reviewing = false
+        progress = ReviewProgress()
+        reviewFilter = nil
+        reviewed = 0
+        refreshVisibleFiles()
+        if noMoreMatches, let first = visibleFiles.first {
+            pendingResume = (first, 0)
+            activate(first)
+        }
+    }
+
+    func setReviewSamples(_ enabled: Bool) {
+        guard reviewing, reviewSamples != enabled else { return }
+        objectWillChange.send()
+        progress.samples = enabled
+        quickReview.cancel()
+        if enabled && !reviewPassEnded && browser.preview == nil { quickReview.startSamples(self) }
+        checkpointReview()
     }
 
     private func recountReviews() {
-        reviewed = reviewing ? queue?.files.count { !MediaQueue.isAudio($0) && reviews.status(for: $0) != .unreviewed } ?? 0 : 0
+        guard reviewing else { reviewed = 0; return }
+        progress.rebuild(queue?.files ?? [], store: reviews)
+        reviewed = totalVideoCount - reviewCount(.unreviewed)
     }
 
     func setReviewFilter(_ value: ReviewStatus?) {
+        beginPass(value, skippedOnly: false)
+    }
+
+    func showSkipped() { beginPass(nil, skippedOnly: true) }
+
+    private func beginPass(_ value: ReviewStatus?, skippedOnly: Bool) {
         quickReview.cancel()
+        heldDecision = nil
+        progress.beginPass(skippedOnly: skippedOnly)
         reviewFilter = value
         refreshVisibleFiles()
-        if queue != nil, visiblePosition == nil || noMoreMatches {
+        guard queue != nil else { return }
+        if visiblePosition == nil || noMoreMatches {
             if let first = visibleFiles.first { activate(first) }
             else { endSelection() }
+        } else if reviewSamples && browser.preview == nil {
+            quickReview.startSamples(self)
         }
+        checkpointReview()
     }
 
     private func endSelection() {
         quickReview.cancel()
         engine.close()
         noMoreMatches = true
+        if reviewing { progress.ended = true; checkpointReview() }
+    }
+
+    var canSkipReview: Bool {
+        guard reviewing, !preparingReviews, !browser.loading, browser.preview == nil,
+              !reviewPassEnded, filterProgress == nil, openError == nil, let file = activeFile,
+              !MediaQueue.isAudio(file) else { return false }
+        if case .failed = phase { return true }
+        return phase == .cancelled || (phase == .ready && displayReady && player.currentItem?.status == .readyToPlay)
+    }
+    var canRate: Bool {
+        canSkipReview && phase == .ready && reviews.storageError == nil &&
+        (visiblePosition != nil || activeFile == heldDecision)
+    }
+
+    private func hint(_ text: String) {
+        hintTask?.cancel()
+        reviewHint = text
+        hintTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            self?.reviewHint = nil
+        }
+    }
+
+    private func checkedReviewTarget(skip: Bool = false) -> (URL, String, MediaSelection)? {
+        guard skip ? canSkipReview : canRate, let file = activeFile else {
+            if browser.preview != nil { hint("Return to the review folder to rate a video.") }
+            else if reviews.storageError != nil { hint("Reviews are read-only.") }
+            else if reviewPassEnded { hint("Select a group to continue reviewing.") }
+            else if phase != .ready || !displayReady || preparingReviews { hint("Wait for the video to be ready.") }
+            else { hint("Select a video in this review.") }
+            return nil
+        }
+        guard let selectedIdentity, (try? MediaSelection(file)) == selectedIdentity,
+              let id = reviews.cachedID(for: file), ReviewStore.identity(for: file) == id else {
+            hint("The file changed. Select it again before rating.")
+            return nil
+        }
+        reviewHint = nil
+        return (file, id, selectedIdentity)
+    }
+
+    private func advanceReview(after file: URL) {
+        guard let queue else { return }
+        let next = visible.next(after: queue.index) { candidate in
+            guard candidate != file, let id = self.reviews.cachedID(for: candidate),
+                  !self.progress.visited.contains(id) else { return false }
+            if self.showingSkipped { return self.progress.skipped.contains(id) }
+            // All Videos deliberately includes existing ratings. The status
+            // filters already restrict the visible list for narrower passes.
+            return !self.progress.skipped.contains(id)
+        }
+        if let next { activate(next) }
+        else { endSelection() }
+    }
+
+    func skipReview() {
+        guard let (file, id, _) = checkedReviewTarget(skip: true) else { return }
+        quickReview.cancel()
+        progress.skipped.insert(id)
+        progress.visited.insert(id)
+        hint("Skipped · " + file.lastPathComponent)
+        advanceReview(after: file)
+        checkpointReview()
     }
 
     func rate(_ status: ReviewStatus) {
-        guard reviewing, !preparingReviews, canArchive, let file = activeFile,
-              let id = try? MediaSelection(file), id == selectedIdentity else { return }
+        guard let (file, id, identity) = checkedReviewTarget() else { return }
         let old = reviews.status(for: file)
-        guard old != status else { return }
-        guard reviews.setStatus(status, for: file) else { return }
-        registerUndo(isReview: true, title: "Undo Review", message: "\(file.lastPathComponent) · \(status.rawValue)") {
-            [session = queueID] playback in
-            guard try MediaSelection(file) == id else { throw MediaMove.MoveError.changed }
-            guard playback.reviews.setStatus(old, for: file) else { throw CocoaError(.fileWriteUnknown) }
-            playback.recountReviews()
-            playback.refreshVisibleFiles()
-            if session == playback.queueID, playback.visibleFiles.contains(file) { playback.activate(file) }
-        }
-        recountReviews()
-        if reviewFilter != nil { refreshVisibleFiles() }
-        if visiblePosition == nil || UserDefaults.standard.bool(forKey: "reviewAdvance") {
-            if let next = neighbor(1) { activate(next) }
-            else if visiblePosition == nil {
-                if let first = visibleFiles.first { activate(first) } else { endSelection() }
+        let wasSkipped = progress.skipped.contains(id)
+        if old == status && status == .unreviewed { return }
+        quickReview.stop()
+        if old != status {
+            guard reviews.setStatus(status, for: file, expectedID: id) else { return }
+            registerUndo(isReview: true, title: "Undo " + status.rawValue + " · " + file.lastPathComponent,
+                         message: file.lastPathComponent + " · " + status.rawValue) { [session = queueID] playback in
+                guard let target = playback.reviews.resolve(id, preferred: file, in: playback.queue?.files ?? []),
+                      (try? MediaSelection(target)) == identity else { throw MediaMove.MoveError.changed }
+                guard playback.reviews.setStatus(old, for: target, expectedID: id) else { throw CocoaError(.fileWriteUnknown) }
+                if wasSkipped { playback.progress.skipped.insert(id) }
+                playback.progress.visited.remove(id)
+                playback.recountReviews()
+                playback.refreshVisibleFiles()
+                if session == playback.queueID, playback.visibleFiles.contains(target) {
+                    playback.pendingResume = (target, 0)
+                    playback.activate(target)
+                }
+                playback.checkpointReview()
             }
         }
+        let count = progress.record(id, from: old, to: status)
+        reviewed = totalVideoCount - reviewCount(.unreviewed)
+        if count > 1 { refreshVisibleFiles() }
+        else if let index = queue?.index {
+            visible.updateVideo(file, index: index, included: matchesFilters(file) && MediaQueue.matches(file, query: searchTerm))
+        }
+        if status == .unreviewed {
+            progress.visited.remove(id)
+            heldDecision = file
+        } else {
+            progress.visited.insert(id)
+            if UserDefaults.standard.bool(forKey: "reviewAdvance") { advanceReview(after: file) }
+            else { heldDecision = file }
+        }
+        checkpointReview()
     }
 
     func clearRatings() {
@@ -530,11 +1091,7 @@ extension Playback {
             self.reviewFilter = value.rating
             self.refreshVisibleFiles()
             if let resume {
-                let restored = self.reviews.restoredFile(resume, in: files)
-                if let file = restored.flatMap({ self.visibleFiles.contains($0) ? $0 : nil }) ?? self.visibleFiles.first {
-                    self.pendingResume = (file, file == restored ? resume.position : 0)
-                    self.activate(file)
-                } else { self.endSelection() }
+                self.restoreSelection(resume, files: files)
             } else { self.setReviewFilter(value.rating) }
         }
     }

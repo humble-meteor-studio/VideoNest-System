@@ -137,10 +137,10 @@ struct MediaQueue {
 // Keep the list and the indexes in the underlying queue together. Moving the
 // selection does not invalidate either one.
 struct VisibleMedia {
-    let files: [URL]
-    let videoCount: Int
+    private(set) var files: [URL]
+    private(set) var videoCount: Int
     let totalVideoCount: Int
-    private let indexes: [Int]?
+    private var indexes: [Int]?
 
     init(files: [URL], query: String, knownTotal: Int? = nil, includes: ((URL) -> Bool)? = nil) {
         totalVideoCount = knownTotal ?? files.count { !MediaQueue.isAudio($0) }
@@ -172,6 +172,27 @@ struct VisibleMedia {
         let i = insertionPoint(index)
         guard files.indices.contains(i), (indexes?[i] ?? i) == index else { return nil }
         return i + 1
+    }
+
+    // A single decision only changes one row, even in a very large filtered list.
+    mutating func updateVideo(_ url: URL, index: Int, included: Bool) {
+        guard indexes != nil else { return }
+        let i = insertionPoint(index)
+        let present = files.indices.contains(i) && indexes?[i] == index
+        if present && !included {
+            indexes?.remove(at: i)
+            files.remove(at: i)
+            videoCount -= 1
+        } else if !present && included {
+            indexes?.insert(index, at: i)
+            files.insert(url, at: i)
+            videoCount += 1
+        }
+    }
+
+    func next(after index: Int, matching eligible: (URL) -> Bool) -> URL? {
+        let split = insertionPoint(index + 1)
+        return files[split...].first(where: eligible) ?? files[..<split].first(where: eligible)
     }
 
     func neighbor(of index: Int, direction: Int) -> URL? {

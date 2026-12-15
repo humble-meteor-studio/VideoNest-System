@@ -13,7 +13,7 @@ final class PlaybackCoordinator: ObservableObject {
     var onError: ((String) -> Void)?
     var shouldAutoplay: () -> Bool = { true }
     private var currentURL: URL?
-    private var pendingResume: (file: URL, seconds: Double)?
+    private var pendingResume: (file: URL, seconds: Double, rate: Float)?
     private var hasVideo: Bool { phase == .ready && currentURL.map { !MediaQueue.isAudio($0) } == true }
 
     enum Phase: Equatable {
@@ -304,13 +304,29 @@ final class PlaybackCoordinator: ObservableObject {
         }
     }
 
+    func followRename(to url: URL) {
+        // An already prepared item owns its open asset. Keep its exact position,
+        // tracks and playback rate. Pending jobs, however, still use the old path.
+        if phase == .ready, !preparing, let sourceStamp, CacheStamp(url) == sourceStamp {
+            currentURL = url
+            mediaProbe?.cancel()
+            mediaProbe = nil
+        } else {
+            let position = player.currentTime().seconds
+            let resume = phase == .ready && position.isFinite ? position : pendingResume?.seconds
+            let rate = phase == .ready ? (requestedRate ?? player.rate) : pendingResume?.rate ?? 0
+            open(url, resume: resume)
+            pendingResume?.rate = rate
+        }
+    }
+
     func open(_ url: URL, resume: Double? = nil) {
         stop()
         resetFileState()
         currentURL = url
         sourceStamp = CacheStamp(url)
         policy = PlaybackPolicy()
-        pendingResume = resume.map { (url, $0) }
+        pendingResume = resume.map { (url, $0, 0) }
         subtitles.open(url)
         phase = .loading
         loadTask = Task {
@@ -585,7 +601,7 @@ final class PlaybackCoordinator: ObservableObject {
                 let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
                 Task { @MainActor in
                     guard let self, let item else { return }
-                    self.handleFailure(item, originalURL: originalURL, source: source, error: error ?? item.error)
+                    self.handleFailure(item, source: source, error: error ?? item.error)
                 }
             }
         if source == .original {
@@ -627,11 +643,13 @@ final class PlaybackCoordinator: ObservableObject {
                     self.phase = .ready
                     if let handoff {
                         if handoff.rate != 0 { self.player.playImmediately(atRate: handoff.rate) }
-                    } else if resume == nil && self.shouldAutoplay() && !UserDefaults.standard.bool(forKey: PlayerPreferences.startPaused) {
+                    } else if let resume {
+                        if resume.rate != 0 { self.player.playImmediately(atRate: resume.rate) }
+                    } else if self.shouldAutoplay() && !UserDefaults.standard.bool(forKey: PlayerPreferences.startPaused) {
                         self.player.play()
                     }
                 case .failed:
-                    self.handleFailure(item, originalURL: originalURL, source: source, error: item.error)
+                    self.handleFailure(item, source: source, error: item.error)
                 default: break
                 }
             }
@@ -663,8 +681,8 @@ final class PlaybackCoordinator: ObservableObject {
         }
     }
 
-    private func handleFailure(_ item: AVPlayerItem, originalURL: URL, source: ItemSource, error: Error?) {
-        guard player.currentItem === item, sourceUnchanged(originalURL) else { return }
+    private func handleFailure(_ item: AVPlayerItem, source: ItemSource, error: Error?) {
+        guard player.currentItem === item, let currentURL, sourceUnchanged(currentURL) else { return }
         if preparing, source != .original {
             // A prefix that the system cannot display must not cancel the full copy.
             clearPlayer()
@@ -685,6 +703,6 @@ final class PlaybackCoordinator: ObservableObject {
         mediaProbe = nil
         mediaInfo = nil
         phase = .loading
-        loadTask = Task { await tryRepackaging(originalURL, handoff: handoff) }
+        loadTask = Task { await tryRepackaging(currentURL, handoff: handoff) }
     }
 }

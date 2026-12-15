@@ -1,6 +1,6 @@
 # VideoNest System
 
-**2.1.0 · Build 11** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
+**2.2.0 · Build 16** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
 
 Review a folder of local videos on your Mac. Move between clips with the arrow keys, step through a paused shot and compare possible duplicates. Quick Review plays short samples from different points in a video. Ratings, folder sessions and the optional index stay on the Mac.
 
@@ -16,7 +16,9 @@ Open a movie or folder from File. Try a copy first. **Archive and Move to Trash 
 
 | Action | Default shortcut |
 | --- | --- |
-| Previous or next file | ↑ or ↓ |
+| Previous or next file in the playing queue | ↑ or ↓ |
+| Go up one folder or open the selected folder | ⌘↑ or ⌘↓ |
+| Back or forward through visited folders | ⌘[ or ⌘] |
 | Play or pause | Space |
 | Jump while playing | ← or → |
 | Step one frame while paused | ← or → |
@@ -28,6 +30,35 @@ Open a movie or folder from File. Try a copy first. **Archive and Move to Trash 
 
 For the most predictable playback use H.264 and AAC in MP4. The app uses macOS playback first. A limited FFmpeg helper handles selected Xvid and DivX AVI files with B pictures and VP8 video with one visible picture per frame in WebM or MKV. The player also supports selected MKV files with H.264 and FLAC. HEVC (H.265) requires direct macOS playback, such as a compatible MP4 or MOV. Compatibility playback cannot open HEVC in MKV. Other compatible tracks can be read through a local virtual movie or repackaged into a temporary file. Check [format support](FORMATS.md) before relying on an archive of older files.
 
+### Browse folders
+
+Move the pointer to the left edge. Click a folder to browse it, the up arrow to go up one level or the folder name to jump to an ancestor. The sidebar lists immediate subfolders above the files. The sidebar updates file and folder names, counts and search results automatically when you add, remove or rename items in Finder. If you remove the playing video, the next matching file opens paused, or the previous one if you were at the end. A folder can be opened even when it contains only other folders.
+
+Browsing leaves the current playback queue intact until you select a file. While browsing another folder, click the current filename below the list to return to the playing queue. Archive and Move to Trash are disabled while browsing a separate list.
+
+In **Settings → Sidebar**, choose whether to show subfolders, include the archive folder, include videos from deeper levels, remember the last position in up to 64 folders for this session, or start a file on entering a folder. Hidden entries, packages and symbolic links are skipped by the browser. The optional library index is separate.
+
+### Review videos
+
+Open the sidebar and choose **Start Review**. Choose **Review All Videos** to revisit the full list, **Continue Unreviewed** to focus on unrated videos or **Review Again** to revisit that rating. Turn on **Include subfolders** to expand the selection. Audio-only files are excluded.
+
+Click a decision in the sidebar or use its shortcut. You can change the keys in **Settings → Review**. The sidebar shows your assigned keys.
+
+| Default | Decision | Effect |
+| --- | --- | --- |
+| K | Keep | Mark the video for keeping. |
+| R | Review Again | Set it aside for another look. |
+| X | Remove Later | Flag it for a later decision. The file stays in place. |
+| S | Skip | Set it aside for this pass without changing its rating. |
+| U | Clear Rating | Return the video to Unreviewed. |
+| ⌘Z | Undo | Reverse the latest undoable action. |
+
+**Ratings never move or delete files.** Archive and Move to Trash remain separate file actions. Wait for the first picture before rating. Turn off **Advance after rating** to stay on the same video. **Play samples** plays excerpts and pauses for your decision. Videos below the configured minimum duration play in full. You can also use Quick Review independently outside Review Mode.
+
+Choose a group during review or from the summary to revisit its videos. **Skipped** lets you return to deferred videos. A completed first pass can still have videos marked Review Again or Remove Later.
+
+Ratings stay on this Mac. To save review progress between visits, enable **Settings → Review → Resume folders paused at the last position**. Open the folder to resume an active review paused. After **End Review**, use **Start Review** to reopen a saved session or summary. Opening a specific video always takes priority. You can clear history and ratings separately.
+
 ## Build and test
 
 Use an Apple silicon Mac with macOS 27 or newer, Swift 6 and the macOS 27 SDK or newer. From a fresh checkout or the extracted source directory, run the following.
@@ -35,16 +66,28 @@ Use an Apple silicon Mac with macOS 27 or newer, Swift 6 and the macOS 27 SDK or
 ```sh
 ./Tests/run.sh
 ./build.sh
-./Tests/Audit.sh "outputs/VideoNest System 2.1.0.app"
+./Tests/Audit.sh "outputs/VideoNest System 2.2.0.app"
 ```
 
 The default build creates the release configuration. Its [decoder inventory](Decoder/release.txt) is checked during the build and audit. The optional developer profile has a separate inventory. Its results do not describe the release download.
 
 The build compiles a limited FFmpeg helper from the included source archive without downloads. Swift Package Manager compiles the executable, then the script adds the icon, notices and license and applies a local signature. It stops if the destination exists. To use a different destination, pass an unused path ending in .app to build.sh and audit that same path. The Swift source for the icon is included in Brand.
 
-Run `./Tests/run.sh` to check bounded file-cache hints, local file boundaries, subtitle handling, media headers, MPEG timing policy, Matroska audio grouping, display geometry, AVI sample layout and invalid packets. The audit checks the app inventory, platform, signature, library paths, document roles and bundled notices. For a playback check, use a copy of a known local MP4, seek forward and back, pause, step and switch files. See [installation](INSTALLATION.md) for a clean-machine test.
+Run `./Tests/run.sh` to check bounded file-cache hints, local file boundaries, subtitle handling, media headers, MPEG timing policy, Matroska audio grouping, display geometry, AVI sample layout and invalid packets. The audit checks the app inventory, platform, signature, library paths, document roles and bundled notices. For the folder navigation and playback continuity checks, run `./Tests/FolderNavigation.sh /path/to/sample.mp4` with a local clip at least four seconds long. For a playback check, use a copy of a known local MP4, seek forward and back, pause, step and switch files. See [installation](INSTALLATION.md) for a clean-machine test.
 
 For a repeatable, muted playback test, pass local constant-frame-rate test clips with sound and more than three seconds of material to `./Tests/PlaybackProfiles.sh`. The test uses the player to seek to 78% and back to 12%, checks decoded pictures and verifies both step directions at one second. For HEVC clips the test also checks that the original file is the playback source. Use a graphical macOS session with access to the system decoders. See [decoder build and test instructions](Decoder/README.md).
+
+### Review regression tests
+
+Use a local MP4 test clip lasting 4 to 12 seconds. The workflow and sample checks use temporary copies and isolated review storage.
+
+```sh
+./Tests/ReviewWorkflow.sh /path/to/sample.mp4
+./Tests/ReviewSamples.sh /path/to/sample.mp4
+./Tests/ReviewStorage.sh --benchmark
+```
+
+The optional benchmark uses 10,000 temporary empty files to measure identity scanning. It also measures in-memory rating and list changes separately from video decoding and rendering.
 
 ### Skip regression tests
 

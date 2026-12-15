@@ -22,8 +22,8 @@ fi
 cmp Resources/AppIcon.icns "$root/Brand/AppIcon.icns"
 cmp Resources/Licenses/VideoNest-GPL.txt "$root/LICENSE"
 [[ "$(plutil -extract CFBundleIdentifier raw Info.plist)" == app.humblemeteor.videonest.system ]]
-[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 2.1.0 ]]
-[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 11 ]]
+[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 2.2.0 ]]
+[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 16 ]]
 [[ "$(plutil -extract CFBundleDisplayName raw Info.plist)" == "VideoNest System" ]]
 cmp Resources/Licenses/Notices.md "$root/THIRD_PARTY_NOTICES.md"
 for i in 0 1; do

@@ -4,12 +4,11 @@
 import SwiftUI
 
 struct ThumbnailList: View {
-    private static let width: CGFloat = 202
+    private static let width: CGFloat = 236
     private static let inset: CGFloat = 8
     static var floatingWidth: CGFloat { width + inset * 2 }
 
     @ObservedObject var playback: Playback
-    let queue: MediaQueue
     let onInteraction: (Bool) -> Void
     let loadsImages: Bool
     let focusRequest: Int
@@ -17,6 +16,66 @@ struct ThumbnailList: View {
     @FocusState private var searchFocused: Bool
     @State private var showsFilters = false
     @State private var showsSort = false
+    @State private var showsPath = false
+    @State private var showsReview = false
+    @State private var compactReview = false
+    @FocusState private var folderFocus: URL?
+    @State private var position = ScrollPosition(idType: URL.self)
+    @AppStorage("sidebarShowFolders") private var showFolders = true
+    @AppStorage("sidebarShowArchive") private var showArchive = false
+    @AppStorage("sidebarRecursive") private var recursive = false
+    @AppStorage("sidebarRemember") private var remember = true
+    @AppStorage(PlayerPreferences.archiveFolder) private var archiveName = PlayerPreferences.defaultArchiveFolder
+
+    private var options: FolderOptions {
+        FolderOptions(showFolders: showFolders, showArchive: showArchive, recursive: recursive,
+                      archive: MediaArchive.folderName(archiveName) ?? PlayerPreferences.defaultArchiveFolder)
+    }
+
+    private var browsing: Bool { playback.browser.preview != nil }
+
+    private func visit(_ folder: URL?, _ direction: FolderBrowser.Direction = .visit) {
+        searchFocused = false
+        showsPath = false
+        playback.browse(folder, direction: direction)
+    }
+
+    private func navigation(_ root: URL) -> some View {
+        let browser = playback.browser
+        return HStack(spacing: 5) {
+            Button { visit(browser.back.last, .back) } label: {
+                Label("Back", systemImage: "chevron.left").frame(width: 20, height: 24)
+            }.disabled(browser.back.isEmpty).opacity(browser.back.isEmpty ? 0.35 : 1).help("Back (⌘[)")
+            Button { visit(browser.forward.last, .forward) } label: {
+                Label("Forward", systemImage: "chevron.right").frame(width: 20, height: 24)
+            }.disabled(browser.forward.isEmpty).opacity(browser.forward.isEmpty ? 0.35 : 1).help("Forward (⌘])")
+            Button { visit(browser.parent) } label: {
+                Label("Enclosing Folder", systemImage: "arrow.up").frame(width: 20, height: 24)
+            }.disabled(browser.parent == nil).opacity(browser.parent == nil ? 0.35 : 1).help("Enclosing Folder (⌘↑)")
+            Button { showsPath.toggle() } label: {
+                HStack(spacing: 4) {
+                    Text(root.lastPathComponent).fontWeight(.semibold)
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                    if browser.loading { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "chevron.down").font(.caption) }
+                }.contentShape(Rectangle())
+            }
+            .help(root.path)
+            .popover(isPresented: $showsPath, arrowEdge: .trailing) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(root.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    ForEach(browser.ancestors, id: \.self) { ancestor in
+                        Button { visit(ancestor) } label: {
+                            Label(ancestor.lastPathComponent, systemImage: "folder")
+                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain).help(ancestor.path)
+                    }
+                }.labelStyle(.titleAndIcon).frame(width: 220).padding(12)
+            }
+        }
+        .buttonStyle(.borderless).labelStyle(.iconOnly)
+        .padding(.horizontal, 10).padding(.top, 8)
+    }
 
     var body: some View {
         panel
@@ -26,18 +85,22 @@ struct ThumbnailList: View {
     }
 
     private var panel: some View {
-        let files = playback.visibleFiles
+        let browser = playback.browser
+        let files = browsing ? browser.matches.files : playback.visibleFiles
         let count = files.count
-        let unit = playback.visibleAudioCount == 0 ? "video" : playback.visibleVideoCount == 0 ? "audio file" : "file"
-        let total = queue.files.count
+        let videos = browsing ? browser.matches.videoCount : playback.visibleVideoCount
+        let unit = videos == count ? "video" : videos == 0 ? "audio file" : "file"
+        let total = browsing ? browser.preview?.media?.files.count ?? 0
+            : playback.reviewing ? playback.totalVideoCount : playback.queue?.files.count ?? 0
         let caption = count == total ? count.formatted() : "\(count.formatted()) of \(total.formatted())"
         return VStack(spacing: 0) {
+            if let root = browser.root { navigation(root) }
             HStack(spacing: 6) {
-                TextField("Search filenames", text: $playback.fileQuery)
+                TextField("Search filenames", text: $playback.sidebarQuery)
                     .textFieldStyle(.roundedBorder)
                     .overlay(alignment: .trailing) {
-                        if !playback.fileQuery.isEmpty {
-                            Button(action: playback.clearSearch) {
+                        if !playback.sidebarQuery.isEmpty {
+                            Button { playback.sidebarQuery = "" } label: {
                                 Image(systemName: "xmark.circle.fill")
                             }.buttonStyle(.plain).padding(.trailing, 4).help("Clear Search")
                                 .accessibilityLabel("Clear Search")
@@ -49,15 +112,17 @@ struct ThumbnailList: View {
                     }
                     .onSubmit { searchFocused = false }
                     .onExitCommand { searchFocused = false }
-                Button { showsFilters.toggle() } label: {
-                    Image(systemName: playback.filter.isEmpty && playback.reviewFilter == nil
-                          ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                }
-                .buttonStyle(.borderless).help("Smart Filters").accessibilityLabel("Smart Filters")
-                .popover(isPresented: $showsFilters, arrowEdge: .trailing) {
-                    SmartFilterView(initial: playback.currentFilter) { value in
-                        showsFilters = false
-                        playback.applyFilter(value)
+                if !browsing {
+                    Button { showsFilters.toggle() } label: {
+                        Image(systemName: playback.filter.isEmpty && playback.reviewFilter == nil
+                              ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    }
+                    .buttonStyle(.borderless).help("Smart Filters").accessibilityLabel("Smart Filters")
+                    .popover(isPresented: $showsFilters, arrowEdge: .trailing) {
+                        SmartFilterView(initial: playback.currentFilter) { value in
+                            showsFilters = false
+                            playback.applyFilter(value)
+                        }
                     }
                 }
                 Button { showsSort.toggle() } label: {
@@ -82,77 +147,168 @@ struct ThumbnailList: View {
             }
             .padding(8)
             HStack {
+                if showFolders, browser.root != nil {
+                    Text("\(browser.folders.count) folder\(browser.folders.count == 1 ? "" : "s") ·")
+                }
                 Text("\(caption) \(unit)\(total == 1 ? "" : "s")")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .help("\(playback.visibleVideoCount) video · \(playback.visibleAudioCount) audio")
+                    .help("\(videos) video · \(count - videos) audio")
+                if browser.skipped > 0 {
+                    Image(systemName: "exclamationmark.triangle")
+                        .help("\(browser.skipped) subfolders could not be read.")
+                }
                 Spacer()
                 Button { pinned.toggle() } label: {
                     Image(systemName: pinned ? "pin.fill" : "pin")
                 }.buttonStyle(.borderless).help(pinned ? "Unpin Sidebar" : "Pin Sidebar")
                     .accessibilityLabel(pinned ? "Unpin Sidebar" : "Pin Sidebar")
             }
+                .font(.caption).foregroundStyle(.white.opacity(0.78)).lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 4)
-            if let progress = playback.filterProgress {
+            if !browsing, let progress = playback.filterProgress {
                 HStack {
                     ProgressView(value: progress)
                     Button("Cancel", action: playback.cancelFilter)
                 }.padding(.horizontal, 10)
             }
-            if playback.reviewing { ReviewSummary(playback: playback) }
+            if playback.reviewing || videos > 0 || !browser.folders.isEmpty || browser.matches.totalVideoCount > 0 || (!browsing && playback.totalVideoCount > 0) {
+                SidebarReview(playback: playback, presenting: $showsReview, compact: compactReview) {
+                    searchFocused = false
+                    folderFocus = nil
+                }
+            }
             thumbnails(files)
+            if browsing, playback.reviewing, playback.queue != nil {
+                Divider()
+                Button {
+                    searchFocused = false
+                    playback.showPlayingFolder()
+                } label: {
+                    HStack {
+                        Image(systemName: "arrow.uturn.backward")
+                        VStack(alignment: .leading) {
+                            Text("Return to Review").fontWeight(.medium)
+                            Text(playback.reviewFolderName).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }.font(.caption).padding(9).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            } else if browsing, playback.canShowPlayingFolder, let file = playback.activeFile {
+                Divider()
+                Button { searchFocused = false; playback.showPlayingFolder() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.circle")
+                        Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                    .font(.caption)
+                    .padding(10).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Return to Current File")
+                .accessibilityLabel("Return to " + file.lastPathComponent)
+            }
         }
         .frame(width: Self.width)
-        .onChange(of: searchFocused || showsSort || showsFilters) { _, active in onInteraction(active) }
+        .foregroundStyle(.white)
+        .onGeometryChange(for: Bool.self) { $0.size.height < 452 } action: { compactReview = $0 }
+        .onChange(of: searchFocused || showsSort || showsFilters || showsPath || showsReview) { _, active in onInteraction(active) }
+        .onChange(of: options) { visit(playback.browser.root, .refresh) }
+        .onChange(of: remember) { if !remember { playback.forgetFolderPositions() } }
+        .onChange(of: folderFocus) { playback.focusedFolder = folderFocus }
         .onChange(of: loadsImages) { _, visible in
             if !visible {
                 searchFocused = false
                 showsSort = false
+                showsFilters = false
+                showsPath = false
+                showsReview = false
+                folderFocus = nil
             }
         }
     }
 
     private func thumbnails(_ files: [URL]) -> some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    if files.isEmpty {
-                        Text("No matching files").font(.callout).foregroundStyle(.secondary).padding(6)
+        let browser = playback.browser
+        return ScrollView {
+            LazyVStack(spacing: 4) {
+                ForEach(browser.folders, id: \.self) { folder in
+                    let marked = (folderFocus ?? browser.highlighted) == folder
+                    Button { visit(folder) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder.fill").foregroundStyle(Color(red: 0.37, green: 0.77, blue: 1))
+                            Text(folder.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(8)
+                        .background(marked ? Color.accentColor.opacity(0.24) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
                     }
-                    ForEach(files, id: \.self) { url in
-                        let selected = playback.activeFile == url
-                        Button { playback.select(url) } label: {
-                            ThumbnailRow(url: url, loadsImage: loadsImages)
-                                .overlay(alignment: .bottomLeading) {
-                                    if playback.reviewing, !MediaQueue.isAudio(url) {
-                                        let rating = playback.reviews.status(for: url)
-                                        if rating != .unreviewed {
-                                            Image(systemName: rating.symbol).foregroundStyle(.white)
-                                                .padding(3).background(.black.opacity(0.7), in: Circle()).help(rating.rawValue)
-                                        }
+                    .buttonStyle(.plain)
+                    .focusable()
+                    .focused($folderFocus, equals: folder)
+                    .accessibilityAddTraits(marked ? .isSelected : [])
+                    .help(folder.path)
+                    .id(folder)
+                }
+                if !browser.folders.isEmpty && !files.isEmpty { Divider().padding(.vertical, 3) }
+                if files.isEmpty && (browsing || !playback.reviewPassEnded) {
+                    Text(playback.sidebarQuery.isEmpty && browsing ? "No media in this folder" : "No matching files")
+                        .font(.callout).foregroundStyle(.secondary).padding(6)
+                }
+                ForEach(files, id: \.self) { url in
+                    let selected = (browsing ? browser.restored.file : playback.activeFile) == url
+                    Button { playback.chooseSidebarFile(url) } label: {
+                        ThumbnailRow(url: url, loadsImage: loadsImages)
+                            .id(!browsing && playback.reviewing ? playback.reviews.cachedID(for: url) : nil)
+                            .overlay(alignment: .bottomLeading) {
+                                if !browsing && playback.reviewing, !MediaQueue.isAudio(url) {
+                                    let rating = playback.reviews.status(for: url)
+                                    if rating != .unreviewed {
+                                        Image(systemName: rating.symbol).foregroundStyle(rating.tint)
+                                            .padding(3).background(.black.opacity(0.7), in: Circle()).help(rating.rawValue)
                                     }
                                 }
-                                .padding(6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(selected ? Color.accentColor.opacity(0.20) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 7))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .id(url)
+                            }
+                            .padding(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(selected ? Color.accentColor.opacity(0.20) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 7))
+                            .contentShape(Rectangle())
                     }
-                }.padding(7)
-            }
-            .accessibilityLabel("Files")
-            .onChange(of: queue.current, initial: true) { _, selected in
-                reader.scrollTo(selected)
-            }
-            .onChange(of: files) { _, visible in
-                if let target = visible.contains(queue.current) ? queue.current : visible.first {
-                    reader.scrollTo(target)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .id(url)
                 }
+            }.scrollTargetLayout().padding(7)
+        }
+        .accessibilityLabel("Files and folders")
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            max(0, geometry.contentOffset.y)
+        } action: { _, offset in
+            playback.sidebarOffset = offset
+        }
+        .onChange(of: browser.revision, initial: true) {
+            folderFocus = nil
+            if let folder = browser.highlighted { position.scrollTo(id: folder) }
+            else if browser.restored.offset > 0 { position.scrollTo(y: browser.restored.offset) }
+            else if !browsing, let current = playback.activeFile, files.first != current {
+                position.scrollTo(id: current)
+            } else { position.scrollTo(edge: .top) }
+        }
+        .onChange(of: playback.activeFile) {
+            if !browsing, let file = playback.activeFile {
+                if files.first == file && browser.restored.offset == 0 { position.scrollTo(edge: .top) }
+                else { position.scrollTo(id: file) }
             }
+        }
+        .onChange(of: playback.sidebarQuery) { position.scrollTo(edge: .top) }
+        .onChange(of: playback.fileSort) {
+            if !browsing, let file = playback.activeFile { position.scrollTo(id: file) }
         }
     }
 }

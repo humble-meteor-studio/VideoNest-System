@@ -1,15 +1,17 @@
-# VideoNest System 2.1.0
+# VideoNest System 2.2.0
 
-Build 11 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
+Build 16 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
 
-## What’s new since 2.0.0
+## What’s new since 2.1.0
 
-- Play more indexed Xvid and DivX AVI files, including MPEG-4 Part 2 with packed or reordered pictures and MP3 or 16-bit PCM audio.
-- Play selected VP8 WebM and MKV files with Opus, Vorbis or no audio. The decoder accepts visible pictures only. VP9 with Opus uses macOS.
-- Play H.264 MKV files with fixed-block FLAC audio. Select a compatible audio track when the first track is unavailable. Use **Review Without Audio** for supported pictures with incompatible sound.
-- Jump back faster in MPEG-1 and MPEG-2 files, including MPG, MPEG and VOB. The player can recover once if the playback clock advances without a new picture.
-- Repeated arrow presses update a single destination. Large local files can benefit from reading ahead after a jump. Pause to step through individual frames.
-- Check **File Inspector** for the active playback path. The player can retry a recognized playback failure with a compatible alternative.
+- Browse subfolders from the sidebar. Go up one level with ⌘↑ and use ⌘[ or ⌘] to move through recently visited folders. Your current video keeps playing while you browse.
+- The sidebar follows additions, removals and renames in Finder. Search and folder counts update with the list.
+- Choose **Start Review** to review all videos, continue with unrated videos or revisit **Review Again**. Include subfolders when you want to cover a larger archive.
+- Use the sidebar or press **K** for Keep, **R** for Review Again, **X** for Remove Later, **S** to skip or **U** to clear a rating. Use **⌘Z** to undo. Adjust the shortcuts in **Settings → Review**.
+- Turn on **Play samples** to see excerpts and pause for a decision. Revisit skipped videos and rating groups from the summary.
+- To return to a review later, enable **Resume folders paused at the last position** in **Settings → Review**. Ratings and saved sessions stay on your Mac.
+
+**Remove Later is a rating.** Archive and Move to Trash are separate actions that move original files.
 
 ## Before updating
 
@@ -17,7 +19,7 @@ Keep **Allow Compatibility Playback** enabled for the extended formats. VideoNes
 
 WMV and ASF support depends on the tracks inside. The release excludes Windows Media Video 1–3, WMA, DivX 3 and a separate VP9 decoder. HEVC requires direct macOS playback. HEVC in MKV, DTS, Dolby TrueHD and Atmos passthrough remain unsupported. See [format support](FORMATS.md).
 
-The app is locally signed and has not been notarized by Apple. Read the [installation guide](INSTALLATION.md) before first launch. The version is part of the filename. After testing 2.1.0, you can remove the older app from Applications.
+The app is locally signed and has not been notarized by Apple. Read the [installation guide](INSTALLATION.md) before first launch. The version is part of the filename. After testing 2.2.0, you can remove the older app from Applications.
 
 ## Source and verification
 
