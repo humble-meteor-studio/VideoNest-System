@@ -36,8 +36,8 @@ fi
 cmp Resources/AppIcon.icns "$root/Brand/AppIcon.icns"
 cmp Resources/Licenses/VideoNest-GPL.txt "$root/LICENSE"
 [[ "$(plutil -extract CFBundleIdentifier raw Info.plist)" == "$identity" ]]
-[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 3.0.0 ]]
-[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 20 ]]
+[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 3.1.0 ]]
+[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 22 ]]
 [[ "$(plutil -extract CFBundleDisplayName raw Info.plist)" == "VideoNest System" ]]
 cmp Resources/Licenses/Notices.md "$root/THIRD_PARTY_NOTICES.md"
 cmp Resources/Sphere.metal "$root/Sources/Nest360/Sphere.metal"

@@ -65,7 +65,6 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "VideoNest System"
-        window.minSize = NSSize(width: 440, height: 300)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.collectionBehavior = .fullScreenPrimary
@@ -112,6 +111,12 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                 self.window.toggleFullScreen(nil)
                 return nil
             case .scrollWheel:
+                if let direct = self.playback.engine.hevc, direct.zoom > 1, event.hasPreciseScrollingDeltas,
+                   !self.isSidebarEvent(event) {
+                    direct.pan.x += event.scrollingDeltaX
+                    direct.pan.y -= event.scrollingDeltaY
+                    return nil
+                }
                 return !self.playback.cameraActive && self.playback.hasVideo && !self.isSidebarEvent(event) && self.playerView.pan(with: event) ? nil : event
             case .keyDown:
                 if self.editingText { return event }
@@ -120,13 +125,10 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                 return event
             }
         }
-        let content = NSHostingView(rootView: PlayerView(playback: playback, playerView: playerView,
-                                                        fullScreenFooter: fullScreenFooter,
-                                                        chooseFiles: { [weak self] in self?.chooseFiles() },
-                                                        rotateVideo: { [weak self] in self?.rotateVideo(by: $0) }))
-        content.addTrackingArea(NSTrackingArea(rect: .zero,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: content))
-        window.contentView = content
+        PlayerView(playback: playback, playerView: playerView, fullScreenFooter: fullScreenFooter,
+                   chooseFiles: { [weak self] in self?.chooseFiles() },
+                   rotateVideo: { [weak self] in self?.rotateVideo(by: $0) })
+            .install(in: window)
         window.center()
         installMenu()
         selectionObservation = playback.objectWillChange.receive(on: RunLoop.main).map { [weak self] _ in self?.playback.activeFile }.removeDuplicates().sink { [weak self] file in
@@ -177,7 +179,8 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let point = playerView.convert(event.locationInWindow, from: nil)
         let bounds = playerView.bounds
         let distanceFromBottom = playerView.isFlipped ? bounds.maxY - point.y : point.y - bounds.minY
-        return bounds.contains(point) && distanceFromBottom < fullScreenFooter.overlayHeight
+        let controls = playback.engine.hevc == nil ? fullScreenFooter.overlayHeight : 116
+        return bounds.contains(point) && distanceFromBottom < controls
     }
 
     private func isSidebarEvent(_ event: NSEvent) -> Bool {
@@ -402,15 +405,21 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     @objc private func archive() { playback.archiveCurrent() }
     @objc private func trash() { playback.trashCurrent() }
     @objc private func undoTrash() { playback.undoTrash() }
-    @objc private func zoomIn() { if let camera = playback.camera { camera.zoom(0.8) } else { setZoom(playerView.magnification * 1.25) } }
-    @objc private func zoomOut() { if let camera = playback.camera { camera.zoom(1.25) } else { setZoom(playerView.magnification / 1.25) } }
+    @objc private func zoomIn() { if let camera = playback.camera { camera.zoom(0.8) } else { setZoom(magnification * 1.25) } }
+    @objc private func zoomOut() { if let camera = playback.camera { camera.zoom(1.25) } else { setZoom(magnification / 1.25) } }
     @objc private func resetZoom() { if let camera = playback.camera { camera.reset() } else { setZoom(1) } }
     @objc private func rotateClockwise() { rotateVideo(by: 1) }
     @objc private func rotateCounterclockwise() { rotateVideo(by: -1) }
-    @objc private func mirrorVideo() { if playback.hasVideo { playerView.toggleMirror() } }
+    @objc private func mirrorVideo() {
+        guard playback.hasVideo else { return }
+        playerView.toggleMirror()
+        playback.engine.hevc?.orientation = playerView.pictureOrientation
+    }
 
     private func rotateVideo(by turn: Int) {
-        if playback.hasVideo { playerView.rotate(by: turn) }
+        guard playback.hasVideo else { return }
+        playerView.rotate(by: turn)
+        playback.engine.hevc?.orientation = playerView.pictureOrientation
     }
 
     @objc private func copyPicture() { exportPicture(save: false) }
@@ -462,15 +471,19 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     @objc private func pinch(_ gesture: NSMagnificationGestureRecognizer) {
         guard gesture.state == .began || gesture.state == .changed else { return }
-        let zoom = playerView.magnification * (1 + gesture.magnification)
+        let zoom = magnification * (1 + gesture.magnification)
         gesture.magnification = 0
         guard playback.hasVideo else { return }
+        if playback.engine.hevc != nil { setZoom(zoom); return }
         playerView.setMagnification(min(64, max(1, zoom)), centeredAt: gesture.location(in: playerView))
         playerView.updateVideoOrientation()
     }
 
+    private var magnification: CGFloat { playback.engine.hevc?.zoom ?? playerView.magnification }
+
     private func setZoom(_ zoom: CGFloat) {
         guard playback.hasVideo else { return }
+        if let direct = playback.engine.hevc { direct.zoom = min(64, max(1, zoom)); return }
         playerView.magnification = min(64, max(1, zoom))
         playerView.updateVideoOrientation()
     }
@@ -533,8 +546,8 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         case #selector(togglePlaying): return playback.phase == .ready
         case #selector(stepBackward): return playback.canStepFrame(-1)
         case #selector(stepForward): return playback.canStepFrame(1)
-        case #selector(zoomIn): return playback.hasVideo && (playback.cameraActive || playerView.magnification < 64)
-        case #selector(zoomOut), #selector(resetZoom): return playback.hasVideo && (playback.cameraActive || playerView.magnification > 1)
+        case #selector(zoomIn): return playback.hasVideo && (playback.cameraActive || magnification < 64)
+        case #selector(zoomOut), #selector(resetZoom): return playback.hasVideo && (playback.cameraActive || magnification > 1)
         case #selector(rotateClockwise), #selector(rotateCounterclockwise): return playback.hasVideo && !playback.cameraActive
         case #selector(showFileInspector): return playback.activeFile != nil
         case #selector(adjustSubtitleTiming):

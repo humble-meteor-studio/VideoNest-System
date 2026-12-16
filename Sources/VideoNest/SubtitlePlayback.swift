@@ -126,8 +126,10 @@ final class SubtitlePlayback: ObservableObject {
         refresh()
     }
 
+    var externalTime: (() -> Double?)?
+
     func refresh() {
-        let time = player.currentTime().seconds - delay
+        let time = (externalTime?() ?? player.currentTime().seconds) - delay
         let currentText = cues?.text(at: time) ?? ""
         if text != currentText { text = currentText }
     }
@@ -157,6 +159,7 @@ final class SubtitlePlayback: ObservableObject {
     }
 
     func clearItem() {
+        externalTime = nil
         timeJumpObserver = nil
         legibleGroup = nil
         nativeOptions = []

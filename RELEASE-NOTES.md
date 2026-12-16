@@ -1,46 +1,29 @@
-# VideoNest System 3.0.0
+# VideoNest System 3.1.0
 
-Build 20 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
+Build 22 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
 
-## What’s new since 2.2.0
+## What’s new since 3.0.0
 
-- Open supported Insta360 ONE R originals alongside other videos. VideoNest recognizes each pair automatically and shows it once. In large camera folders, the selected recording opens while the rest of the folder is checked.
-- Drag to look around, step through frames, compare directions, bookmark a view or save it as a PNG. Guided Tour and Slow Pan let you sample a recording. Press Space to pause.
-- Rate a recording once. Archive moves the verified originals and optional preview together after confirmation. Use ⌘Z to undo. Incomplete recordings have a separate warning.
-- Keep mute and start-paused settings when switching between regular video and camera footage.
-- Skip immediately on the first keypress. The built-in VP8 decoder groups rapid repeat commands in WebM and MKV to reduce overlapping seeks.
+- Play supported HEVC (H.265) video in MKV using Apple’s hardware decoder. VideoNest reads the original file directly, without creating an MP4 copy. Keep **Settings → Allow Compatibility Playback** enabled.
+- Seek on the timeline, skip with the arrow keys while playing or step one frame at a time while paused. Use external subtitles and the existing review controls.
+- Opening a file that cannot play now keeps the window at its current size and position. You can move on to the next file without resizing the window.
 
-See [camera format limits](FORMATS.md) for verified hardware and shooting modes. Objects close to the camera may show stitching artifacts where the lenses overlap.
+## Format limits
 
-## Upgrading from 2.2.0
+The new MKV path supports a single HEVC Main or Main 10 video track (4:2:0) with mono or stereo AAC-LC or no sound. VideoNest prefers the default compatible soundtrack. If all soundtracks are unsupported and the picture check succeeds, choose **Review Without Audio** for silent playback.
 
-The first production launch copies your existing ratings and sessions into a separate 3.0 profile. Returning to 2.2.0 uses its original database. The test candidates have a separate profile. See [local data and upgrades](PRIVACY.md) before importing older Preview data.
+This path requires hardware decoding. It does not offer alternate audio selection, embedded subtitles, HDR output or Dolby Vision. Check the [format guide](FORMATS.md) for additional timing and file limits. Compatible MP4 and MOV files still use standard macOS playback.
 
-## Known limitation
+In earlier stress tests, rapid repeated skips in VP8 video occasionally reached the requested time without displaying a new picture. If the picture stops updating, pause and select a position on the timeline.
 
-In stress tests with repeated rapid skips in VP8 video, the player occasionally reached the requested time without a confirmed new frame. If the picture stops updating, pause and select a position on the timeline.
+## Updating
 
-## Existing review features
+Quit the previous version before opening 3.1.0. Versions 3.0.0 and 3.1.0 share the same local ratings, sessions and settings. See [local data and upgrades](PRIVACY.md).
 
-- Browse subfolders from the sidebar. Go up one level with ⌘↑ and use ⌘[ or ⌘] to move through recently visited folders. Your current video keeps playing while you browse.
-- The sidebar follows additions, removals and renames in Finder. Search and folder counts update with the list.
-- Choose **Start Review** to review all videos, continue with unrated videos or revisit **Review Again**. Include subfolders when you want to cover a larger archive.
-- Use the sidebar or press **K** for Keep, **R** for Review Again, **X** for Remove Later, **S** to skip or **U** to clear a rating. Use **⌘Z** to undo. Adjust the shortcuts in **Settings → Review**.
-- Turn on **Play samples** to see excerpts and pause for a decision. Revisit skipped videos and rating groups from the summary.
-- To return to a review later, enable **Resume folders paused at the last position** in **Settings → Review**. Ratings and saved sessions stay on your Mac.
-
-**Remove Later is a rating.** Archive and Move to Trash are separate actions that move original files.
-
-## Before updating
-
-Keep **Allow Compatibility Playback** enabled for the extended formats. VideoNest uses the media frameworks on your Mac and a limited FFmpeg helper. You do not need a separate player or codec pack.
-
-WMV and ASF support depends on the tracks inside. The release excludes Windows Media Video 1–3, WMA, DivX 3 and a separate VP9 decoder. HEVC requires direct macOS playback. HEVC in MKV, DTS, Dolby TrueHD and Atmos passthrough remain unsupported. See [format support](FORMATS.md).
-
-The app is locally signed and has not been notarized by Apple. Read the [installation guide](INSTALLATION.md) before first launch. The version is part of the filename. After testing 3.0.0, you can remove the older app from Applications.
+The app is locally signed and has not been notarized by Apple. Follow the [installation guide](INSTALLATION.md). No separate player or codec pack is required.
 
 ## Source and verification
 
-Compare the download with SHA256SUMS. The accompanying source ZIP contains the player, FFmpeg 8.0.4 source archive, local patches, helper, licenses, tests and instructions for rebuilding and relinking. See [third-party notices](THIRD_PARTY_NOTICES.md).
+Compare your download with SHA256SUMS. The source ZIP contains the player, FFmpeg 8.0.4 source archive, local patches, helper source, licenses, tests and instructions for rebuilding and relinking. The helper does not decode HEVC. See [third-party notices](THIRD_PARTY_NOTICES.md).
 
 Copyright © 2026 Humble Meteor Studio. The player is free software under GPL version 3 or later and comes without warranty.

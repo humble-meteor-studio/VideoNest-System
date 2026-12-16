@@ -21,17 +21,19 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     enum ItemSource: Equatable, Sendable {
-        case original, repackaged, decoded(ContainerRoute)
+        case original, repackaged, decoded(ContainerRoute), hevc
 
         var label: String {
             switch self {
             case .original: "Direct from original file"
+            case .hevc: "HEVC from MKV · Apple VideoToolbox"
             case .repackaged: "Remuxed without re-encoding"
             case .decoded(let route): "Built-in \(route.decoderName) decoder"
             }
         }
     }
 
+    @Published private(set) var hevc: HEVCPlayback?
     let player: AVPlayer
     let audioTracks: AudioTrackSelection
     private(set) lazy var subtitles = SubtitlePlayback(
@@ -131,6 +133,7 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func togglePlaying() {
+        if let hevc { hevc.toggle(); return }
         guard phase == .ready, let item = player.currentItem else { return }
         if player.timeControlStatus == .paused {
             if isAtEnd(item) {
@@ -152,12 +155,17 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func canStepFrame(_ offset: Int) -> Bool {
+        if let hevc { return hevc.canStep(offset) }
         guard phase == .ready, player.timeControlStatus == .paused, let item = player.currentItem,
               let file = currentURL, !MediaQueue.isAudio(file) else { return false }
         return offset > 0 ? item.canStepForward : item.canStepBackward
     }
 
     func stepFrame(_ offset: Int, whileHeld: (() -> Bool)? = nil) {
+        if let hevc {
+            if whileHeld?() != false { hevc.step(offset) }
+            return
+        }
         guard canStepFrame(offset), let item = player.currentItem else { return }
         if whileHeld?() != false {
             resetSkips()
@@ -181,6 +189,10 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func skip(_ seconds: Double) {
+        if let hevc {
+            if hevc.isPlaying { hevc.seek(to: hevc.currentTime + seconds) }
+            return
+        }
         guard phase == .ready, player.timeControlStatus != .paused, let item = player.currentItem else { return }
         let time = (skipTarget ?? item.currentTime()).seconds
         guard time.isFinite, seconds.isFinite, (time + seconds).isFinite else { return }
@@ -244,6 +256,7 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func captureFrame() async -> CIImage? {
+        if let image = hevc?.image { return CIImage(cvPixelBuffer: image) }
         guard hasVideo, let item = player.currentItem else { return nil }
         guard !Task.isCancelled else { return nil }
         let current = item.currentTime()
@@ -295,6 +308,8 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     private func clearPlayer() {
+        hevc?.close()
+        hevc = nil
         appliedDelayMS = 0
         itemSource = nil
         audioTracks.clearItem()
@@ -334,9 +349,9 @@ final class PlaybackCoordinator: ObservableObject {
             mediaProbe?.cancel()
             mediaProbe = nil
         } else {
-            let position = player.currentTime().seconds
+            let position = hevc?.currentTime ?? player.currentTime().seconds
             let resume = phase == .ready && position.isFinite ? position : pendingResume?.seconds
-            let rate = phase == .ready ? (requestedRate ?? player.rate) : pendingResume?.rate ?? 0
+            let rate = phase == .ready ? (hevc.map { $0.isPlaying ? 1 : 0 } ?? requestedRate ?? player.rate) : pendingResume?.rate ?? 0
             open(url, resume: resume)
             pendingResume?.rate = rate
         }
@@ -434,6 +449,13 @@ final class PlaybackCoordinator: ObservableObject {
                     let usedDecoder = localMovie?.decoderRoute != nil
                     localMovie?.close()
                     localMovie = nil
+                    if route == .matroska, case SystemRemux.UnsupportedTrack.hevc = error {
+                        let direct = try await HEVCPlayback.prepare(url, stamp: stamp, videoOnly: videoOnly,
+                                                                    delayMS: policy.delayMS)
+                        guard !Task.isCancelled, sourceUnchanged(url) else { direct.close(); return }
+                        playHEVC(direct, videoOnly: videoOnly, handoff: handoff)
+                        return
+                    }
                     // A decoder failure is terminal. Only layouts supported by
                     // the sequential writer may proceed to a temporary copy.
                     if usedDecoder || route.permitsDecoder(after: error) { throw error }
@@ -492,6 +514,33 @@ final class PlaybackCoordinator: ObservableObject {
         }
     }
 
+    private func playHEVC(_ direct: HEVCPlayback, videoOnly: Bool, handoff: Handoff?) {
+        let resume = pendingResume
+        pendingResume = nil
+        direct.volume = player.volume
+        direct.muted = player.isMuted
+        direct.onFailure = { [weak self, weak direct] error in
+            guard let self, let direct, hevc === direct else { return }
+            clearPlayer()
+            if case SystemRemux.UnsupportedTrack.audio = error { canReviewWithoutAudio = true }
+            phase = .failed((error as? LocalizedError)?.errorDescription ?? PlaybackError.unsupported.localizedDescription)
+        }
+        subtitles.externalTime = { [weak direct] in direct?.currentTime }
+        direct.onFrame = { [weak self] in self?.subtitles.refresh() }
+        hevc = direct
+        itemSource = .hevc
+        routeReason = ItemSource.hevc.label
+        preparing = false
+        reviewingWithoutAudio = videoOnly
+        appliedDelayMS = direct.hasAudio ? policy.delayMS : 0
+        if let time = handoff?.time.seconds ?? resume?.seconds, time > 0, time < direct.duration {
+            direct.seek(to: time)
+        }
+        phase = .ready
+        let autoplay = shouldAutoplay() && !UserDefaults.standard.bool(forKey: PlayerPreferences.startPaused)
+        if (handoff?.rate ?? resume?.rate).map({ $0 != 0 }) ?? autoplay { direct.toggle() }
+    }
+
     /// Never offer silent review for an audio error alone. Verify an actual
     /// picture first, without starting playback or generating a complete copy.
     private func checkSilentPicture(_ url: URL, asf: Bool) async -> Bool {
@@ -509,7 +558,14 @@ final class PlaybackCoordinator: ObservableObject {
                 prefix = copy
                 movie = nil
             } else {
-                let input = try await LocalMovie.open(url, stamp: sourceStamp, route: .matroska, videoOnly: true)
+                let input: LocalMovie
+                do {
+                    input = try await LocalMovie.open(url, stamp: sourceStamp, route: .matroska, videoOnly: true)
+                } catch SystemRemux.UnsupportedTrack.hevc {
+                    let direct = try await HEVCPlayback.prepare(url, stamp: sourceStamp, videoOnly: true)
+                    direct.close()
+                    return !Task.isCancelled
+                }
                 asset = try await SystemPlaybackEngine.validate(input.asset, audioOnly: false)
                 prefix = nil
                 movie = input

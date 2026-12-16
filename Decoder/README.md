@@ -97,7 +97,7 @@ The matrix exercises native and compatibility paths, audio and subtitle switchin
 Run these optional tests with the release app, Python 3 and a separate FFmpeg executable with the encoders listed above. The matrix checks supported playback, silent review, file switching, fallback, and refusal of unsupported combinations including a VP8 clip with hidden reference pictures.
 
 ```sh
-helper="outputs/VideoNest System 3.0.0.app/Contents/Helpers/AVIDecoder"
+helper="outputs/VideoNest System 3.1.0.app/Contents/Helpers/AVIDecoder"
 ff=/path/to/ffmpeg
 ./Tests/FormatMatrix.sh "$ff" "$helper"
 python3 -B Decoder/CheckTiming.py "$helper" "$ff"

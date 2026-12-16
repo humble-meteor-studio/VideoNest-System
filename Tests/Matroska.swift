@@ -73,6 +73,68 @@ struct MatroskaTests {
         let unchanged = try Data(contentsOf: source)
         precondition(unchanged == input)
         print("PASS direct-only HEVC policy for virtual, temporary, preview and silent playback")
+        try checkHEVCIndex()
+        func checkHEVCIndex() throws {
+            // These records exercise framing and timing only. Decoding the parameter
+            // sets and the pictures requires the separate VideoToolbox integration test.
+            var config = Data(count: 23)
+            config[0] = 1
+            config[1] = 1
+            config[16] = 1
+            config[21] = 3
+            config[22] = 3
+            let entry = field(0xAE, picture + field(0x63A2, config))
+            let aac = field(0xAE, audio + number(0x56AA, 21_333_333))
+            let idr = bytes(3) + Data([38, 1, 128])
+            let delta = bytes(3) + Data([2, 1, 128])
+            func frame(_ time: UInt8, _ nal: Data, key: Bool = false) -> Data {
+                field(0xA3, Data([129, 0, time, key ? 128 : 0]) + nal)
+            }
+            func read(_ blocks: Data, sound: Data = Data(), silent: Bool = false) throws -> HEVCIndex {
+                let entries = field(0x1654AE6B, sound + entry)
+                let cluster = field(0x1F43B675, number(0xE7, 1000) + blocks)
+                let content = header + field(0x18538067, info + entries + cluster)
+                try content.write(to: source)
+                let result = try HEVCIndex.read(source, videoOnly: silent)
+                let after = try Data(contentsOf: source)
+                precondition(after == content)
+                return result
+            }
+            let key = frame(0, idr, key: true)
+            let reordered = key + frame(80, delta) + frame(40, delta)
+            let lace = field(0xA3, Data([130, 0, 0, 4, 1, 0x11, 0x22]))
+            let movie = try read(reordered + lace, sound: aac)
+            precondition(movie.presentationOrder == [0, 2, 1])
+            precondition(movie.video.map(\.pts) == [21_333_333, 101_333_333, 61_333_333])
+            precondition(movie.audio.map(\.pts) == [0, 21_333_333] && movie.duration == 141_333_333)
+            let file = try Data(contentsOf: source)
+            let first = movie.video[0]
+            precondition(file.subdata(in: first.offset..<(first.offset + first.size)) == idr)
+            precondition(movie.audio.map { file[$0.offset] } == [0x11, 0x22])
+            let delayed = try read(key + field(0xA3, Data([130, 0, 100, 0, 9])), sound: aac)
+            precondition(delayed.video[0].pts == 0 && delayed.audio[0].pts == 78_666_667)
+            let rounded = [UInt8(0), 21, 43, 64, 120, 141].reduce(key) {
+                $0 + field(0xA3, Data([130, 0, $1, 0, 9]))
+            }
+            let timed = try read(rounded, sound: aac)
+            precondition(timed.audio.map(\.pts) == [0, 21_333_333, 42_666_666, 64_000_000, 120_000_000, 141_333_333])
+            let dts = number(0xD7, 2) + number(0x83, 2) + field(0x86, Data("A_DTS".utf8))
+            let unsupported = field(0xAE, dts + field(0xE1, number(0x9F, 2)))
+            do {
+                _ = try read(reordered, sound: unsupported)
+                preconditionFailure("Accepted unsupported audio")
+            } catch SystemRemux.UnsupportedTrack.audio("DTS") {}
+            let silent = try read(reordered + lace, sound: unsupported, silent: true)
+            precondition(silent.audio.isEmpty && silent.video[0].pts == 0 && silent.duration == 120_000_000)
+            for bad in [frame(0, delta, key: true), frame(0, idr), key + frame(0, delta),
+                        frame(40, idr, key: true) + frame(0, delta), frame(0, bytes(80) + idr, key: true)] {
+                do {
+                    _ = try read(bad)
+                    preconditionFailure("Accepted invalid HEVC sample order or access point")
+                } catch SystemRemux.UnsupportedTrack.hevc {}
+            }
+            print("PASS direct HEVC offsets, reordering, priming, audio delay, laces, silent review and invalid access points")
+        }
         // Audio can precede video. Never suggest silent review for unsupported video.
         for (codec, name) in [("A_DTS", "DTS"), ("A_TRUEHD", "Dolby TrueHD"),
                               ("A_VORBIS", "Vorbis"), ("A_FLAC", "FLAC")] {

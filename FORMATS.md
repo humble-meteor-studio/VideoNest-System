@@ -2,7 +2,7 @@
 
 For the most predictable playback, choose **MP4 with H.264 video and AAC audio**. VideoNest plays local files on Apple silicon with macOS 27 or later. It uses macOS playback first and includes a limited compatibility decoder. A file extension identifies a container, and the tracks inside determine whether it plays.
 
-## Insta360 ONE R originals in 3.0.0
+## Insta360 ONE R originals
 
 | Input | Result |
 | --- | --- |
@@ -22,6 +22,7 @@ Motion smoothing is experimental, off by default and limited to the validated 50
 | AVI | Selected Xvid and DivX MPEG-4 Part 2 files with packed or reordered pictures, including B pictures. MP3, 16-bit PCM or no audio. | Indexed, constant frame rate, no delayed audio. DivX 3 and WMA are outside the release profile. |
 | WebM and MKV | VP8 with Opus, Vorbis or no audio. VP9 profile 0 with Opus uses the system decoder. | The VP8 decoder accepts visible pictures only. A hidden reference frame can stop playback. VP9 with Vorbis may offer silent review. |
 | MKV | H.264 with supported FLAC audio. | See the FLAC limits below. |
+| MKV | HEVC Main or Main 10, 4:2:0, with AAC-LC mono/stereo or no audio. | Requires Apple hardware decoding and Allow Compatibility Playback. |
 | ASF and WMV | Selected Motion JPEG, MPEG-4 Part 2 and H.264 files with compatible audio. | The WMV extension alone does not establish support. Windows Media Video 1, 2 and 3 and WMA audio are not decoded by the release. |
 
 The built-in decoder accepts one video track and at most one mono or stereo audio track. It reads short blocks on demand. A full track list, unusual start offsets, variable frame rates, missing indexes or gaps can prevent playback. Enable **Allow Compatibility Playback** for these paths. A failed fallback cannot restart indefinitely.
@@ -43,7 +44,11 @@ The player also opened standalone AAC, ALAC in M4A, MP3, WAV, FLAC, AIFF, CAF, O
 
 ## HEVC (H.265) playback
 
-VideoNest opens HEVC only when macOS can play the original file directly. Compatible MP4 and MOV files are the best choices. **HEVC in MKV is outside compatibility playback.** Neither Allow Compatibility Playback nor Review Without Audio adds support for it. If needed, use a separate compatible copy. Renaming a file does not convert it.
+Compatible MP4 and MOV files continue to use macOS playback.
+
+Enable **Settings → Allow Compatibility Playback** to play supported MKV files through VideoToolbox. VideoNest indexes the original file and sends the compressed pictures directly to the system hardware decoder. It creates no MP4 copy. Use the timeline to seek, the arrow keys to skip while playing and the same keys to step through individual pictures while paused.
+
+This path supports one video track with four-byte NAL lengths, a 1 ms Matroska timestamp scale and IDR or CRA access points. The reader limits files to 64 GiB, six hours, one million pictures and one million audio packets, with at most 1.5 million blocks in total. It selects a compatible AAC-LC track, preferring the default. If only unsupported soundtracks are present, **Review Without Audio** is offered after a successful picture check. External subtitles are available. Embedded subtitles, alternate audio selection, HDR output and Dolby Vision are outside this playback path.
 
 ## Verified playback profiles
 

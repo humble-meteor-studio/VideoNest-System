@@ -60,7 +60,11 @@ final class Playback: ObservableObject {
     @Published private var cameraFailure: String?
     var camera: Player? { cameraActive && cameraFailure == nil ? cameraPlayer : nil }
     var cameraActive: Bool { activeFile.map(MediaQueue.isCamera) == true }
-    var isPaused: Bool { cameraActive ? camera?.playing != true : player.timeControlStatus == .paused }
+    var isPaused: Bool {
+        if cameraActive { return camera?.playing != true }
+        if let hevc = engine.hevc { return !hevc.isPlaying }
+        return player.timeControlStatus == .paused
+    }
     var phase: Phase {
         guard cameraActive else { return engine.phase }
         if let cameraFailure { return .failed(cameraFailure) }
@@ -1034,7 +1038,7 @@ extension Playback {
         if !reviewing {
             guard phase == .ready, reviews.session(for: folder)?.scope == nil else { return }
         }
-        let seconds = phase == .ready ? (camera.map { Double($0.frame) / frameRate } ?? player.currentTime().seconds) : 0
+        let seconds = phase == .ready ? (camera.map { Double($0.frame) / frameRate } ?? engine.hevc?.currentTime ?? player.currentTime().seconds) : 0
         var saved = ReviewSession(file: file, position: seconds.isFinite ? max(0, seconds) : 0, sort: fileSort.rawValue,
                                   search: fileQuery, reviewFilter: reviewFilter, smartFilters: try? JSONEncoder().encode(currentFilter),
                                   sidebarVisible: UserDefaults.standard.bool(forKey: "sidebarPinned"), reviewEnabled: reviewing && !ending)
@@ -1162,6 +1166,7 @@ extension Playback {
               !MediaQueue.isAudio(file) else { return false }
         if cameraActive { return phase == .ready || cameraFailure != nil || camera?.message != nil }
         if case .failed = phase { return true }
+        if let direct = engine.hevc { return phase == .ready && direct.image != nil }
         return phase == .cancelled || (phase == .ready && displayReady && player.currentItem?.status == .readyToPlay)
     }
     var canRate: Bool {

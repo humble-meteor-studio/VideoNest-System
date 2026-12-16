@@ -31,6 +31,22 @@ struct PlayerView: View {
         self.rotateVideo = rotateVideo
     }
 
+    @discardableResult
+    func install(in window: NSWindow) -> NSHostingView<PlayerView> {
+        // A root NSHostingView can replace AppKit's window limits when the message changes.
+        // Keep the window's own content view and let the player follow its bounds.
+        let host = window.contentView!
+        let content = NSHostingView(rootView: self)
+        content.sizingOptions = []
+        content.frame = host.bounds
+        content.autoresizingMask = [.width, .height]
+        content.addTrackingArea(NSTrackingArea(rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: content))
+        host.addSubview(content)
+        window.minSize = NSSize(width: 440, height: 300)
+        return content
+    }
+
     var body: some View {
         playerPane
         .disabled(playback.fileOperation)
@@ -105,7 +121,10 @@ struct PlayerView: View {
                     .opacity(playback.cameraActive ? 0 : 1)
                     .allowsHitTesting(!playback.cameraActive)
                     .accessibilityHidden(playback.cameraActive)
-                if let camera = playback.camera, camera.current != nil {
+                if let direct = playback.engine.hevc {
+                    HEVCView(session: direct, playback: playback, controlsVisible: fullScreenFooter.isVisible)
+                        .id(ObjectIdentifier(direct))
+                } else if let camera = playback.camera, camera.current != nil {
                     IntegratedCameraView(player: camera)
                 } else {
                 switch playback.phase {
@@ -154,13 +173,17 @@ struct PlayerView: View {
                 case .failed(let reason):
                     VStack(spacing: 12) {
                         Image(systemName: "exclamationmark.triangle").font(.title2).accessibilityHidden(true)
+                        // Let the message wrap at the available width during window sizing.
                         Text(reason).multilineTextAlignment(.center)
-                            .frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: 420)
                         if playback.engine.canReviewWithoutAudio {
                             Button("Review Without Audio", action: playback.engine.reviewWithoutAudio)
                                 .buttonStyle(.bordered)
                         }
-                    }.padding(24)
+                    }
+                    .padding(12)
+                    .padding(.leading, floatingSidebarWidth)
+                    .padding(.bottom, 52)
                 }
                 }
             }

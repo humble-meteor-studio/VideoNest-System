@@ -11,7 +11,7 @@ enum SystemRemux {
 
         var errorDescription: String? {
             switch self {
-            case .hevc: "This MKV contains HEVC (H.265) video. Try a compatible MP4 or MOV copy that macOS can play directly."
+            case .hevc: "This HEVC (H.265) track cannot play directly from MKV. Try a compatible MP4 or MOV copy."
             case .vp8: "This VP8 file cannot play. Use constant-rate video without hidden frames and Opus or Vorbis audio."
             case .audio(let name): "The \(name) audio track cannot play in this file. Try reviewing without sound, or use a copy with AAC audio in MP4."
             }
@@ -893,5 +893,249 @@ private func box(_ type: String, _ body: Data) -> Data { u32(body.count + 8) + a
 private extension Data {
     mutating func put(_ n: Int) {
         Swift.withUnsafeBytes(of: UInt32(n).bigEndian) { append(contentsOf: $0) }
+    }
+}
+/// Byte ranges into the original file, never an intermediate movie. Times are
+/// nanoseconds on one timeline, including any offset between sound and picture.
+struct HEVCIndex: Sendable {
+    struct Packet: Sendable {
+        let offset: Int
+        let size: Int
+        fileprivate(set) var pts: Int64
+        let key: Bool
+    }
+
+    let video: [Packet]           // decode order
+    let presentationOrder: [Int]  // indices into video, ordered by PTS
+    let audio: [Packet]
+    let configuration: Data
+    let audioConfig: Data
+    let sampleRate: Int
+    let channels: Int
+    let width: Int
+    let height: Int
+    let duration: Int64
+
+    static func read(_ url: URL, videoOnly: Bool) throws -> Self {
+        guard url.isFileURL, !url.path.utf8.contains(0),
+              url.host().map({ $0.isEmpty || $0 == "localhost" }) ?? true else { throw unsupported }
+        let input = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard input >= 0 else { throw unsupported }
+        defer { close(input) }
+        return try read(input: input, videoOnly: videoOnly)
+    }
+
+    static func read(input: Int32, videoOnly: Bool) throws -> Self {
+        try Task.checkCancellation()
+        var initial = stat(), final = stat()
+        guard fstat(input, &initial) == 0, initial.st_mode & S_IFMT == S_IFREG,
+              (1...68_719_476_736).contains(initial.st_size) else { throw unsupported }
+        let reader = Matroska(input: input, output: nil, videoOnly: videoOnly)
+        do {
+            let index = try reader.hevcIndex(size: Int(initial.st_size))
+            try Task.checkCancellation()
+            guard fstat(input, &final) == 0, initial.st_size == final.st_size,
+                  initial.st_mtimespec.tv_sec == final.st_mtimespec.tv_sec,
+                  initial.st_mtimespec.tv_nsec == final.st_mtimespec.tv_nsec else { throw unsupported }
+            return index
+        } catch is UnsupportedContainer {
+            // Called only after the normal Matroska route identified HEVC.
+            throw SystemRemux.UnsupportedTrack.hevc
+        }
+    }
+}
+
+private extension Matroska {
+    // Reuse the bounded EBML, track and lacing readers but bypass all MP4
+    // configuration, composition offsets and output code.
+    func hevcIndex(size: Int) throws -> HEVCIndex {
+        var offset = 0, header = false, info = false
+        var segment: Range<Int>?
+        while offset < size {
+            let (id, body) = try nextChild(&offset, end: size, root: true)
+            switch id {
+            case 0x1A45DFA3 where !header:
+                try children(body) { id, value in
+                    if id == 0x4282 { header = try bytes(value) == ascii("matroska") }
+                }
+            case 0x18538067 where header && segment == nil: segment = body
+            case 0xEC: break
+            default: throw unsupported
+            }
+        }
+        guard let segment else { throw unsupported }
+
+        var picture: Track?, sound: Track?
+        var video = [HEVCIndex.Packet](), audio = [HEVCIndex.Packet]()
+        var lastKey: Int64 = -1
+        try children(segment) { id, field in
+            switch id {
+            case 0x1549A966 where !info && packets == 0:
+                info = true
+                try children(field) { id, value in
+                    if id == 0x2AD7B1, try integer(value) != 1_000_000 { throw unsupported }
+                }
+            case 0x1654AE6B where picture == nil:
+                try children(field) { id, entry in
+                    if id == 0xAE { try track(entry) }
+                }
+                guard let track = tracks.first(where: { $0.type == 1 }),
+                      track.codec == "V_MPEGH/ISO/HEVC", track.delayNS == 0,
+                      (1...8192).contains(track.width), (1...8192).contains(track.height),
+                      track.width * track.height <= 8192 * 4320,
+                      track.frameNS == 0 || (1_000_000...1_000_000_000).contains(track.frameNS)
+                else { throw unsupported }
+                // Validate the fixed fields here. The decoder inspects every
+                // parameter set and NAL length before submitting compressed data.
+                let config = track.extra
+                guard config.count >= 23, config[0] == 1, [1, 2].contains(config[1] & 31),
+                      config[16] & 3 == 1, [0, 2].contains(config[17] & 7),
+                      config[17] & 7 == config[18] & 7,
+                      config[21] & 3 == 3, config[22] >= 3 else { throw unsupported }
+                picture = track
+                sound = try hevcAudio()
+            case 0x1F43B675 where info && picture != nil:
+                var base: Int?
+                try children(field) { id, element in
+                    switch id {
+                    case 0xE7 where base == nil: base = try integer(element)
+                    case 0xA3: try record(element, base: base, groupKey: nil)
+                    case 0xA0:
+                        var block: Range<Int>?, reference = false
+                        try children(element) { id, value in
+                            switch id {
+                            case 0xA1 where block == nil: block = value
+                            case 0xFB: reference = true
+                            case 0x9B, 0xBF, 0xEC: break
+                            default: throw unsupported // includes CodecState and BlockAdditions
+                            }
+                        }
+                        guard let block else { throw unsupported }
+                        try record(block, base: base, groupKey: !reference)
+                    case 0xBF, 0xEC, 0xA7, 0xAB: break
+                    default: throw unsupported
+                    }
+                }
+            case 0x114D9B74, 0x1C53BB6B, 0x1254C367, 0xEC, 0xBF, 0x1941A469, 0x1043A770: break
+            default: throw unsupported
+            }
+        }
+
+        func record(_ body: Range<Int>, base: Int?, groupKey: Bool?) throws {
+            packets += 1
+            guard packets <= 1_500_000, let base, base <= 21_600_000, body.count > 4 else { throw unsupported }
+            let h = try bytes(body.prefix(4))
+            guard h[0] > 128 else { throw unsupported }
+            let id = Int(h[0]) - 128
+            guard id == picture?.id || id == sound?.id else {
+                guard omittedAudio.contains(id) || tracks.contains(where: { $0.id == id }) else { throw unsupported }
+                return
+            }
+            let time = base + Int(Int8(bitPattern: h[1])) * 256 + Int(h[2])
+            guard (0...21_600_000).contains(time), h[3] & 0x78 == 0 else { throw unsupported }
+            let pts = Int64(time) * 1_000_000
+            let payload = body.dropFirst(4)
+            let lace = (h[3] >> 1) & 3
+            if id == picture?.id {
+                guard lace == 0, (7...16_777_216).contains(payload.count), video.count < 1_000_000 else { throw unsupported }
+                let key = groupKey ?? (h[3] & 128 != 0)
+                guard key || !video.isEmpty else { throw unsupported }
+                if key {
+                    guard pts > lastKey else { throw unsupported }
+                    try checkHEVCKey(payload)
+                    lastKey = pts
+                }
+                video.append(.init(offset: payload.lowerBound, size: payload.count, pts: pts, key: key))
+            } else if let sound {
+                guard payload.count <= 8_388_608, lace == 0 || sound.lacingAllowed else { throw unsupported }
+                let frames = lace == 0 ? [payload] : try laceRanges(payload, mode: lace)
+                for (i, frame) in frames.enumerated() {
+                    let time = pts + Int64(i) * 1_024_000_000_000 / Int64(sound.scale)
+                    guard (1...65_535).contains(frame.count), (audio.count < 1_000_000),
+                          time > (audio.last?.pts ?? -1) else { throw SystemRemux.UnsupportedTrack.audio("AAC") }
+                    audio.append(.init(offset: frame.lowerBound, size: frame.count, pts: time, key: true))
+                }
+            }
+        }
+
+        guard let picture, let first = video.first else { throw unsupported }
+        if sound != nil && audio.isEmpty { throw SystemRemux.UnsupportedTrack.audio("AAC") }
+        // MKV adds CodecDelay to the encoded timestamps. Subtract it before
+        // choosing a common origin so AAC priming never shifts picture against sound.
+        let delay = Int64(sound?.delayNS ?? 0)
+        let start = min(first.pts, (audio.first?.pts ?? first.pts) - delay)
+        var comparisons = 0
+        let order = try video.indices.sorted {
+            comparisons += 1
+            if comparisons.isMultiple(of: 16_384) { try Task.checkCancellation() }
+            return video[$0].pts < video[$1].pts
+        }
+        guard order.first == 0, let last = order.last else { throw unsupported }
+        var previous: Int64 = -1
+        for i in order {
+            try Task.checkCancellation()
+            video[i].pts -= start
+            guard video[i].pts > previous else { throw unsupported }
+            previous = video[i].pts
+        }
+        // A 1024-sample AAC packet at 48 kHz is 21⅓ ms. Restore the sample
+        // clock inside Matroska's 1 ms timestamp precision, retaining actual gaps.
+        var audioEnd: Int64 = 0
+        if let sound {
+            var anchor = 0
+            for i in audio.indices {
+                if i.isMultiple(of: 4096) { try Task.checkCancellation() }
+                audio[i].pts -= start + delay
+                let expected = audio[anchor].pts + Int64(i - anchor) * 1_024_000_000_000 / Int64(sound.scale)
+                if abs(audio[i].pts - expected) < 1_000_000 {
+                    audio[i].pts = expected
+                } else {
+                    guard audio[i].pts >= expected else { throw SystemRemux.UnsupportedTrack.audio("AAC") }
+                    anchor = i
+                }
+            }
+            audioEnd = audio[anchor].pts + Int64(audio.count - anchor) * 1_024_000_000_000 / Int64(sound.scale)
+        }
+        let fallback = order.count > 1 ? video[last].pts - video[order[order.count - 2]].pts : 40_000_000
+        let step = picture.frameNS > 0 ? Int64(picture.frameNS) : fallback
+        let videoEnd = video[last].pts + step
+        return HEVCIndex(video: video, presentationOrder: order, audio: audio, configuration: picture.extra,
+                         audioConfig: sound?.extra ?? Data(), sampleRate: sound?.scale ?? 0,
+                         channels: sound?.channels ?? 0, width: picture.width, height: picture.height,
+                         duration: max(videoEnd, audioEnd))
+    }
+
+    func hevcAudio() throws -> Track? {
+        let candidates = tracks.filter { $0.type == 2 }
+        guard let first = candidates.first else { return nil }
+        var fallback: Track?
+        for t in candidates where t.codec == "A_AAC" && t.channels <= 2 {
+            guard (try? t.configure()) != nil else { continue }
+            if t.preferred { return t }
+            if fallback == nil { fallback = t }
+        }
+        if let fallback { return fallback }
+        let names = ["A_AAC": "AAC", "A_TRUEHD": "Dolby TrueHD", "A_DTS": "DTS", "A_AC3": "AC-3",
+                     "A_EAC3": "E-AC-3", "A_FLAC": "FLAC", "A_OPUS": "Opus", "A_VORBIS": "Vorbis",
+                     "A_MPEG/L3": "MP3"]
+        throw SystemRemux.UnsupportedTrack.audio(names[first.codec] ?? "embedded")
+    }
+
+    // Do not trust a container flag alone when starting a new decode session.
+    func checkHEVCKey(_ payload: Range<Int>) throws {
+        var cursor = payload.lowerBound
+        for _ in 0..<128 {
+            guard payload.upperBound - cursor >= 6 else { throw unsupported }
+            let h = try bytes(cursor..<(cursor + 6))
+            let size = h.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+            guard size >= 3, size <= payload.upperBound - cursor - 4 else { throw unsupported }
+            let type = (h[4] >> 1) & 63
+            if type < 32 {
+                guard (19...21).contains(type) else { throw unsupported } // IDR or CRA
+                return
+            }
+            cursor += 4 + size
+        }
+        throw unsupported
     }
 }

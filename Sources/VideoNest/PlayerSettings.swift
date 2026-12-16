@@ -209,7 +209,7 @@ private struct PlaybackSettings: View {
             } header: {
                 Text("System Playback")
             } footer: {
-                Text("Uses remuxing or the built-in decoder for compatible AVI, MKV, WebM and WMV/ASF files. Some layouts require a temporary copy. HEVC requires direct playback by macOS. Applies to the next file.")
+                Text("Uses remuxing or the built-in decoder for compatible AVI, MKV, WebM and WMV/ASF files. Some layouts require a temporary copy. Supported HEVC tracks in MKV use Apple hardware decoding. Applies to the next file.")
             }
             Section("Preferred Languages") {
                 languagePicker("Audio", selection: $audio)

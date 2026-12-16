@@ -51,6 +51,7 @@ final class QuickReview: ObservableObject {
 
     private weak var camera: Player?
     private var tourFinished: Bool?
+    private weak var direct: HEVCPlayback?
     private weak var player: AVPlayer?
     private weak var seeking: AVPlayerItem?
     private var previousMute = false
@@ -109,7 +110,10 @@ final class QuickReview: ObservableObject {
     }
 
     func stop() {
-        if awaitingDecision { player?.pause() }
+        if awaitingDecision {
+            player?.pause()
+            if let direct, direct.isPlaying { direct.toggle() }
+        }
         cancel()
     }
 
@@ -124,6 +128,8 @@ final class QuickReview: ObservableObject {
         clipID = UUID()
         seeking?.cancelPendingSeeks()
         seeking = nil
+        direct?.muted = previousMute
+        direct = nil
         player?.isMuted = previousMute
         awaitingDecision = false
         progress = nil
@@ -165,8 +171,11 @@ final class QuickReview: ObservableObject {
             self.camera = nil
             return tourFinished == true
         }
-        guard let item = try await readyItem(playback) else { return false }
-        let duration = playback.mediaInfo?.duration ?? item.duration.seconds
+        let item = try await readyItem(playback)
+        let hevc = playback.engine.hevc
+        guard let duration = hevc?.duration ?? item.map({ playback.mediaInfo?.duration ?? $0.duration.seconds }) else {
+            return false
+        }
         let fullVideo = forRating && duration.isFinite && duration > 0 && duration < Double(plan.minimum)
         let clips = fullVideo ? [0..<duration] : plan.clips(duration: duration)
         guard !clips.isEmpty else {
@@ -175,6 +184,23 @@ final class QuickReview: ObservableObject {
                 ? "This video is shorter than the minimum duration in Quick Review settings."
                 : "Quick Review needs a known video duration."
             return false
+        }
+        if let hevc {
+            direct = hevc
+            hevc.muted = previousMute || !plan.sound
+            for (index, clip) in clips.enumerated() {
+                try Task.checkCancellation()
+                guard playback.engine.hevc === hevc else { return false }
+                progress = fullVideo ? "Full video · Short clip" : "Quick Review · \(index + 1) of \(clips.count)"
+                hevc.seek(to: clip.lowerBound)
+                if !hevc.isPlaying { hevc.toggle() }
+                while hevc.currentTime < clip.upperBound - 0.035 {
+                    guard hevc.isPlaying, playback.engine.hevc === hevc else { return false }
+                    try await Task.sleep(for: .milliseconds(35))
+                }
+            }
+            if hevc.isPlaying { hevc.toggle() }
+            return true
         }
         playback.player.isMuted = previousMute || !plan.sound
         for (index, clip) in clips.enumerated() {

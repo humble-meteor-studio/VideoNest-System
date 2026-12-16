@@ -1,6 +1,6 @@
 # VideoNest System
 
-**3.0.0 · Build 20** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
+**3.1.0 · Build 22** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
 
 Review a folder of local videos on your Mac. Move between clips with the arrow keys, step through a paused shot and compare possible duplicates. Quick Review plays short samples from different points in a video. Ratings, folder sessions and the optional index stay on the Mac.
 
@@ -28,7 +28,7 @@ Open a movie or folder from File. Try a copy first. **Archive and Move to Trash 
 | Archive | A |
 | Move to Trash | ⌘⌫ |
 
-For the most predictable playback use H.264 and AAC in MP4. The app uses macOS playback first. A limited FFmpeg helper handles selected Xvid and DivX AVI files with B pictures and VP8 video with one visible picture per frame in WebM or MKV. The player also supports selected MKV files with H.264 and FLAC. HEVC (H.265) requires direct macOS playback, such as a compatible MP4 or MOV. Compatibility playback cannot open HEVC in MKV. Other compatible tracks can be read through a local virtual movie or repackaged into a temporary file. Check [format support](FORMATS.md) before relying on an archive of older files.
+For the most predictable playback use H.264 and AAC in MP4. The app uses macOS playback first. A limited FFmpeg helper handles selected Xvid and DivX AVI files with B pictures and VP8 video with one visible picture per frame in WebM or MKV. The player also supports selected MKV files with H.264 and FLAC. Selected MKV files with HEVC Main or Main 10 (4:2:0) and mono or stereo AAC-LC or no audio play directly from their original tracks using Apple hardware decoding. Other compatible tracks can be read through a local virtual movie or repackaged into a temporary file. Check [format support](FORMATS.md) before relying on an archive of older files.
 
 ### Browse folders
 
@@ -90,7 +90,7 @@ Use an Apple silicon Mac with macOS 27 or newer, Swift 6 and the macOS 27 SDK or
 ```sh
 ./Tests/run.sh
 ./build.sh
-./Tests/Audit.sh "outputs/VideoNest System 3.0.0.app"
+./Tests/Audit.sh "outputs/VideoNest System 3.1.0.app"
 ```
 
 The default build creates the release configuration. Its [decoder inventory](Decoder/release.txt) is checked during the build and audit. The optional developer profile has a separate inventory. Its results do not describe the release download.
@@ -99,7 +99,11 @@ The build compiles a limited FFmpeg helper from the included source archive with
 
 Run `./Tests/run.sh` to check bounded file-cache hints, local file boundaries, subtitle handling, media headers, MPEG timing policy, Matroska audio grouping, display geometry, AVI sample layout and invalid packets. The audit checks the app inventory, platform, signature, library paths, document roles and bundled notices. For the folder navigation and playback continuity checks, run `./Tests/FolderNavigation.sh /path/to/sample.mp4` with a local clip at least four seconds long. For a playback check, use a copy of a known local MP4, seek forward and back, pause, step and switch files. See [installation](INSTALLATION.md) for a clean-machine test.
 
-For a repeatable, muted playback test, pass local constant-frame-rate test clips with sound and more than three seconds of material to `./Tests/PlaybackProfiles.sh`. The test uses the player to seek to 78% and back to 12%, checks decoded pictures and verifies both step directions at one second. For HEVC clips the test also checks that the original file is the playback source. Use a graphical macOS session with access to the system decoders. See [decoder build and test instructions](Decoder/README.md).
+For a repeatable, muted playback test, pass local constant-frame-rate test clips with sound and more than three seconds of material to `./Tests/PlaybackProfiles.sh`. The test uses the player to seek to 78% and back to 12%, checks decoded pictures and verifies both step directions at one second. For directly playable HEVC MP4 or MOV clips the test also checks that the original file is the playback source. Use a graphical macOS session with access to the system decoders. See [decoder build and test instructions](Decoder/README.md).
+
+In a graphical macOS session, run `./Tests/WindowLayout.sh` to verify that opening an unsupported MKV and then a playable file preserves the window size and position at both default and minimum sizes. The test creates its own media.
+
+For the HEVC-in-MKV integration tests, run `VN_EXTENDED=1 ./Tests/HEVCPlayback.sh /path/to/ffmpeg` on a Mac with hardware HEVC decoding. A separate local FFmpeg with libx265 creates test media and reference checksums only. The test checks the picture against the audio renderer clock, including a delayed soundtrack, seeking, frame stepping, end-of-file restart and file switching. It does not measure speaker latency.
 
 ### Review regression tests
 
@@ -123,7 +127,7 @@ Copyright © 2026 Humble Meteor Studio. You may redistribute and modify this sof
 
 ### Camera regression checks
 
-The Swift package includes the Nest360 engine. Use the build script to bundle its Metal shader. Use `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest System 3.0.0 Local Test.app"` for isolated testing without registering document handlers.
+The Swift package includes the Nest360 engine. Use the build script to bundle its Metal shader. Use `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest System 3.1.0 Local Test.app"` for isolated testing without registering document handlers.
 
 Use `./Tests/ProductionUpgrade.sh /path/to/trusted-2.2.0-source` to test an isolated production-profile upgrade, relaunch and rollback. The harness compiles both versions, creates sample history and ratings in a temporary home and loads test settings from a private preferences fixture. It never needs a live user profile.
 
