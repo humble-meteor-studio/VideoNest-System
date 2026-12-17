@@ -41,31 +41,27 @@ struct CameraPresentation: Sendable {
   @Published private(set) var name = ""
   @Published private(set) var playing = false
   @Published private(set) var loading = false
-  @Published var controls = true
   var movie: Movie?
   private(set) var audio: AudioClock?
   private(set) var proxy: ScrubProxy?
   private var proxyTask: Task<Void, Never>?
   @Published private(set) var audioUnavailable = false
+  var volume: Float = 1 { didSet { audio?.volume = volume } }
   @Published var muted = false { didSet { audio?.muted = muted } }
   var onMuteChange: ((Bool) -> Void)?
-  var onToggle: (() -> Void)?
   func toggleMute() {
     muted.toggle()
     if sampleWasMuted != nil { sampleWasMuted = muted }
     onMuteChange?(muted)
-    activate()
   }
   let gpu: Renderer
   weak var window: NSWindow?
   weak var canvas: Canvas?
   var task: Task<Void, Never>?
-  private var hideTask: Task<Void, Never>?
-  private var hover = false
   @Published private(set) var current: Take?
   @Published var notice: Notice?
   @Published private(set) var presentedMaster = false
-  private var generation = UUID()
+  private(set) var generation = UUID()
   private(set) var presentation = UUID()
   private(set) var visibleFrame: CameraPresentation?
   private var presentedAt: CFTimeInterval = 0
@@ -115,25 +111,11 @@ struct CameraPresentation: Sendable {
     self.viewStore = viewStore ?? ViewStore()
     rememberView = (try? self.viewStore.remember()) ?? false
   }
-  func activate() {
-    hideTask?.cancel()
-    if !controls { controls = true }
-    guard !hover, scrubWasPlaying == nil, image != nil else { return }
-    hideTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(3)) } catch { return }
-      self?.controls = false
-    }
-  }
-  func hovering(_ inside: Bool) {
-    hover = inside
-    activate()
-  }
   private var pose: ViewPose { ViewPose(direction, mode: mode) }
   private func restore(_ view: ViewPose) {
     direction = view.direction
     mode = view.mode
     canvas?.needsDisplay = true
-    activate()
   }
   private func viewError() {
     if notice == nil {
@@ -197,7 +179,6 @@ struct CameraPresentation: Sendable {
       do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
       self?.bookmarkFeedback = nil
     }
-    activate()
   }
   func addBookmark() {
     guard canBookmark, let take = currentOwner, let visibleFrame else { return }
@@ -248,7 +229,6 @@ struct CameraPresentation: Sendable {
     if mode == .panorama || mode == .planet { direction.pitch = 0 }
     userChangedView()
     canvas?.needsDisplay = true
-    activate()
   }
 
   /// Pick an exact direction from the current frame without a second seek.
@@ -263,7 +243,6 @@ struct CameraPresentation: Sendable {
   func stopSamples() {
     if tour != nil {
       pause()
-      activate()
     }
   }
 
@@ -288,7 +267,6 @@ struct CameraPresentation: Sendable {
     sampleTotal = clips.count
     sampleNumber = 1
     playing = true
-    activate()
     task = Task {
       do {
         var i = 0
@@ -307,7 +285,6 @@ struct CameraPresentation: Sendable {
         }
         try Task.checkCancellation()
         playing = false
-        activate()
         finishSamples(completed: true)
       } catch { if !Task.isCancelled { fail(error) } }
     }
@@ -324,7 +301,6 @@ struct CameraPresentation: Sendable {
     stopSamples()
     direction = Direction()
     userChangedView()
-    activate()
   }
   func zoom(_ factor: Double) {
     stopSamples()
@@ -332,18 +308,15 @@ struct CameraPresentation: Sendable {
     canvas?.interact()
     direction.zoom(factor)
     userChangedView()
-    activate()
   }
   func rotate(_ dx: Double, _ dy: Double) {
     stopSamples()
     canvas?.interact()
     direction.rotate(dx, mode == .panorama || mode == .planet ? 0 : dy)
     userChangedView()
-    activate()
   }
   func fullscreen() {
     window?.toggleFullScreen(nil)
-    activate()
   }
   @Published private(set) var smoothing: MotionTrack?
   @Published private(set) var loadingMotion = false
@@ -351,7 +324,6 @@ struct CameraPresentation: Sendable {
   var canSmooth: Bool { movie?.calibration.hasMotion == true && !loadingMotion }
   func toggleMotion() {
     guard let movie, canSmooth else { return }
-    activate()
     if smoothing != nil {
       smoothing = nil
       canvas?.needsDisplay = true
@@ -405,13 +377,11 @@ struct CameraPresentation: Sendable {
     CVMetalTextureCacheFlush(gpu.cache, 0)
   }
   func closeIntegrated() {
-    hideTask?.cancel()
     releaseRecording()
     current = nil
     loading = false
     notice = nil
     message = nil
-    hover = false
   }
 
   /// A new proxy may arrive while either master is playing. Replacing a master
@@ -496,13 +466,13 @@ struct CameraPresentation: Sendable {
           return
         }
         audio = clock
+        clock?.volume = volume
         clock?.muted = muted
         audioUnavailable = clock == nil
         movie = source
         loadViews(current)
         try display(pair, source)
         loading = false
-        activate()
         loadProxy(source, for: current)
         if autoplay { toggle() }
         onReady?()
@@ -526,7 +496,6 @@ struct CameraPresentation: Sendable {
     message =
       (error as? PreviewError)?.errorDescription
       ?? "Cannot read this recording. Check both lens files and try again."
-    activate()
   }
 
   private func display(_ pair: Pair, _ source: Movie) throws {
@@ -561,7 +530,6 @@ struct CameraPresentation: Sendable {
 
   func toggle() {
     guard movie != nil else { return }
-    activate()
     if playing { pause() } else { seek(position >= total - 1 ? 0 : position, resume: true) }
   }
 
@@ -580,7 +548,6 @@ struct CameraPresentation: Sendable {
       invalidatePresentation()
       scrubWasPlaying = resume
       canvas?.scrubbing = true
-      activate()
     }
     pending = target
     guard !fetchingScrubFrame else { return }
@@ -614,7 +581,6 @@ struct CameraPresentation: Sendable {
     guard let movie else { return }
     let n = min(total - 1, max(0, to))
     pause()
-    activate()
     if n != index || image?.isProxy == true { invalidatePresentation() }
     pending = n
     playing = resume
@@ -721,7 +687,6 @@ struct CameraPresentation: Sendable {
     audio?.pause()
     if samples.isEmpty {
       playing = false
-      activate()
     }
   }
 }
@@ -741,7 +706,6 @@ final class Canvas: MTKView {
     case .panorama: return 360 / max(1, min(bounds.width, 2 * bounds.height))
     }
   }
-  private var tracking: NSTrackingArea?
   var draws = 0
   private(set) var displayDelay: Double = 0
   private var submittedAt: Double?
@@ -801,24 +765,11 @@ final class Canvas: MTKView {
   }
   required init(coder: NSCoder) { fatalError() }
   override var acceptsFirstResponder: Bool { true }
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let tracking { removeTrackingArea(tracking) }
-    let area = NSTrackingArea(
-      rect: .zero,
-      options: [.activeInKeyWindow, .mouseMoved, .inVisibleRect, .mouseEnteredAndExited],
-      owner: self, userInfo: nil)
-    addTrackingArea(area)
-    tracking = area
-  }
-  override func mouseMoved(with event: NSEvent) { player?.activate() }
-  override func mouseEntered(with event: NSEvent) { player?.activate() }
   override func mouseDown(with event: NSEvent) {
     click?.cancel()
     defer { interruptedFrame = nil }
     dragged = false
     window?.makeFirstResponder(self)
-    player?.activate()
     if event.clickCount == 2 {
       last = nil
       if let player, let interruptedFrame, player.image === interruptedFrame, !player.playing,

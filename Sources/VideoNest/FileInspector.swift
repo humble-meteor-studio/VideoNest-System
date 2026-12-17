@@ -9,6 +9,8 @@ import SwiftUI
 
 struct FileInspector: View {
     @ObservedObject var playback: Playback
+    var duplicate: DuplicateFile? = nil
+    @State private var duplicateInfo: MediaInfo?
     @Environment(\.dismiss) private var dismiss
     @State private var completedProbe = false
     @State private var fileSize: Int64?
@@ -22,7 +24,41 @@ struct FileInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("File Information").font(.title2.weight(.semibold))
-            if let take = playback.queue?.currentTake {
+            if let duplicate {
+                // A comparison can include files outside the playback queue.
+                // Never report the main player's tracks or source for these.
+                let file = duplicate.url
+                Text(file.lastPathComponent).font(.headline).textSelection(.enabled)
+                Text(file.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    .lineLimit(3).truncationMode(.middle)
+                Form {
+                    Section("Original File") {
+                        LabeledContent("File Extension", value: file.pathExtension.uppercased())
+                        LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: duplicate.size, countStyle: .file))
+                        LabeledContent("Modified", value: duplicate.modified.formatted())
+                        if let duration = duplicateInfo?.duration {
+                            LabeledContent("Duration", value: duration.formatted(.number.precision(.fractionLength(0...2))) + " s")
+                        }
+                    }
+                    if let info = duplicateInfo {
+                        trackSection("Original Video", tracks: info.videoTracks)
+                        trackSection("Original Audio", tracks: info.audioTracks)
+                        trackSection("Embedded Subtitles", tracks: info.subtitleTracks)
+                    } else if completedProbe {
+                        Text("Could not read the file’s technical details.").foregroundStyle(.secondary)
+                    } else {
+                        ProgressView("Reading file information…").controlSize(.small)
+                    }
+                }
+                .formStyle(.grouped)
+                .task(id: file) {
+                    completedProbe = false
+                    duplicateInfo = nil
+                    if duplicate.unchanged, let info = try? await SystemInspector.inspect(file),
+                       !Task.isCancelled, duplicate.unchanged { duplicateInfo = info }
+                    if !Task.isCancelled { completedProbe = true }
+                }
+            } else if let take = playback.queue?.currentTake {
                 CameraInspector(take: take)
             } else if let file = playback.queue?.current {
                 Text(file.lastPathComponent).font(.headline).textSelection(.enabled)

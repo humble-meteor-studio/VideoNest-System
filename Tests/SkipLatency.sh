@@ -30,6 +30,6 @@ mkdir -p "$scratch"/{Contents/Helpers,home,tmp,session}
 install -m 755 "$VN_AVI_HELPER" "$scratch/Contents/Helpers/AVIDecoder"
 sources=("$root"/Sources/VideoNest/*.swift "$root"/Sources/VideoNest/Camera/*.swift "$root"/Sources/Nest360/*.swift)
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
-    "${(@)sources:#*/VideoNestApp.swift}" "$root/Tests/SkipLatency.swift" -o "$scratch/check"
+    "${(@)sources:#*/(VideoNestApp|VideoContextMenu).swift}" "$root/Tests/SkipLatency.swift" -o "$scratch/check"
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/" VIDEONEST_REGRESSION_DIR="$scratch/session"
 "$scratch/check" "$@"

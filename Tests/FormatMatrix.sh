@@ -21,6 +21,7 @@ if cmp -s "$tests/../Decoder/release.txt" "$scratch/inventory"; then
     # The release uses macOS for VP9 and ASF. Keep unsupported combinations
     # in the matrix, including the ones eligible for an explicit silent review.
     VN_EXTENDED=1 VN_SWITCHES=50 "$tests/PlaybackProfiles.sh" \
+        --recovered "$media/switches.mp4" --interrupted "$media/interrupted.mp4" --original "$media/320x180.mp4" \
         --system "$media"/{control.mp4,mjpeg-pcm.avi,mjpeg-pcm.asf,avc-aac.mkv,avc-flac.mkv,vp9-opus.webm,surround.mkv} \
         --decoder "$media"/{xvid-mp3,xvid-pcm,xvid-ntsc,dx50-mp3}.avi "$media"/{vp8-opus,vp8-vorbis,vp8-ntsc}.webm \
         --silent "$media/vp8-silent.webm" --alternates "$media/tracks.mkv" \
@@ -31,6 +32,7 @@ if cmp -s "$tests/../Decoder/release.txt" "$scratch/inventory"; then
 else
     diff -u "$tests/../Decoder/inventory.txt" "$scratch/inventory"
     VN_EXTENDED=1 VN_SWITCHES=50 "$tests/PlaybackProfiles.sh" \
+        --recovered "$media/switches.mp4" --interrupted "$media/interrupted.mp4" --original "$media/320x180.mp4" \
         --system "$media"/{control.mp4,mjpeg-pcm.avi,mjpeg-pcm.asf,avc-aac.mkv,avc-flac.mkv,vp9-opus.webm} \
         --decoder "$media"/{xvid-{mp3,pcm,ntsc,wmav2},dx50-mp3,div3-{mp3,pcm,wmav2}}.avi \
             "$media"/wmv{1,2}-{wmav1,wmav2,pcm_s16le,libmp3lame,15,30}.wmv \

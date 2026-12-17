@@ -12,8 +12,11 @@ struct PlayerView: View {
     let playerView: AVPlayerView
     @ObservedObject var fullScreenFooter: FullScreenFooter
     let chooseFiles: () -> Void
+    let chooseFolder: () -> Void
     let rotateVideo: (Int) -> Void
+    let saveRepairedCopy: () -> Void
     @AppStorage("sidebarPinned") private var pinned = false
+    @State private var controlPosition: UnitPoint?
     @State private var dropTargeted = false
     @AppStorage(PlayerPreferences.keepBottomBarVisible) private var keepBottomBarVisible = false
     @State private var showTrackOptions = false
@@ -21,14 +24,18 @@ struct PlayerView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     init(playback: Playback, playerView: AVPlayerView, fullScreenFooter: FullScreenFooter,
-         chooseFiles: @escaping () -> Void, rotateVideo: @escaping (Int) -> Void) {
+         chooseFiles: @escaping () -> Void, chooseFolder: @escaping () -> Void,
+         rotateVideo: @escaping (Int) -> Void,
+         saveRepairedCopy: @escaping () -> Void = {}) {
         self.playback = playback
         audioTracks = playback.audioTracks
         subtitles = playback.subtitles
         self.playerView = playerView
         self.fullScreenFooter = fullScreenFooter
         self.chooseFiles = chooseFiles
+        self.chooseFolder = chooseFolder
         self.rotateVideo = rotateVideo
+        self.saveRepairedCopy = saveRepairedCopy
     }
 
     @discardableResult
@@ -77,8 +84,15 @@ struct PlayerView: View {
         } message: {
             Text(playback.openError ?? "")
         }
-        .sheet(isPresented: $playback.showsDuplicates) {
-            DuplicateView(files: playback.visibleFiles, open: playback.select)
+        .sheet(isPresented: $playback.showsHealth) {
+            HealthView(playback: playback)
+        }
+        .allowsHitTesting(!playback.showsDuplicates)
+        .accessibilityHidden(playback.showsDuplicates)
+        .overlay {
+            if playback.showsDuplicates {
+                DuplicateView(playback: playback)
+            }
         }
         .sheet(isPresented: $playback.showsLibrary) {
             ArchiveLibraryView { playback.open($0, expandSingle: false) }
@@ -98,13 +112,13 @@ struct PlayerView: View {
         }
         .onChange(of: playback.hasSidebar) { if pinned { fullScreenFooter.setPinned(true) } }
         .onChange(of: keepBottomBarVisible, initial: true) {
-            fullScreenFooter.setAutoHideEnabled(!keepBottomBarVisible)
+            fullScreenFooter.setBottomBarPinned(keepBottomBarVisible)
         }
         .onChange(of: voiceOverEnabled, initial: true) {
             fullScreenFooter.setVoiceOverEnabled(voiceOverEnabled)
         }
         .onChange(of: showTrackOptions) {
-            fullScreenFooter.setControlsInUse(showTrackOptions)
+            fullScreenFooter.setInteraction(.tracks, active: showTrackOptions)
         }
     }
 
@@ -122,10 +136,10 @@ struct PlayerView: View {
                     .allowsHitTesting(!playback.cameraActive)
                     .accessibilityHidden(playback.cameraActive)
                 if let direct = playback.engine.hevc {
-                    HEVCView(session: direct, playback: playback, controlsVisible: fullScreenFooter.isVisible)
+                    HEVCView(session: direct)
                         .id(ObjectIdentifier(direct))
                 } else if let camera = playback.camera, camera.current != nil {
-                    IntegratedCameraView(player: camera)
+                    IntegratedCameraView(player: camera, controlsVisible: fullScreenFooter.isVisible)
                 } else {
                 switch playback.phase {
                 case .empty:
@@ -176,6 +190,12 @@ struct PlayerView: View {
                         // Let the message wrap at the available width during window sizing.
                         Text(reason).multilineTextAlignment(.center)
                             .frame(maxWidth: 420)
+                        if let file = playback.activeFile, !MediaQueue.isCamera(file), !MediaQueue.isAudio(file) {
+                            Button("Video Health Check…") {
+                                playback.quickReview.cancel()
+                                playback.showsHealth = true
+                            }.buttonStyle(.bordered)
+                        }
                         if playback.engine.canReviewWithoutAudio {
                             Button("Review Without Audio", action: playback.engine.reviewWithoutAudio)
                                 .buttonStyle(.bordered)
@@ -191,7 +211,14 @@ struct PlayerView: View {
                 if !playback.cameraActive { QuickReviewBadge(controller: playback.quickReview).padding(10) }
             }
             .overlay(alignment: .top) {
-                if let hint = playback.reviewHint {
+                if playback.duplicates.returning && fullScreenFooter.isVisible {
+                    Button {
+                        playback.quickReview.cancel()
+                        playback.showsDuplicates = true
+                    } label: {
+                        Label("Back to Duplicates", systemImage: "chevron.backward")
+                    }.buttonStyle(.glass).padding(.top, 12).padding(.leading, floatingSidebarWidth)
+                } else if let hint = playback.reviewHint {
                     Text(hint).font(.callout).multilineTextAlignment(.center).lineLimit(2).truncationMode(.middle)
                         .padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                         .padding(.top, 12).padding(.leading, floatingSidebarWidth)
@@ -203,17 +230,26 @@ struct PlayerView: View {
                             .controlSize(.small).fixedSize().help(playback.undoTitle)
                     }.padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                         .padding(.top, 12).padding(.leading, floatingSidebarWidth)
+                } else if fullScreenFooter.isVisible, !fullScreenFooter.isBottomBarVisible,
+                          let summary = playback.repairSummary {
+                    Button(action: saveRepairedCopy) {
+                        Label(summary.recoveryTitle, systemImage: "bandage")
+                            .font(.callout.weight(.medium)).padding(9)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Review the repair and save a separate copy. The original stays unchanged.")
+                    .accessibilityHint("Review and save a repaired copy")
+                    .padding(.top, 12).padding(.leading, floatingSidebarWidth)
                 }
             }
-            .overlay(alignment: .bottom) {
-                if !playback.cameraActive, playback.phase == .ready, !subtitles.text.isEmpty {
-                    Text(subtitles.text)
-                        .font(.title3.weight(.medium)).multilineTextAlignment(.center)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 6))
-                        .padding(.horizontal, 20).padding(.bottom, 80)
-                        .allowsHitTesting(false)
+            .overlay {
+                if playback.phase == .ready {
+                    let transport = PlayerTransport(playback: playback)
+                    PlayerControls(transport: transport, playerView: playerView, footer: fullScreenFooter,
+                                   sidebarWidth: floatingSidebarWidth, subtitles: subtitles.text,
+                                   placement: $controlPosition)
+                        .id(transport.identity)
                 }
             }
             .environment(\.colorScheme, .dark)
@@ -222,8 +258,7 @@ struct PlayerView: View {
                 if playback.hasSidebar {
                     let visible = fullScreenFooter.isSidebarVisible || playback.queue == nil
                     GeometryReader { geometry in
-                        // Keep the floating playback controls reachable in narrow windows.
-                        let bottomClearance: CGFloat = playback.queue == nil ? 0 : (geometry.size.width < 900 ? min(184, max(52, geometry.size.height - 270)) : 52)
+                        let bottomClearance: CGFloat = playback.queue == nil ? 0 : 52
                         ThumbnailList(playback: playback,
                                       onInteraction: fullScreenFooter.setSidebarEditing, loadsImages: visible, focusRequest: fullScreenFooter.focusRequest)
                             .frame(height: max(0, geometry.size.height - bottomClearance))
@@ -239,12 +274,14 @@ struct PlayerView: View {
                     }
                     .environment(\.colorScheme, .dark)
                     .clipped()
+                    // Sliding offscreen alone leaves Search in the keyboard focus loop.
+                    .disabled(!visible)
                     .onDisappear { fullScreenFooter.resetSidebar() }
                 }
             }
             .overlay(alignment: .bottom) {
                 if let queue = playback.queue {
-                    let visible = fullScreenFooter.isVisible
+                    let visible = fullScreenFooter.isBottomBarVisible
                     footer(for: queue)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                             fullScreenFooter.overlayHeight = $0
@@ -254,8 +291,10 @@ struct PlayerView: View {
                         }
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: visible)
                         .clipped()
+                        .disabled(!visible)
                         .allowsHitTesting(visible)
                         .accessibilityHidden(!visible)
+                        .onDisappear { fullScreenFooter.resetBottomBar() }
                 }
             }
         }
@@ -292,6 +331,21 @@ struct PlayerView: View {
                 rotationButton("Rotate Clockwise 90°", icon: "rotate.right", shortcut: "⌘R", turn: 1)
             }
             .disabled(!playback.hasVideo)
+            }
+            if let summary = playback.repairSummary {
+                Button(action: saveRepairedCopy) {
+                    ViewThatFits(in: .horizontal) {
+                        Label(summary.recoveryTitle + " · Save Repaired Copy…", systemImage: "bandage")
+                        Label("Save Repaired Copy…", systemImage: "bandage")
+                        Image(systemName: "bandage").frame(width: 24)
+                    }
+                    .font(.callout.weight(.medium))
+                    .frame(minHeight: 22)
+                    .contentShape(Rectangle())
+                }
+                .layoutPriority(-0.5)
+                .accessibilityLabel(summary.recoveryTitle + ". Save Repaired Copy…")
+                .help(summary.recoveryTitle + ". Save a separate copy without changing the original.")
             }
             if fullScreenFooter.isFullScreen, playback.activeFile != nil {
                 Text(queue.current.lastPathComponent)
@@ -379,31 +433,52 @@ struct PlayerView: View {
         .frame(maxWidth: 240).padding(.horizontal, 12).padding(.bottom, 50)
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "play.rectangle").font(.system(size: 44, weight: .light)).accessibilityHidden(true)
-            Text(playback.browser.root == nil ? "Open a video or folder" : "Choose a file or subfolder").font(.title2.weight(.semibold))
-            Text(playback.browser.root == nil ? "You can also drop files here." : "Use ⌘↑ to go up one level.").foregroundStyle(.secondary)
-            Button("Open…", action: chooseFiles).buttonStyle(.glassProminent).padding(.top, 5)
-            if playback.canUndoTrash {
-                Button(playback.undoTitle, action: playback.undoTrash)
-                    .buttonStyle(.borderless)
-            }
-        }.padding(24)
+    @ViewBuilder private var emptyState: some View {
+        if playback.browser.root == nil {
+            LiquidFrames(targeted: dropTargeted, chooseFiles: chooseFiles, chooseFolder: chooseFolder)
+                .overlay(alignment: .bottom) {
+                    if playback.canUndoTrash {
+                        Button(playback.undoTitle, action: playback.undoTrash)
+                            .buttonStyle(.borderless).padding(.bottom, 8)
+                    }
+                }
+        } else {
+            VStack(spacing: 14) {
+                Image(systemName: "play.rectangle").font(.system(size: 44, weight: .light)).accessibilityHidden(true)
+                Text("Choose a file or subfolder").font(.title2.weight(.semibold))
+                Text("Use ⌘↑ to go up one level.").foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button("Open Files…", action: chooseFiles).buttonStyle(.glassProminent)
+                    Button("Open Folder…", action: chooseFolder).buttonStyle(.glass)
+                }
+                .padding(.top, 5)
+                if playback.canUndoTrash {
+                    Button(playback.undoTitle, action: playback.undoTrash)
+                        .buttonStyle(.borderless)
+                }
+            }.padding(24)
+        }
     }
 }
 
 @MainActor
 final class FullScreenFooter: ObservableObject {
+    static let edgeWidth: CGFloat = 24
     @Published private(set) var isFullScreen = false
+    // Transport activity is independent of the two edge-triggered overlays.
     @Published private(set) var isVisible = true
+    @Published private(set) var isBottomBarVisible = false
     @Published private(set) var isSidebarVisible = false
     private let activity = PassthroughSubject<Void, Never>()
     private var inactivity: AnyCancellable?
-    private var controlsInUse = false
-    private var autoHideEnabled = true
+    enum Interaction { case tracks, position, volume, routes, speed, moving, trackpad, contextMenu }
+    private var interactions = Set<Interaction>()
+    var transportFrame = CGRect.zero
     private var voiceOverEnabled = false
     var overlayHeight: CGFloat = 0
+    private(set) var pointerOverBottomBar = false
+    private var bottomBarHide: Task<Void, Never>?
+    private var bottomBarPinned = false
     var sidebarSize: CGSize = .zero
     private(set) var pointerOverSidebar = false
     private var sidebarHide: Task<Void, Never>?
@@ -425,9 +500,9 @@ final class FullScreenFooter: ObservableObject {
         } else if !pointerOverSidebar { scheduleSidebarHide() }
     }
 
-    init() {
+    init(mouseButtonDown: @escaping @MainActor () -> Bool = { NSEvent.pressedMouseButtons != 0 }) {
         inactivity = activity.debounce(for: .seconds(3), scheduler: RunLoop.main).sink { [weak self] in
-            if let self, self.autoHideEnabled, !self.voiceOverEnabled, !self.controlsInUse, NSEvent.pressedMouseButtons == 0 {
+            if let self, !self.voiceOverEnabled, self.interactions.isEmpty, !mouseButtonDown() {
                 self.isVisible = false
             }
         }
@@ -443,15 +518,16 @@ final class FullScreenFooter: ObservableObject {
         activity.send()
     }
 
-    func setAutoHideEnabled(_ enabled: Bool) {
-        autoHideEnabled = enabled
-        show()
+    func setBottomBarPinned(_ pinned: Bool) {
+        bottomBarPinned = pinned
+        refreshBottomBar()
     }
 
     // VoiceOver can move focus without generating pointer or keyboard events.
     func setVoiceOverEnabled(_ enabled: Bool) {
         guard voiceOverEnabled != enabled else { return }
         voiceOverEnabled = enabled
+        refreshBottomBar()
         if enabled {
             sidebarHide?.cancel()
             sidebarHide = nil
@@ -461,12 +537,65 @@ final class FullScreenFooter: ObservableObject {
         show()
     }
 
-    func setControlsInUse(_ value: Bool) {
-        controlsInUse = value
+    func setInteraction(_ interaction: Interaction, active: Bool) {
+        if active {
+            guard interactions.insert(interaction).inserted else { return }
+        } else {
+            guard interactions.remove(interaction) != nil else { return }
+        }
+        if interaction == .tracks { refreshBottomBar() }
         show()
     }
 
+    static func distanceFromBottom(_ point: CGPoint, in bounds: CGRect, flipped: Bool) -> CGFloat? {
+        // A flipped view's bottom edge is maxY, excluded by CGRect.contains.
+        let distance = flipped ? bounds.maxY - point.y : point.y - bounds.minY
+        guard point.x >= bounds.minX, point.x < bounds.maxX,
+              distance >= 0, distance < bounds.height else { return nil }
+        return distance
+    }
+
+    func updateBottomBarPointer(distance: CGFloat?) {
+        let isOver: Bool
+        if let distance, overlayHeight > 0, !interactions.contains(.moving) {
+            isOver = distance < (isBottomBarVisible ? overlayHeight : Self.edgeWidth)
+        } else {
+            isOver = false
+        }
+        guard isOver != pointerOverBottomBar else { return }
+        pointerOverBottomBar = isOver
+        refreshBottomBar()
+    }
+
+    private var keepBottomBar: Bool {
+        pointerOverBottomBar || bottomBarPinned || voiceOverEnabled || interactions.contains(.tracks)
+    }
+
+    private func refreshBottomBar() {
+        bottomBarHide?.cancel()
+        bottomBarHide = nil
+        if keepBottomBar {
+            if !isBottomBarVisible { isBottomBarVisible = true }
+        } else if isBottomBarVisible {
+            bottomBarHide = Self.afterLeavingEdge { [weak self] in self?.isBottomBarVisible = false }
+        }
+    }
+
+    func resetBottomBar() {
+        overlayHeight = 0
+        pointerOverBottomBar = false
+        bottomBarHide?.cancel()
+        bottomBarHide = nil
+        isBottomBarVisible = keepBottomBar
+    }
+
+    func pointerLeftWindow() {
+        updateSidebarPointer(isAtEdge: false, isInsideSidebar: false)
+        updateBottomBarPointer(distance: nil)
+    }
+
     func updateSidebarPointer(isAtEdge: Bool, isInsideSidebar: Bool) {
+        guard !interactions.contains(.moving) else { return }
         let isOver = isAtEdge || (isSidebarVisible && isInsideSidebar)
         guard isOver != pointerOverSidebar else { return }
         pointerOverSidebar = isOver
@@ -514,10 +643,15 @@ final class FullScreenFooter: ObservableObject {
     private func scheduleSidebarHide() {
         guard !voiceOverEnabled, !sidebarEditing, !pinned else { return }
         sidebarHide?.cancel()
-        sidebarHide = Task { [weak self] in
+        sidebarHide = Self.afterLeavingEdge { [weak self] in self?.isSidebarVisible = false }
+    }
+
+    private static func afterLeavingEdge(_ hide: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task {
             do { try await Task.sleep(for: .seconds(1)) }
             catch { return }
-            self?.isSidebarVisible = false
+            guard !Task.isCancelled else { return }
+            hide()
         }
     }
 }

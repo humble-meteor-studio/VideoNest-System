@@ -52,6 +52,11 @@ import Foundation
     player.actionAtItemEnd = .pause
   }
 
+  public var volume: Float {
+    get { player.volume }
+    set { player.volume = newValue }
+  }
+
   public var muted: Bool {
     get { player.isMuted }
     set { player.isMuted = newValue }

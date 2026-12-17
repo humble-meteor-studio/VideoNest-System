@@ -6,7 +6,7 @@ import Foundation
 
 // Preserve the identity of both the file and its containing directory across
 // moves. A new file at the same path must not be used to satisfy Undo.
-struct MediaIdentity: Equatable {
+struct MediaIdentity: Hashable {
     let device: dev_t
     let inode: ino_t
     let birth: Int
@@ -78,12 +78,14 @@ struct MediaMove {
     let isTrash: Bool
 
     var source: URL { entries[0].source }
-    var folder: URL { entries[0].destination.deletingLastPathComponent() }
+    var destination: URL { entries[0].destination }
+    var folder: URL { destination.deletingLastPathComponent() }
 
-    static func trash(_ url: URL, expected: MediaSelection? = nil) throws -> Self {
+    static func trash(_ url: URL, expected: MediaSelection? = nil, validate: () throws -> Void = {}) throws -> Self {
         let selection = try MediaSelection(url)
         if let expected, selection != expected { throw MoveError.changed }
         var location: NSURL?
+        try validate()
         try FileManager.default.trashItem(at: url, resultingItemURL: &location)
         guard let destination = location as URL?,
               let folder = try? MediaIdentity(destination.deletingLastPathComponent(), directory: true) else {
@@ -93,7 +95,29 @@ struct MediaMove {
         return Self(entries: [entry], originalFolder: selection.folder, destinationFolder: folder, isTrash: true)
     }
 
-    static func archive(_ source: URL, subtitles: [URL], into folder: URL, expected: MediaSelection? = nil) throws -> Self {
+    static func relocate(_ target: VideoFileTarget, to destination: URL, renaming: Bool) throws -> Self {
+        let selection = target.selection
+        let folder = try MediaIdentity(destination.deletingLastPathComponent(), directory: true)
+        guard folder.device == selection.file.device else { throw VideoFileAction.Failure.differentVolume }
+        if renaming {
+            guard folder == selection.folder else { throw MoveError.changed }
+        } else if folder == selection.folder {
+            throw VideoFileAction.Failure.sameFolder
+        }
+        let entry = Entry(source: target.url, destination: destination, identity: selection.file)
+        let move = Self(entries: [entry], originalFolder: selection.folder, destinationFolder: folder, isTrash: false)
+        do {
+            try move.transfer(reverse: false)
+        } catch POSIXError.EXDEV {
+            throw VideoFileAction.Failure.differentVolume
+        } catch POSIXError.EEXIST, CocoaError.fileWriteFileExists {
+            throw VideoFileAction.Failure.busyName
+        }
+        return move
+    }
+
+    static func archive(_ source: URL, subtitles: [URL], into folder: URL, expected: MediaSelection? = nil,
+                        validate: () throws -> Void = {}) throws -> Self {
         let selection = try expected ?? MediaSelection(source)
         var entries = [Entry(source: source, destination: folder.appendingPathComponent(source.lastPathComponent),
                              identity: selection.file)]
@@ -107,13 +131,14 @@ struct MediaMove {
         let move = Self(entries: entries,
                         originalFolder: selection.folder,
                         destinationFolder: try MediaIdentity(folder, directory: true), isTrash: false)
-        try move.transfer(reverse: false)
+        try move.transfer(reverse: false, validate: validate)
         return move
     }
 
     func restore() throws { try transfer(reverse: true) }
 
-    private func transfer(reverse: Bool) throws {
+    private func transfer(reverse: Bool, validate: () throws -> Void = {}) throws {
+        try validate()
         guard try MediaIdentity(source.deletingLastPathComponent(), directory: true) == originalFolder,
               try MediaIdentity(folder, directory: true) == destinationFolder else { throw MoveError.changed }
         for entry in entries {

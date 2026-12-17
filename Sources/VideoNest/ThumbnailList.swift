@@ -159,6 +159,19 @@ struct ThumbnailList: View {
                 }
                 Text("\(caption) \(unit)\(total == 1 ? "" : "s")")
                     .help("\(videos) video · \(count - videos) audio")
+                Button {
+                    playback.quickReview.cancel()
+                    playback.showsHealth = true
+                } label: {
+                    if playback.health.running {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "waveform.path.ecg")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Video Health Check")
+                .help(playback.health.running ? playback.health.message : "Video Health Check…")
                 if playback.scanningRecordings && !browsing {
                     ProgressView().controlSize(.small)
                         .accessibilityLabel("Checking recordings")
@@ -290,6 +303,17 @@ struct ThumbnailList: View {
                         ThumbnailRow(url: url, loadsImage: loadsImages,
                                      take: (browsing ? browser.preview?.media : playback.queue)?.takes[url])
                             .id(!browsing && playback.reviewing ? playback.reviews.cachedID(for: url) : nil)
+                            .overlay(alignment: .topLeading) {
+                                if !MediaQueue.isAudio(url), !MediaQueue.isCamera(url) {
+                                    let health = playback.health
+                                    if health.current == url {
+                                        ProgressView().controlSize(.mini).padding(3).background(.black.opacity(0.7), in: Circle())
+                                    } else {
+                                        let active = playback.activeFile == url ? playback.repairSummary : nil
+                                        HealthBadge(status: health.result(url)?.status ?? active?.recoveryStatus ?? .unchecked)
+                                    }
+                                }
+                            }
                             .overlay(alignment: .bottomLeading) {
                                 if !browsing && playback.reviewing, !MediaQueue.isAudio(url) {
                                     let rating = playback.reviews.status(for: url)

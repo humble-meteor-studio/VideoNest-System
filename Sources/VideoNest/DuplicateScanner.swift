@@ -1,43 +1,80 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import AVFoundation
 import CryptoKit
 import Darwin
 import Foundation
 
-struct DuplicateFile: Identifiable, Sendable {
+/// A rename or replacement of the containing directory must invalidate a
+/// saved selection. Adding or removing another file in it must not.
+struct DuplicateParent: Equatable, Codable, Sendable {
+    private let device: dev_t
+    private let inode: ino_t
+    private let birth: Int
+    private let nanos: Int
+
+    init?(_ directory: URL) {
+        var info = stat()
+        guard directory.isFileURL, lstat(directory.path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        birth = info.st_birthtimespec.tv_sec
+        nanos = info.st_birthtimespec.tv_nsec
+    }
+}
+
+struct DuplicateFile: Identifiable, Codable, Sendable {
     let url: URL
     let size: Int64
     let allocated: Int64
     let modified: Date
     let linked: Bool
     private let stamp: CacheStamp
-    private let changed: timespec
+    let parent: DuplicateParent?
+    private let changed: Int
+    private let changedNanos: Int
     var id: URL { url }
 
     init?(_ url: URL) {
         var info = stat()
         guard url.isFileURL, lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              info.st_size > 0, let stamp = CacheStamp(url) else { return nil }
+              info.st_size > 0 else { return nil }
         self.url = url
-        self.stamp = stamp
+        self.stamp = CacheStamp(info)
         size = info.st_size
         allocated = min(size, info.st_blocks * 512)
         linked = info.st_nlink > 1
-        modified = Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec))
-        changed = info.st_ctimespec
+        modified = stamp.modified
+        parent = DuplicateParent(url.deletingLastPathComponent())
+        changed = info.st_ctimespec.tv_sec
+        changedNanos = info.st_ctimespec.tv_nsec
     }
 
     var unchanged: Bool {
         guard let fresh = DuplicateFile(url) else { return false }
-        return stamp == fresh.stamp && changed.tv_sec == fresh.changed.tv_sec && changed.tv_nsec == fresh.changed.tv_nsec
+        return stamp == fresh.stamp && changed == fresh.changed && changedNanos == fresh.changedNanos
+            && size == fresh.size && linked == fresh.linked && parent == fresh.parent
+    }
+
+    // Restoring from Trash changes ctime. Reject a replacement at this path
+    // instead of accepting it as a new candidate for immediate removal.
+    func afterRestore() -> Self? {
+        guard let fresh = Self(url), stamp == fresh.stamp, parent == fresh.parent,
+              !fresh.linked else { return nil }
+        return fresh
     }
 
     private func reader() throws -> FileHandle {
         guard unchanged else { throw CocoaError(.fileReadUnknown) }
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        var opened = stat()
+        guard fstat(fd, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG,
+              CacheStamp(opened) == stamp else {
+            close(fd)
+            throw CocoaError(.fileReadUnknown)
+        }
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
@@ -82,8 +119,13 @@ struct DuplicateFile: Identifiable, Sendable {
     }
 }
 
-struct DuplicateGroup: Identifiable, Sendable {
+struct DuplicateGroup: Identifiable, Codable, Sendable {
     let files: [DuplicateFile]
+    var evidence: [URL: DuplicateEvidence] = [:]
+    // Without the original reference we can still align the remaining clocks,
+    // but their similarity scores were not measured against the new reference.
+    var relativeOffsets: [URL: Double]?
+    var offsets: [URL: Double] { relativeOffsets ?? evidence.mapValues(\.offset) }
     var id: URL { files[0].url }
 
     // Hard links may survive outside the scanned list. APFS clones and snapshots
@@ -94,9 +136,56 @@ struct DuplicateGroup: Identifiable, Sendable {
     }
 }
 
-struct DuplicateScan: Sendable {
+/// A folder comes only from the browser. Explicit selections and library
+/// results never acquire a scope by inferring a parent from the first file.
+struct DuplicateScope: Sendable {
+    let root: URL?
+    let visible: [URL]
+    let options: FolderOptions
+
+    var recursiveList: Bool { root != nil && options.recursive }
+
+    @concurrent func scan(includeSubfolders: Bool, visual: Bool = false,
+                          progress: @Sendable (String) async -> Void = { _ in }) async throws -> DuplicateScan {
+        try Task.checkCancellation()
+        var files = visible
+        var skippedFolders = 0
+        if let root {
+            if includeSubfolders && !recursiveList {
+                await progress("Looking for videos in subfolders…")
+                var info = stat()
+                guard root.isFileURL, lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+                    throw CocoaError(.fileReadNoSuchFile)
+                }
+                var recursive = options
+                recursive.recursive = true
+                // Reuse the sidebar rules for packages, links, hidden folders
+                // and the user’s configured archive. No camera probing here.
+                let listing = try FolderListing.read(root, options: recursive, order: .name, audioOnly: false)
+                files = listing.media?.files ?? []
+                skippedFolders = listing.skipped
+            } else if !includeSubfolders {
+                let folder = root.standardizedFileURL
+                files = try files.filter {
+                    try Task.checkCancellation()
+                    return $0.deletingLastPathComponent().standardizedFileURL == folder
+                }
+            }
+        }
+        try Task.checkCancellation()
+        await progress("Checking file sizes…")
+        var result = try await DuplicateScan.scan(files, visual: visual, progress: progress)
+        try Task.checkCancellation()
+        result.skippedFolders = skippedFolders
+        return result
+    }
+}
+
+struct DuplicateScan: Codable, Sendable {
     var verified: [DuplicateGroup] = []
     var suggestions: [DuplicateGroup] = []
+    var videoCount = 0
+    var skippedFolders = 0
     var skipped = 0
     var unavailableSamples = 0
 
@@ -109,6 +198,7 @@ struct DuplicateScan: Sendable {
             try Task.checkCancellation()
             if let file = DuplicateFile(url) { files.append(file) } else { result.skipped += 1 }
         }
+        result.videoCount = files.count
         var buckets = Dictionary(grouping: files, by: \.size).values.filter { $0.count > 1 }
         for sample in [true, false] {
             var next: [[DuplicateFile]] = []
@@ -147,78 +237,18 @@ struct DuplicateScan: Sendable {
         guard visual else { return result }
         // Each exact set contributes only one candidate to the visual pass.
         let redundant = Set(result.verified.flatMap { $0.files.dropFirst().map(\.url) })
-        var bins: [Int: [FrameSample]] = [:]
-        for (i, file) in files.enumerated() where !redundant.contains(file.url) {
+        let candidates = files.filter { !redundant.contains($0.url) }
+        var index = DuplicateFingerprintIndex()
+        for (i, file) in candidates.enumerated() {
             try Task.checkCancellation()
-            await progress("Checking visual similarity · \(i + 1) of \(files.count)…")
+            await progress("Checking visual similarity · \(i + 1) of \(candidates.count)…")
             do {
-                let sample = try await FrameSample(file)
-                // Bound work for large libraries with thousands of equal-length clips.
-                let key = Int(sample.duration)
-                var found = false
-                for bin in (key - 1)...(key + 1) {
-                    if let j = bins[bin]?.suffix(128).firstIndex(where: { $0.similar(to: sample) }) {
-                        bins[bin]?[j].files.append(file)
-                        found = true
-                        break
-                    }
-                }
-                if !found { bins[key, default: []].append(sample) }
+                let sample = try await DuplicateFingerprintCache.shared.read(file)
+                try index.insert(file, sample: sample)
             } catch { try Task.checkCancellation(); result.unavailableSamples += 1 }
         }
-        result.suggestions = bins.values.flatMap { $0 }.compactMap { sample in
-            guard sample.files.count > 1 else { return nil }
-            let current = sample.files.filter(\.unchanged)
-            return current.count > 1 ? DuplicateGroup(files: current) : nil
-        }
+        try Task.checkCancellation()
+        result.suggestions = try index.groups()
         return result
-    }
-}
-
-// Conservative suggestions only, limited to AVFoundation-readable media.
-// Reject static or almost-blank frames to avoid matching unrelated titles.
-private struct FrameSample {
-    var files: [DuplicateFile]
-    let duration: Double
-    let pixels: [[UInt8]]
-
-    init(_ file: DuplicateFile) async throws {
-        let asset = try SystemInspector.localAsset(file.url)
-        let duration = try await asset.load(.duration).seconds
-        guard duration.isFinite, (1...31_536_000).contains(duration) else { throw CocoaError(.fileReadCorruptFile) }
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 128, height: 128)
-        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.1, preferredTimescale: 600)
-        generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
-        var samples: [[UInt8]] = []
-        for fraction in [0.2, 0.5, 0.8] {
-            try Task.checkCancellation()
-            let image = try await generator.image(at: CMTime(seconds: fraction * duration, preferredTimescale: 600)).image
-            var gray = [UInt8](repeating: 0, count: 16 * 16)
-            try gray.withUnsafeMutableBytes { pixels in
-                guard let c = CGContext(data: pixels.baseAddress, width: 16, height: 16, bitsPerComponent: 8,
-                                        bytesPerRow: 16, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                c.interpolationQuality = .high
-                c.draw(image, in: CGRect(x: 0, y: 0, width: 16, height: 16))
-            }
-            guard Int(gray.max()!) - Int(gray.min()!) > 45 else { throw CocoaError(.fileReadCorruptFile) }
-            samples.append(gray)
-        }
-        guard Self.difference(samples[0], samples[2]) > 12, file.unchanged else { throw CocoaError(.fileReadCorruptFile) }
-        self.duration = duration
-        files = [file]
-        pixels = samples
-    }
-
-    private static func difference(_ a: [UInt8], _ b: [UInt8]) -> Int {
-        zip(a, b).reduce(0) { sum, pair in sum + abs(Int(pair.0) - Int(pair.1)) } / a.count
-    }
-
-    func similar(to other: Self) -> Bool {
-        abs(duration - other.duration) < 0.75
-            && zip(pixels, other.pixels).allSatisfy { Self.difference($0, $1) < 9 }
     }
 }

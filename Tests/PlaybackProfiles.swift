@@ -14,7 +14,7 @@ enum PlaybackProfiles {
     }
 
     enum Expect: String {
-        case any, system, decoder, silent, reject, disabled, review, alternates
+        case any, original, recovered, interrupted, system, decoder, silent, reject, disabled, review, alternates
     }
 
     static func main() async {
@@ -136,6 +136,62 @@ enum PlaybackProfiles {
             layer.isReadyForDisplay && output.hasNewPixelBuffer(forItemTime: item.currentTime())
         }
         let first = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+        if expect == .original, playback.itemSource != .original || playback.localMovie != nil {
+            throw Failure("A fixed-size movie left the original playback route")
+        }
+        if expect == .recovered {
+            guard playback.itemSource == .recovered, playback.localMovie != nil,
+                  try await video.load(.formatDescriptions).count == 2 else {
+                throw Failure("Expected two H.264 configurations")
+            }
+            // Seeking past a transition is not sufficient. Decode through
+            // both size changes and require a fresh picture on either side.
+            for change in [3.0, 6.0] {
+                playback.seek(to: change - 0.6)
+                var before = false
+                try await wait("picture across resolution change") {
+                    let time = item.currentTime()
+                    guard output.hasNewPixelBuffer(forItemTime: time) else { return false }
+                    let sample = output.pixelBufferAndDisplayTime(forItemTime: time)
+                    let pts = sample.itemTimeForDisplay.seconds
+                    guard sample.pixelBuffer != nil, abs(pts - time.seconds) < 0.1 else { return false }
+                    if (change - 0.65..<change).contains(pts) { before = true }
+                    return before && (change + 0.1...change + 0.8).contains(pts)
+                }
+            }
+        }
+        if expect == .interrupted {
+            guard playback.itemSource == .recovered, let audio = try await item.asset.loadTracks(withMediaType: .audio).first,
+                  try await audio.load(.segments).contains(where: {
+                      $0.isEmpty && (0.95...1.05).contains($0.timeMapping.target.duration.seconds)
+                  }) else { throw Failure("Expected an AAC gap on the recovered timeline") }
+            // The bad IDR and its dependent frames must be absent, with the
+            // next IDR still at its original time, not one second earlier.
+            let reader = try AVAssetReader(asset: item.asset)
+            let provider = reader.outputProvider(for: AVAssetReaderTrackOutput(track: video, outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            ]))
+            try reader.start()
+            var stamps: [Double] = []
+            while let sample = try await provider.next() {
+                guard sample.withUnsafeSampleBuffer({ $0.imageBuffer != nil }) else { throw Failure("No decoded picture") }
+                stamps.append(sample.presentationTimeStamp.seconds)
+            }
+            guard reader.status == .completed, stamps.count == 200,
+                  (3.94...4.01).contains(stamps[99]), (5.0...5.05).contains(stamps[100]),
+                  (8.95...9.01).contains(stamps[199]) else { throw Failure("Expected 200 decoded pictures with a gap at 4 s, got \(stamps.count)") }
+            playback.seek(to: 3.6)
+            var seenBefore = false
+            try await wait("picture after missing keyframe") {
+                let t = item.currentTime()
+                guard output.hasNewPixelBuffer(forItemTime: t) else { return false }
+                let sample = output.pixelBufferAndDisplayTime(forItemTime: t)
+                guard sample.pixelBuffer != nil else { return false }
+                let time = sample.itemTimeForDisplay.seconds
+                if (3.6..<4.0).contains(time) { seenBefore = true }
+                return seenBefore && (5.05...5.6).contains(time) && abs(time - t.seconds) < 0.1
+            }
+        }
         if expect == .alternates {
             guard playback.audioTracks.options.count == 2,
                   playback.subtitles.options.contains(where: { $0.id == .native(0) }) else {
@@ -218,7 +274,9 @@ enum PlaybackProfiles {
         if decoded != nil {
             guard await playback.captureFrame() != nil else { throw Failure("Frame export") }
         }
-        let interval = 1 / Double(fps)
+        // The interrupted fixture still has a 25 fps cadence near the
+        // anchor. Its whole-track average includes one second without video.
+        let interval = expect == .interrupted ? 1.0 / 25 : 1 / Double(fps)
         var previous = 0.0
         for direction in (stress ? [0, 1, 1, 1, -1, -1, -1] : [0, 1, -1]) {
             if direction != 0 { playback.stepFrame(direction, whileHeld: { true }) }
@@ -233,6 +291,24 @@ enum PlaybackProfiles {
                 else { return false }
                 previous = shown
                 return true
+            }
+        }
+        if stress {
+            // Check decoded pictures while dragging in both directions. The
+            // player clock alone can advance even when video output stalls.
+            for fraction in [0.72, 0.18] {
+                let target = fraction * item.duration.seconds
+                playback.previewSeek(to: target)
+                try await wait("picture during scrub at \(fraction)") {
+                    let time = item.currentTime()
+                    guard abs(time.seconds - target) < 0.1, output.hasNewPixelBuffer(forItemTime: time) else { return false }
+                    let frame = output.pixelBufferAndDisplayTime(forItemTime: time)
+                    return frame.pixelBuffer != nil && abs(frame.itemTimeForDisplay.seconds - target) < interval + 0.08
+                }
+            }
+            playback.seek(to: 1.5)
+            try await wait("paused scrub release") {
+                abs(item.currentTime().seconds - 1.5) < 0.01 && player.timeControlStatus == .paused
             }
         }
         if env["VN_TIMINGS"] == "1" { print("TIMING ms first", first, "seeks", seekTimes) }

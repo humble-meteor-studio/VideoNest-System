@@ -59,16 +59,8 @@ struct CameraViewMenu: View {
 
 struct IntegratedCameraView: View {
   @ObservedObject var player: Player
-  func button(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Image(systemName: icon).frame(width: 24, height: 26).contentShape(Rectangle())
-    }
-    .buttonStyle(.plain).help(title).accessibilityLabel(title)
-  }
-  func time(_ frame: Int) -> String {
-    let t = Int(Double(frame) / frameRate)
-    return String(format: "%02d:%02d", t / 60, t % 60)
-  }
+  let controlsVisible: Bool
+
   @ViewBuilder var viewOverlay: some View {
     if let tour = player.tour {
       Button {
@@ -82,7 +74,7 @@ struct IntegratedCameraView: View {
           .vertical, 8)
       }.buttonStyle(.plain).glassEffect().help("Stop samples and inspect this frame")
         .accessibilityLabel("Stop samples")
-    } else if player.controls && player.mode != .single {
+    } else if controlsVisible && player.mode != .single {
       if player.mode == .dual {
         HStack(spacing: 0) {
           ForEach([0, 180], id: \.self) { offset in
@@ -99,36 +91,6 @@ struct IntegratedCameraView: View {
     }
   }
 
-  var bar: some View {
-    HStack(spacing: 10) {
-      button(
-        player.playing ? "pause.fill" : "play.fill", player.playing ? "Pause" : "Play",
-        player.onToggle ?? player.toggle)
-      button(
-        player.audioUnavailable
-          ? "speaker.slash" : (player.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"),
-        player.audioUnavailable ? "Audio unavailable" : (player.muted ? "Unmute" : "Mute")
-      ) {
-        player.toggleMute()
-      }.disabled(player.audioUnavailable)
-      Text(time(player.position)).monospacedDigit()
-      Slider(
-        value: Binding(
-          get: { Double(player.position) }, set: { player.scrub(Int($0.rounded()), final: false) }),
-        in: 0...Double(max(player.total - 1, 1)),
-        onEditingChanged: { editing in if !editing { player.scrub(player.position, final: true) } }
-      )
-      .accessibilityLabel("Playback position")
-      Text(time(player.total)).monospacedDigit()
-      button("arrow.up.left.and.arrow.down.right", "Toggle full screen", player.fullscreen)
-    }
-    .font(.system(size: 14, weight: .medium))
-    .padding(.horizontal, 20).padding(.vertical, 11)
-    .glassEffect(.regular, in: Capsule())
-    .frame(maxWidth: 740)
-    .padding(18)
-    .onHover { player.hovering($0) }
-  }
   var body: some View {
     ZStack {
       Color.black
@@ -149,12 +111,6 @@ struct IntegratedCameraView: View {
               }
             }.padding(.top, 16)
           }
-          .overlay(alignment: .bottom) {
-            if player.controls {
-              bar.padding(.bottom, 56).transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-          }
-          .animation(.easeInOut(duration: 0.22), value: player.controls)
       } else if player.loading {
         ProgressView().controlSize(.large).accessibilityLabel("Opening recording")
       } else if let message = player.message {

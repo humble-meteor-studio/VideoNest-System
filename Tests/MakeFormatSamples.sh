@@ -63,3 +63,49 @@ printf '1\n00:00:00,000 --> 00:00:02,000\nOpening\n\n2\n00:00:04,000 --> 00:00:0
 "$ff" -nostdin -loglevel error -n -i "$out/tracks.mkv" -map 0:v -map 0:a:0 -c copy "$out/dts-only.mkv"
 # Non-playable input exercises failure handling without any private media.
 printf 'No playable media\n' > "$out/not-media.avi"
+
+# A single avc1 description covering three independently encoded segments.
+# The same parameter sets also repeat in a normal, fixed-size control.
+for shape in 320x180 640x360; do
+    "$ff" -nostdin -loglevel error -n -f lavfi -i "testsrc2=s=${shape}:r=25:d=3" -an \
+        -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 25 -bf 0 -x264-params repeat-headers=1 \
+        -f h264 "$out/$shape.h264"
+done
+cat "$out"/{320x180,640x360,320x180}.h264 > "$out/switches.h264"
+for name in 320x180 switches; do
+    duration=3
+    if [[ $name == switches ]]; then duration=9; fi
+    "$ff" -nostdin -loglevel error -n -fflags +genpts -r 25 -i "$out/$name.h264" \
+        -f lavfi -i "anullsrc=r=48000:cl=stereo:d=$duration" -map 0:v -map 1:a -c:v copy -c:a aac \
+        -movflags +faststart "$out/$name.mp4"
+done
+
+# A recording with a wrong profile, an AAC dropout and an unusable keyframe.
+# Keep the time of each retained packet, including the first one after the gap.
+"$ff" -nostdin -loglevel error -n -f lavfi -i "testsrc2=s=320x180:r=25:d=9" \
+    -f lavfi -i "sine=sample_rate=48000:frequency=557:duration=9" -ac 2 -c:a aac \
+    -af "aselect='not(between(t,2,3))'" -c:v libx264 -preset ultrafast -g 25 -bf 0 \
+    -x264-params repeat-headers=1:scenecut=0 -use_editlist 0 "$out/interrupted.mp4"
+python3 - "$out/interrupted.mp4" <<'PY'
+import pathlib, sys
+movie = pathlib.Path(sys.argv[1])
+data = bytearray(movie.read_bytes())
+config = data.index(b'avcC') + 4
+length = int.from_bytes(data[config + 6:config + 8], 'big')
+sps = data[config + 8:config + 8 + length]
+data[config + 1:config + 3] = bytes(2)
+# Find the fifth in-band SPS (4 s), then mark its IDR as damaged.
+pos = 0
+for _ in range(5):
+    pos = data.index(sps, pos) + length
+while pos < config:
+    size = int.from_bytes(data[pos:pos + 4], 'big')
+    assert size > 0
+    if data[pos + 4] & 31 == 5:
+        data[pos + 4] |= 0x80
+        break
+    pos += 4 + size
+else:
+    raise ValueError('Missing test IDR')
+movie.write_bytes(data)
+PY

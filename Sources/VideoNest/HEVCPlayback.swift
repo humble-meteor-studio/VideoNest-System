@@ -168,6 +168,7 @@ final class HEVCPlayback: ObservableObject {
     private let clock = AVSampleBufferRenderSynchronizer()
     private let audio: HEVCAudio?
     private let delay: Int64
+    private var previewPosition: Int?
     private var videoTask: Task<Void, Never>?
     private var audioTask: Task<Void, Never>?
     private var position = 0
@@ -232,6 +233,31 @@ final class HEVCPlayback: ObservableObject {
         }
     }
 
+    // Keep the clock and audio stopped until release. Reuse the current
+    // decoder and finish one picture before chasing the latest position.
+    func previewSeek(to seconds: Double) {
+        guard !stopped, seconds.isFinite else { return }
+        let target = min(duration, max(0, seconds))
+        let next = source.position(target)
+        if previewPosition == nil { freeze(at: target) }
+        requestedTime = target
+        previewPosition = next
+        guard videoTask == nil else { return }
+        videoTask = Task { [weak self, frames] in
+            do {
+                while let position = self?.previewPosition {
+                    let frame = try await frames.picture(at: position)
+                    guard !Task.isCancelled, let self else { return }
+                    self.display(frame, at: position)
+                    if position == self.previewPosition {
+                        self.videoTask = nil
+                        return
+                    }
+                }
+            } catch { if !Task.isCancelled { self?.fail(error) } }
+        }
+    }
+
     func seek(to seconds: Double) {
         guard !stopped, seconds.isFinite else { return }
         let target = min(duration, max(0, seconds))
@@ -270,6 +296,7 @@ final class HEVCPlayback: ObservableObject {
     }
 
     private func freeze(at time: Double) {
+        previewPosition = nil
         videoTask?.cancel()
         audioTask?.cancel()
         videoTask = nil

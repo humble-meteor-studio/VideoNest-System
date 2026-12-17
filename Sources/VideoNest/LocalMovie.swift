@@ -19,6 +19,7 @@ extension MovieBytes {
 final class LocalMovie: NSObject, AVAssetResourceLoaderDelegate, Sendable {
     let asset: AVURLAsset
     private let input: any MovieBytes
+    var repairSummary: RepairSummary? { (input as? AVCRecovery)?.summary }
     var decoderRoute: ContainerRoute? { (input as? DecoderPlayback)?.route }
     var usesCompatibilityDecoder: Bool { decoderRoute != nil }
     private let type: UTType

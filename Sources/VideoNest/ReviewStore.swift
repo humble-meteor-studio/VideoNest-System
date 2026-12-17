@@ -346,6 +346,16 @@ final class ReviewStore {
         return match
     }
 
+    // Duplicate scans can reach subfolders outside the active review queue.
+    func isKept(_ url: URL) -> Bool {
+        guard storageError == nil, let id = liveID(for: url) else { return true }
+        return ratings[id] == .keep
+    }
+
+    func duplicateRating(_ identity: String) -> ReviewStatus? {
+        storageError == nil ? ratings[identity] ?? .unreviewed : nil
+    }
+
     func status(for url: URL) -> ReviewStatus {
         identities[url].flatMap { ratings[$0] } ?? .unreviewed
     }

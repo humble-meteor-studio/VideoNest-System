@@ -42,6 +42,22 @@ MKV with FLAC uses macOS to decode the original audio packets. Tested layouts in
 
 The player also opened standalone AAC, ALAC in M4A, MP3, WAV, FLAC, AIFF, CAF, Ogg Vorbis and Opus test files. Profiles, hardware capabilities and damaged or protected files can affect playback.
 
+## Recovery for interrupted H.264 recordings
+
+With **Allow Compatibility Playback** enabled, VideoNest can recover some local MP4, M4V and MOV recordings in memory. **File Information** shows **Recovered H.264 playback** when this happens. The original file stays unchanged.
+
+- VideoNest can use H.264 configuration data inside keyframes to correct a conflicting profile in the file header or follow a change in resolution.
+- When a damaged frame can be identified safely, the previous picture stays on screen until the next independently decodable keyframe. Later frames keep their original timestamps.
+- For supported AAC recordings with missing audio packets, VideoNest leaves silence in the gaps so later sound stays aligned with the video. Short pauses or visible glitches can remain.
+
+Recovery needs readable MP4 sample tables, a single H.264 track and usable keyframes with configuration data. It cannot reconstruct missing footage. Fragmented or encrypted files and complex edit lists may prevent recovery. Checks of dependent frames are limited to simple, ordered video tracks with at most 100,000 samples and a media section of at most 512 MiB. Larger recordings can still receive keyframe checks.
+
+**File → Video Health Check…** checks playback tracks by decoding them locally. Some playback routes, including 360° recordings, are outside its scope. Unsupported tracks and inconclusive reads are reported separately from damage. A successful decode cannot detect all picture defects or identify footage missing from an otherwise valid file. The orange marks locate known skipped frames and audio gaps. A repaired header alone may have no marked interval.
+
+**File → Save Repaired Copy…** writes a new MP4 for MP4 or M4V input, or a MOV for MOV input. VideoNest saves the corrected sample index and timing without re-encoding. It retains embedded tracks and metadata. External subtitles are separate files. The copy may contain unused original data, including damaged samples.
+
+Before the new file appears, VideoNest checks track identities and duration, decodes the expected video frames in presentation order and checks each audio track using macOS. If verification fails or the destination already exists, choose another location or keep using in-memory playback. Decoding cannot guarantee that every picture is free of visible damage.
+
 ## HEVC (H.265) playback
 
 Compatible MP4 and MOV files continue to use macOS playback.

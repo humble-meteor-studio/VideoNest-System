@@ -4,6 +4,10 @@
 import AVKit
 
 final class ZoomablePlayerView: AVPlayerView {
+    // The PiP session belongs to the player, even while the transport panel is hidden.
+    let pictureInPicture = PlayerPictureInPicture()
+    var currentVideoLayer: AVPlayerLayer? { videoLayer(in: self) }
+
     private var quarterTurns = 0
     private(set) var isMirrored = false
     private weak var transformedLayer: AVPlayerLayer?
@@ -47,7 +51,7 @@ final class ZoomablePlayerView: AVPlayerView {
             return
         }
         // AVKit owns the player layer. Transform the picture without moving the playback controls.
-        guard let layer = videoLayer(in: self), !layer.videoRect.isEmpty, !layer.bounds.isEmpty else { return }
+        guard let layer = currentVideoLayer, !layer.videoRect.isEmpty, !layer.bounds.isEmpty else { return }
         if transformedLayer !== layer {
             transformedLayer?.setAffineTransform(.identity)
             transformedLayer = layer

@@ -34,9 +34,13 @@ final class Playback: ObservableObject {
         let title: String
         let perform: (Playback) throws -> Void
         var recording: (receipt: MoveReceipt, session: UUID, index: Int)?
+        var cleanup: CleanupUndo?
     }
 
     let quickReview = QuickReview()
+    let health = HealthScan()
+    @Published var showsHealth = false
+    let duplicates = DuplicateReview()
     @Published var showsDuplicates = false
     let engine = PlaybackCoordinator()
     private var engineChanges: AnyCancellable?
@@ -99,7 +103,6 @@ final class Playback: ObservableObject {
                     guard let self, self.cameraActive else { return }
                     self.quickReview.startTour(self, style: style)
                 }
-                player.onToggle = { [weak self] in self?.togglePlaying() }
                 player.onRecordingChanged = { [weak self] in self?.retryCameraScan() }
                 player.onMuteChange = { [weak self] value in
                     guard let self else { return }
@@ -121,6 +124,7 @@ final class Playback: ObservableObject {
                     }
             }
             let frame = min(Double(max(0, take.count - 1)), max(0, (resume ?? 0) * frameRate))
+            cameraPlayer?.volume = player.volume
             cameraPlayer?.muted = quickReview.mutePreference ?? player.isMuted
             let autoplay = resume == nil && !(reviewing && reviewSamples) && !quickReview.isRunning
                 && !UserDefaults.standard.bool(forKey: PlayerPreferences.startPaused)
@@ -230,17 +234,25 @@ final class Playback: ObservableObject {
             guard let take = queue?.currentTake, take.reviewable, let camera, camera.current == take,
                   camera.canRate, !preparingReviews else { return false }
         }
-        return !reviewing || canSkipReview
+        if reviewing { return canSkipReview }
+        return cameraActive || mediaReadyForFileAction
     }
     var canTrash: Bool { canMoveSelection && (!cameraActive || (verifiedTrash != nil && verifiedTrash == queue?.currentTake?.version)) }
     var canArchive: Bool { canMoveSelection && activeFile.map { !MediaQueue.isAudio($0) } == true }
 
-    private var queueID = UUID()
-    private var selectedIdentity: MediaSelection?
+    private(set) var queueID = UUID()
+    private(set) var selectedIdentity: MediaSelection?
     private var undoHistory: [UndoOperation] = []
+    private var cleanupTask: Task<Void, Never>?
     private var messageTask: Task<Void, Never>?
     private var sortTask: Task<Void, Never>?
-    var undoTitle: String { undoHistory.last?.title ?? "Undo" }
+    var duplicateUndoID: UUID? { undoHistory.last?.cleanup?.id }
+
+    var undoTitle: String {
+        guard let last = undoHistory.last else { return "Undo" }
+        if let batch = last.cleanup { return "\(last.title) · \(batch.moves.count)" }
+        return last.title
+    }
     private var openTask: Task<Void, Never>?
     init() {
         engineChanges = engine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
@@ -367,6 +379,7 @@ final class Playback: ObservableObject {
                   let (listing, changed, renamed, additions, ids, changedTakes) = result else { return }
             if snapshot != (preview ? browser.preview?.media : queue)?.revision { continue }
             if order != fileSort { continue }
+            health.revalidate()
             if !preview && (trackIDs != reviewing || selected != activeFile || criteria != filter || filterProgress != nil || preparingReviews) {
                 continue
             }
@@ -532,6 +545,7 @@ final class Playback: ObservableObject {
 
     private func open(_ urls: [URL], expandSingle: Bool, picked: (FolderListing, MediaQueue)?, request: ReviewRequest? = nil) {
         guard !fileOperation else { return }
+        health.revalidate()
         quickReview.cancel()
         retryTask?.cancel()
         openTask?.cancel()
@@ -844,7 +858,10 @@ final class Playback: ObservableObject {
         removeMovedItem(selection)
     }
 
+    var willRemoveCurrentItem: (() -> Void)?
+
     private func removeMovedItem(_ original: MediaQueue) {
+        willRemoveCurrentItem?()
         var selection = original
         retryTask?.cancel()
         openTask?.cancel()
@@ -916,6 +933,10 @@ final class Playback: ObservableObject {
     func undoTrash() {
         guard !fileOperation else { return }
         guard let operation = undoHistory.last else { return }
+        if let cleanup = operation.cleanup {
+            undoCleanup(cleanup)
+            return
+        }
         if let move = operation.recording {
             beginOperation()
             Task {
@@ -980,6 +1001,8 @@ final class Playback: ObservableObject {
 
     func shutdown() async {
         close()
+        await health.stop()
+        await duplicates.shutdown()
         reviews.flush()
         await engine.shutdown()
     }
@@ -1165,9 +1188,15 @@ extension Playback {
               !reviewPassEnded, filterProgress == nil, openError == nil, let file = activeFile,
               !MediaQueue.isAudio(file) else { return false }
         if cameraActive { return phase == .ready || cameraFailure != nil || camera?.message != nil }
+        return mediaReadyForFileAction
+    }
+
+    private var mediaReadyForFileAction: Bool {
         if case .failed = phase { return true }
-        if let direct = engine.hevc { return phase == .ready && direct.image != nil }
-        return phase == .cancelled || (phase == .ready && displayReady && player.currentItem?.status == .readyToPlay)
+        if phase == .cancelled { return true }
+        guard phase == .ready, let file = activeFile else { return false }
+        if let direct = engine.hevc { return direct.image != nil }
+        return (MediaQueue.isAudio(file) || displayReady) && player.currentItem?.status == .readyToPlay
     }
     var canRate: Bool {
         canSkipReview && phase == .ready && reviews.storageError == nil &&
@@ -1445,5 +1474,200 @@ extension Playback {
             }
             hint("Preview data imported")
         } catch { openError = error.localizedDescription }
+    }
+}
+
+extension Playback {
+    private struct CleanupUndo {
+        let id = UUID()
+        var moves: [MediaMove]
+        let session: UUID
+        let positions: [URL: Int]
+    }
+
+    func cleanDuplicates(_ plan: [DuplicateCleanup.Item], archiveFolder: String?,
+                         progress: @escaping @MainActor (String) -> Void,
+                         completion: @escaping @MainActor ([DuplicateCleanup.Result]) -> Void) {
+        guard !fileOperation, !preparingReviews, !browser.loading, filterProgress == nil else {
+            completion(plan.map { .init($0.file.url, "Another operation is in progress.", notProcessed: true) })
+            return
+        }
+        beginOperation()
+        cleanupTask = Task {
+            let report = await DuplicateCleanup.perform(plan, archiveFolder: archiveFolder,
+                isKept: { self.reviews.isKept($0) }, progress: progress)
+            let moved = Set(report.results.filter(\.moved).map(\.url))
+            if !report.moves.isEmpty {
+                var positions = [URL: Int]()
+                for (index, file) in (queue?.files ?? []).enumerated() where moved.contains(file) {
+                    positions[file] = index
+                }
+                let title = archiveFolder == nil ? "Undo Move to Trash" : "Undo Archive"
+                let count = report.moves.count
+                registerUndo(title: title, message: "Moved \(count) \(count == 1 ? "video" : "videos")") { _ in }
+                undoHistory[undoHistory.count - 1].cleanup = CleanupUndo(
+                    moves: report.moves, session: queueID, positions: positions)
+            }
+            cleanupTask = nil
+            finishCleanup(removing: moved)
+            completion(report.results)
+        }
+    }
+
+    func cancelDuplicateCleanup() { cleanupTask?.cancel() }
+
+    private func undoCleanup(_ batch: CleanupUndo) {
+        beginOperation()
+        Task {
+            let outcome = await DuplicateCleanup.restore(batch.moves)
+            if outcome.remaining.isEmpty {
+                discardUndo()
+            } else {
+                // Leave only failures on top of the stack. A retry must never
+                // touch a new file at an already restored path.
+                undoHistory[undoHistory.count - 1].cleanup?.moves = outcome.remaining
+                undoMessage = nil
+                undoFailed = true
+                openError = "Could not restore \(outcome.remaining.count). Check the paths in Finder, then try Undo again.\n\n"
+                    + outcome.errors.prefix(4).joined(separator: "\n")
+            }
+            var restored = [URL: Int]()
+            if batch.session == queueID {
+                // A failed row before a successful one still occupies no space
+                // in an explicit queue. Account for gaps until the next retry.
+                let returning = Set(outcome.restored.map(\.source))
+                let present = Set(queue?.files ?? [])
+                var missing = 0
+                for (file, index) in batch.positions.sorted(by: { $0.value < $1.value }) {
+                    if returning.contains(file) { restored[file] = index - missing }
+                    else if !present.contains(file) { missing += 1 }
+                }
+            }
+            duplicates.didRestore(outcome.restored, batch: batch.id)
+            finishCleanup(removing: Set(outcome.restored.map(\.destination)), restoring: restored)
+        }
+    }
+
+    // Explicit selections have no watcher. Update them too, without adding
+    // recursive scan results that were never in this playback session.
+    private func finishCleanup(removing removed: Set<URL>, restoring positions: [URL: Int] = [:]) {
+        finishOperation()
+        if sortTask != nil { scheduleSort() }
+        guard !removed.isEmpty || !positions.isEmpty else { return }
+        health.revalidate()
+        let previous = queue
+        let current = activeFile
+        let remaining = (previous?.files ?? []).filter { !removed.contains($0) }
+        var files = remaining
+        if !positions.isEmpty {
+            let retained = Set(remaining)
+            var pending = remaining[...]
+            files = []
+            for (url, index) in positions.sorted(by: { $0.value < $1.value }) where !retained.contains(url) {
+                let prefix = pending.prefix(max(0, index - files.count))
+                files += prefix
+                pending = pending.dropFirst(prefix.count)
+                files.append(url)
+            }
+            files += pending
+        }
+        guard files != (previous?.files ?? []) else { return }
+        if let current, removed.contains(current) { willRemoveCurrentItem?() }
+        guard !files.isEmpty else {
+            closePlayback()
+            selectedIdentity = nil
+            queue = nil
+            noMoreMatches = !searchTerm.isEmpty
+            if reviewing { progress.ended = true }
+            if browser.preview == nil { browse(browser.root, direction: .refresh) }
+            return
+        }
+        let retainedIndex = current.flatMap { files.firstIndex(of: $0) }
+        let before = previous.map { $0.files.prefix($0.index).count { !removed.contains($0) } } ?? 0
+        let index = retainedIndex ?? min(before, files.count - 1)
+        queue = MediaQueue(files: files, index: index, takes: previous?.takes ?? [:])
+        if retainedIndex == nil && (current != nil || !positions.isEmpty) {
+            if let next = visiblePosition != nil ? queue?.current : neighbor(1) ?? neighbor(-1) {
+                pendingResume = (next, 0)
+                activate(next)
+            } else { endSelection() }
+        }
+        if !positions.isEmpty {
+            if sessionFolder != nil { scheduleSort() }
+            if allowed != nil { applyFilter(currentFilter) }
+        }
+    }
+}
+
+extension Playback {
+    var fileActionTarget: VideoFileTarget? {
+        guard canMoveSelection, !cameraActive, !preparingReviews, !showsDuplicates,
+              let file = activeFile, MediaQueue.videoExtensions.contains(file.pathExtension.lowercased()),
+              let selectedIdentity, (try? MediaSelection(file)) == selectedIdentity else { return nil }
+        return VideoFileTarget(url: file, selection: selectedIdentity, session: queueID)
+    }
+
+    func performFileAction(_ action: VideoFileAction, on target: VideoFileTarget) {
+        do {
+            guard fileActionTarget == target, let original = queue else { throw MediaMove.MoveError.changed }
+            let destination = try action.destination(for: target.url)
+            if action.renames && destination == target.url { return }
+            let move = try MediaMove.relocate(target, to: destination, renaming: action.renames)
+            let title = action.renames ? "Undo Rename" : "Undo Move"
+            let location = action.renames ? destination.lastPathComponent : move.folder.lastPathComponent
+            registerUndo(title: title + " · " + move.source.lastPathComponent,
+                         message: "\(move.source.lastPathComponent) → \(location)") {
+                [index = original.index, session = target.session] playback in
+                try move.restore()
+                playback.health.revalidate()
+                guard session == playback.queueID else { return }
+                // A recursive watcher can already have rediscovered the moved
+                // video in its destination folder. Replace that row in place.
+                if playback.queue?.files.contains(move.destination) == true {
+                    playback.followFileAction(from: move.destination, to: move.source)
+                } else {
+                    playback.restore(move.source, at: index)
+                }
+            }
+            health.revalidate()
+            if action.renames {
+                followFileAction(from: move.source, to: move.destination)
+            } else {
+                removeMovedItem(original)
+            }
+        } catch {
+            openError = (action.renames ? "Could not rename the video. " : "Could not move the video. ") + error.localizedDescription
+        }
+    }
+
+    private func followFileAction(from old: URL, to new: URL) {
+        guard let snapshot = queue, let index = snapshot.files.firstIndex(of: old) else { return }
+        let wasPlaying = activeFile == old
+        var files = snapshot.files
+        files[index] = new
+        // A replaced source may have been indexed before Undo. A row is
+        // identified by its path, so keep exactly one row for the restored path.
+        if let duplicate = files.indices.first(where: { $0 != index && files[$0] == new }) {
+            files.remove(at: duplicate)
+        }
+        let current = wasPlaying ? new : snapshot.current
+        guard let position = files.firstIndex(of: current) else { return }
+        if allowed?.remove(old) != nil { allowed?.insert(new) }
+        if reviewing || reviews.cachedID(for: old) != nil {
+            var ids = reviews.cachedIdentities
+            ids[old] = nil
+            ids[new] = reviews.liveID(for: new)
+            reviews.updateIdentities(ids)
+        }
+        if heldDecision == old { heldDecision = new }
+        queue = MediaQueue(files: files, index: position, takes: snapshot.takes)
+        if wasPlaying {
+            selectedIdentity = try? MediaSelection(new)
+            browser.updateSelection(in: sessionFolder, file: new)
+            engine.followRename(to: new)
+        }
+        watchQueue()
+        if sessionFolder != nil || sortTask != nil { scheduleSort() }
+        checkpointReview()
     }
 }

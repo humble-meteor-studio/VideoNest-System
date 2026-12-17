@@ -21,7 +21,7 @@ for version in old new; do
     fi
     xcrun swiftc -j 4 -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
         -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$project/Info.plist" \
-        "${(@)sources:#*/VideoNestApp.swift}" "$root/Tests/ProductionUpgrade.swift" -o "$scratch/$version"
+        "${(@)sources:#*/(VideoNestApp|VideoContextMenu).swift}" "$root/Tests/ProductionUpgrade.swift" -o "$scratch/$version"
 done
 
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/"

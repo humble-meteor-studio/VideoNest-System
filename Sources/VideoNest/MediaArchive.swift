@@ -24,7 +24,7 @@ enum MediaArchive {
     }
 
     static func move(_ source: URL, toFolderNamed value: String, includeSubtitles: Bool = false,
-                     expected: MediaSelection? = nil) throws -> MediaMove {
+                     expected: MediaSelection? = nil, validate: () throws -> Void = {}) throws -> MediaMove {
         guard let name = folderName(value) else { throw MoveError.invalidFolderName }
         let sourceValues = try source.resourceValues(forKeys: [.isSymbolicLinkKey])
         guard sourceValues.isSymbolicLink != true else { throw MoveError.sourceIsSymbolicLink }
@@ -43,7 +43,7 @@ enum MediaArchive {
             throw MoveError.destinationIsNotFolder
         }
         let subtitles = includeSubtitles ? try unambiguousSubtitles(for: source) : []
-        return try MediaMove.archive(source, subtitles: subtitles, into: folder, expected: selection)
+        return try MediaMove.archive(source, subtitles: subtitles, into: folder, expected: selection, validate: validate)
     }
 
     private static func unambiguousSubtitles(for source: URL) throws -> [URL] {

@@ -8,7 +8,7 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-camera-queue.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 sources=("$root"/Sources/VideoNest/*.swift "$root"/Sources/VideoNest/Camera/*.swift "$root"/Sources/Nest360/*.swift)
 xcrun swiftc -j 4 -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
-    "${(@)sources:#*/VideoNestApp.swift}" "$root/Tests/CameraQueue.swift" -o "$scratch/check"
+    "${(@)sources:#*/(VideoNestApp|VideoContextMenu).swift}" "$root/Tests/CameraQueue.swift" -o "$scratch/check"
 mkdir "$scratch"/{home,tmp,session}
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/" VIDEONEST_REGRESSION_DIR="$scratch/session"
 "$scratch/check" "$@"

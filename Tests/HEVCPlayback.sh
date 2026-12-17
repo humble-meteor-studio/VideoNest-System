@@ -34,7 +34,7 @@ for clip in main8 main10 silent; do
 done
 sources=("$root"/Sources/VideoNest/*.swift "$root"/Sources/VideoNest/Camera/*.swift "$root"/Sources/Nest360/*.swift)
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
-    "${(@)sources:#*/VideoNestApp.swift}" "$root/Tests/HEVCPlaybackChecks.swift" -o "$scratch/check"
+    "${(@)sources:#*/(VideoNestApp|VideoContextMenu).swift}" "$root/Tests/HEVCPlaybackChecks.swift" -o "$scratch/check"
 mkdir "$scratch"/{home,tmp,session}
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/" VIDEONEST_REGRESSION_DIR="$scratch/session"
 "$scratch/check" "$scratch"

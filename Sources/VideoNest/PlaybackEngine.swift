@@ -70,6 +70,14 @@ enum SystemPlaybackEngine {
     private static let registerVP9: Void = VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
 
     static func playableAsset(_ url: URL, audioOnly: Bool) async throws -> AVURLAsset {
+        try await prepare(url, audioOnly: audioOnly, recoveryStamp: nil).asset
+    }
+
+    /// The sample tables can be readable even when a bad avcC profile makes
+    /// AVFoundation reject the track. Try the virtual index before isPlayable.
+    /// Callers opening prepared copies or retrying the original never recurse.
+    static func prepare(_ url: URL, audioOnly: Bool, recoveryStamp: CacheStamp?) async throws
+        -> (asset: AVURLAsset, recovery: LocalMovie?) {
         // Raw DV and MPEG elementary streams can claim readiness without advancing.
         let file = try await SystemInspector.playbackHeader(url)
         try Task.checkCancellation()
@@ -82,13 +90,22 @@ enum SystemPlaybackEngine {
                 _ = try await validate(indexed, audioOnly: audioOnly)
                 let duration = try await indexed.load(.duration)
                 try Task.checkCancellation()
-                if duration.isNumeric && duration > .zero { return indexed }
+                if duration.isNumeric && duration > .zero { return (indexed, nil) }
             } catch {
                 // Incomplete captures may only play with the default index.
                 try Task.checkCancellation()
             }
         }
-        return try await validate(SystemInspector.asset(url, header: file.header), audioOnly: audioOnly)
+        let asset = SystemInspector.asset(url, header: file.header)
+        if !audioOnly, let recoveryStamp,
+           let movie = try? await AVCRecovery.open(asset, stamp: recoveryStamp) {
+            if let recovered = try? await validate(movie.asset, audioOnly: false) {
+                return (recovered, movie)
+            }
+            movie.close()
+        }
+        try Task.checkCancellation()
+        return (try await validate(asset, audioOnly: audioOnly), nil)
     }
 
     static func validate(_ asset: AVURLAsset, audioOnly: Bool) async throws -> AVURLAsset {

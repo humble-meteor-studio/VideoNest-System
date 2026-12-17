@@ -21,11 +21,12 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     enum ItemSource: Equatable, Sendable {
-        case original, repackaged, decoded(ContainerRoute), hevc
+        case original, recovered, repackaged, decoded(ContainerRoute), hevc
 
         var label: String {
             switch self {
             case .original: "Direct from original file"
+            case .recovered: "Recovered H.264 playback"
             case .hevc: "HEVC from MKV · Apple VideoToolbox"
             case .repackaged: "Remuxed without re-encoding"
             case .decoded(let route): "Built-in \(route.decoderName) decoder"
@@ -64,6 +65,7 @@ final class PlaybackCoordinator: ObservableObject {
     private var playbackCopy: PlaybackCopy?
     private(set) var capturedFrame: (time: CMTime, image: CIImage, presentationTime: CMTime?)?
     private var stepTrack: AVAssetTrack?
+    private var scrubRate: Float?
     private var skipTarget: CMTime?
     private var skipTask: Task<Void, Never>?
     private var lastMatroskaSeek: (issued: ContinuousClock.Instant, target: CMTime)?
@@ -129,7 +131,7 @@ final class PlaybackCoordinator: ObservableObject {
         guard player.currentItem === item else { return }
         await audioTracks.configure(for: item)
         guard player.currentItem === item else { return }
-        await subtitles.configureNativeTracks(for: item, repackaged: source != .original)
+        await subtitles.configureNativeTracks(for: item, repackaged: source != .original && source != .recovered)
     }
 
     func togglePlaying() {
@@ -182,6 +184,7 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     private func resetSkips() {
+        scrubRate = nil
         lastMatroskaSeek = nil
         skipTask?.cancel()
         skipTask = nil
@@ -193,9 +196,56 @@ final class PlaybackCoordinator: ObservableObject {
             if hevc.isPlaying { hevc.seek(to: hevc.currentTime + seconds) }
             return
         }
-        guard phase == .ready, player.timeControlStatus != .paused, let item = player.currentItem else { return }
+        guard player.timeControlStatus != .paused || currentURL.map(MediaQueue.isAudio) == true,
+              let item = player.currentItem else { return }
         let time = (skipTarget ?? item.currentTime()).seconds
-        guard time.isFinite, seconds.isFinite, (time + seconds).isFinite else { return }
+        seek(to: time + seconds, skipForward: seconds > 0)
+    }
+
+    // Let one seek finish so rapid pointer updates cannot starve the display.
+    // While it runs, replace the destination rather than queueing earlier frames.
+    func previewSeek(to seconds: Double) {
+        guard phase == .ready, seconds.isFinite else { return }
+        if let hevc { hevc.previewSeek(to: seconds); return }
+        guard let item = player.currentItem else { return }
+        if scrubRate == nil {
+            resetSkips()
+            reachedEndTime = nil
+            scrubRate = player.rate
+            player.pause()
+            item.cancelPendingSeeks()
+        }
+        let target = CMTime(seconds: seconds, preferredTimescale: 60_000)
+        guard skipTarget != target else { return }
+        skipTarget = target
+        guard skipTask == nil else { return }
+        skipTask = Task { @MainActor [weak self, weak item] in
+            guard let self, let item else { return }
+            let tolerance = CMTime(value: 1, timescale: 15)
+            while !Task.isCancelled, player.currentItem === item, let next = skipTarget {
+                if localMovie?.usesCompatibilityDecoder == true {
+                    localMovie?.prioritizeSkip(to: next.seconds, forward: next > item.currentTime())
+                }
+                _ = await item.seek(to: next, toleranceBefore: tolerance, toleranceAfter: tolerance)
+                guard !Task.isCancelled, player.currentItem === item else { return }
+                if next == skipTarget { break }
+            }
+            if !Task.isCancelled { skipTask = nil }
+        }
+    }
+
+    /// Absolute scrubs supersede queued skips, including delayed VP8 repeats.
+    /// Keep the decoder hints and MPEG recovery used by keyboard skips.
+    func seek(to seconds: Double, skipForward: Bool? = nil) {
+        guard phase == .ready, seconds.isFinite else { return }
+        if let hevc { hevc.seek(to: seconds); return }
+        guard let item = player.currentItem else { return }
+        let fromSkip = skipForward != nil
+        let resumeRate = scrubRate
+        scrubRate = nil
+        defer {
+            if let resumeRate, resumeRate > 0 { player.rate = resumeRate }
+        }
         let ranges = item.seekableTimeRanges.map(\.timeRangeValue)
         let lower = ranges.first?.start.seconds ?? 0
         let upper = ranges.last?.end.seconds ?? item.duration.seconds
@@ -203,19 +253,23 @@ final class PlaybackCoordinator: ObservableObject {
         // A reversal can revisit the same destination. The task, not just
         // its target time, must still be current after every suspension.
         skipTask?.cancel()
+        if !fromSkip {
+            lastMatroskaSeek = nil
+            reachedEndTime = nil
+        }
         // Preserve skips beyond the opening section until the complete item is ready.
-        if preparing, time + seconds >= upper {
-            skipTarget = CMTime(seconds: time + seconds, preferredTimescale: 60_000)
+        if preparing, fromSkip, seconds >= upper {
+            skipTarget = CMTime(seconds: seconds, preferredTimescale: 60_000)
             return
         }
-        let target = CMTime(seconds: min(upper, max(lower, time + seconds)), preferredTimescale: 60_000)
+        let target = CMTime(seconds: min(upper, max(lower, seconds)), preferredTimescale: 60_000)
         let superseding = skipTarget != nil
         skipTarget = target
         // Accumulate every key immediately but submit just the final seek
         // from a batch of input events. No timer delays a single key.
         skipTask = Task { @MainActor [weak self, weak item] in
             guard !Task.isCancelled, let self, let item, player.currentItem === item else { return }
-            if itemSource == .decoded(.matroska) {
+            if fromSkip, itemSource == .decoded(.matroska) {
                 // Three overlapping VP8 seeks can advance the AVPlayer clock
                 // while leaving the picture frozen. Submit the first immediately.
                 // Coalesce only rapid repeats and cap the wait for held keys.
@@ -237,10 +291,11 @@ final class PlaybackCoordinator: ObservableObject {
             }
             let decoded = localMovie?.usesCompatibilityDecoder == true
             if superseding || decoded { item.cancelPendingSeeks() }
-            skipReadAhead?.didSkip(forward: seconds > 0)
+            let forward = skipForward ?? (target > item.currentTime())
+            skipReadAhead?.didSkip(forward: forward)
             if decoded {
                 warmedAt = nil
-                localMovie?.prioritizeSkip(to: target.seconds, forward: seconds > 0)
+                localMovie?.prioritizeSkip(to: target.seconds, forward: forward)
             }
             if let mpegSkip, let track = stepTrack, target < item.currentTime(), target.seconds > lower {
                 await mpegSkip.seek(to: target, lower: lower, in: item, track: track, player: player) {
@@ -344,14 +399,14 @@ final class PlaybackCoordinator: ObservableObject {
     func followRename(to url: URL) {
         // An already prepared item owns its open asset. Keep its exact position,
         // tracks and playback rate. Pending jobs, however, still use the old path.
-        if phase == .ready, !preparing, let sourceStamp, CacheStamp(url) == sourceStamp {
+        if phase == .ready, !preparing, itemSource != .recovered, let sourceStamp, CacheStamp(url) == sourceStamp {
             currentURL = url
             mediaProbe?.cancel()
             mediaProbe = nil
         } else {
             let position = hevc?.currentTime ?? player.currentTime().seconds
             let resume = phase == .ready && position.isFinite ? position : pendingResume?.seconds
-            let rate = phase == .ready ? (hevc.map { $0.isPlaying ? 1 : 0 } ?? requestedRate ?? player.rate) : pendingResume?.rate ?? 0
+            let rate = phase == .ready ? (hevc.map { $0.isPlaying ? 1 : 0 } ?? scrubRate ?? requestedRate ?? player.rate) : pendingResume?.rate ?? 0
             open(url, resume: resume)
             pendingResume?.rate = rate
         }
@@ -379,10 +434,18 @@ final class PlaybackCoordinator: ObservableObject {
                 return
             }
             do {
-                let asset = try await SystemPlaybackEngine.playableAsset(url, audioOnly: MediaQueue.isAudio(url))
-                try Task.checkCancellation()
-                guard sourceUnchanged(url) else { return }
-                await play(asset, originalURL: url, source: .original)
+                let (asset, recovery) = try await SystemPlaybackEngine.prepare(
+                    url, audioOnly: MediaQueue.isAudio(url), recoveryStamp: policy.allowRemux ? sourceStamp : nil
+                )
+                guard !Task.isCancelled, currentURL == url, sourceUnchanged(url) else {
+                    recovery?.close()
+                    return
+                }
+                if let recovery {
+                    localMovie = recovery
+                    routeReason = "Using a corrected H.264 index in memory. The original file is unchanged."
+                }
+                await play(asset, originalURL: url, source: recovery == nil ? .original : .recovered)
             } catch {
                 guard !Task.isCancelled, sourceUnchanged(url) else { return }
                 guard Self.compatibilityFailure(error) else {
@@ -610,7 +673,7 @@ final class PlaybackCoordinator: ObservableObject {
         if let preview = player.currentItem {
             if phase == .ready {
                 let position = skipTarget ?? preview.currentTime()
-                let speed = reachedEndTime != nil && isAtEnd(preview) ? player.defaultRate : player.rate
+                let speed = scrubRate ?? (reachedEndTime != nil && isAtEnd(preview) ? player.defaultRate : player.rate)
                 if position.isNumeric { handoff = Handoff(time: position, rate: speed) }
             }
             clearPlayer()
@@ -682,7 +745,7 @@ final class PlaybackCoordinator: ObservableObject {
                     self.handleFailure(item, source: source, error: error ?? item.error)
                 }
             }
-        if source == .original {
+        if source == .original || source == .recovered {
             // An item failure can halt AVPlayer before it sends its failure
             // notification. Retain the requested rate, including an explicit pause.
             let rateReasonKey = AVPlayer.rateDidChangeReasonKey
@@ -769,8 +832,27 @@ final class PlaybackCoordinator: ObservableObject {
         }
         let position = skipTarget ?? item.currentTime()
         let handoff = phase == .ready && position.isNumeric ?
-            Handoff(time: position, rate: requestedRate ?? player.rate) : nil
+            Handoff(time: position, rate: scrubRate ?? requestedRate ?? player.rate) : nil
         stop()
+        if source == .recovered {
+            // A virtual asset can pass validation but fail in AVPlayer. Keep
+            // the playable portion of the original and never retry recovery.
+            routeReason = nil
+            mediaProbe?.cancel()
+            mediaProbe = nil
+            mediaInfo = nil
+            phase = .loading
+            loadTask = Task {
+                let asset = try? await SystemPlaybackEngine.playableAsset(currentURL, audioOnly: false)
+                guard !Task.isCancelled, self.currentURL == currentURL, sourceUnchanged(currentURL) else { return }
+                guard let asset else {
+                    phase = .failed(PlaybackError.unsupported.localizedDescription)
+                    return
+                }
+                await play(asset, originalURL: currentURL, source: .original, handoff: handoff)
+            }
+            return
+        }
         // Only an original item can enter this branch. Removing its observers
         // and checking item identity also coalesces status + notification failures.
         guard source == .original, let error, Self.compatibilityFailure(error) else {
