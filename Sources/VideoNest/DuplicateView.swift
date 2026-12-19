@@ -10,6 +10,9 @@ extension Playback {
     }
 
     var duplicateScope: DuplicateScope {
+        if let folder = homeDuplicateFolder {
+            return DuplicateScope(root: folder.root, visible: folder.media?.files ?? [], options: folder.options)
+        }
         var options = browser.preview?.options ?? FolderOptions.current
         if browser.preview == nil { options.recursive = reviewRecursive }
         return DuplicateScope(root: browser.root,
@@ -18,6 +21,7 @@ extension Playback {
     }
 
     func openDuplicate(_ url: URL) {
+        if homePresented { open([url]); return }
         if browser.preview != nil && browser.matches.files.contains(url) {
             chooseSidebarFile(url)
         } else if browser.preview == nil && visibleFiles.contains(url) {
@@ -33,6 +37,7 @@ struct DuplicateView: View {
     @ObservedObject var playback: Playback
     @State private var comparison = DuplicateComparisonPlayer()
     @State private var includeSimilar = false
+    @State private var deepVisual = false
     @State private var includeSubfolders: Bool
     @State private var expanded = false
     @State private var prompt: Prompt?
@@ -185,16 +190,22 @@ struct DuplicateView: View {
                     Button("Clear…") { prompt = .clear }
                     Button("Resume Review") {
                         if review.scan != nil { review.page = .groups } else { review.resume(reviews: playback.reviews) }
-                    }.buttonStyle(.borderedProminent)
+                    }.amberPrimary()
                 }
                 Divider()
             }
             Text("Find Duplicates").font(.title.bold())
             Label(currentScope.root?.path ?? "Current selection", systemImage: "folder")
                 .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-            Toggle("Include Subfolders", isOn: $includeSubfolders).disabled(currentScope.root == nil)
+            Toggle("Include Subfolders", isOn: $includeSubfolders).amberControl().disabled(currentScope.root == nil)
             Text(scopeDescription).font(.callout).foregroundStyle(.secondary)
-            Toggle("Suggest similar videos", isOn: $includeSimilar)
+            Toggle("Suggest similar videos", isOn: $includeSimilar).amberControl()
+            if includeSimilar {
+                Toggle("Deep Visual Scan", isOn: $deepVisual).amberControl()
+                Text(deepVisual ? "Search all sampled groups using temporary disk space. Slower, especially on large folders." :
+                    "Fast scan compares against the latest 4,096 sampled groups. Use Deep for large archives.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Text("Exact copies are checked byte by byte. Optional visual matching compares samples and may miss clips. Audio is supporting evidence only.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
@@ -203,10 +214,11 @@ struct DuplicateView: View {
                 Spacer()
                 Button("Scan") {
                     if review.available { prompt = .scan } else { scan() }
-                }.buttonStyle(.borderedProminent)
+                }
+                    .amberPrimary(emphasized: !review.available)
                     .disabled(currentScope.root == nil && playback.visibleVideoCount < 2)
             }
-            Text("Remove (X) moves a video to Trash immediately. Mark stages it for Review Cleanup.")
+            Text("Mark (X) stages a video for Review Cleanup. Remove moves it to Trash immediately.")
                 .font(.callout)
             Text("Enable Resume after restart in Options to save results, paths and decisions locally.").font(.caption).foregroundStyle(.secondary)
         }
@@ -216,7 +228,7 @@ struct DuplicateView: View {
     }
 
     private func scan() {
-        review.start(scope: currentScope, recursive: includeSubfolders, visual: includeSimilar, reviews: playback.reviews)
+        review.start(scope: currentScope, recursive: includeSubfolders, visual: includeSimilar, deep: includeSimilar && deepVisual, reviews: playback.reviews)
     }
 
     private var empty: some View {
@@ -235,6 +247,11 @@ struct DuplicateView: View {
                 Text("\(result.videoCount) videos checked")
                 if result.skippedFolders > 0 { Text("\(result.skippedFolders) unavailable folders") }
                 if result.skipped > 0 { Text("\(result.skipped) files skipped") }
+                if let count = result.visualCandidates {
+                    Text("\(count - result.unavailableSamples) of \(count) visual samples · \(result.deepVisual == true ? "Deep" : "Fast")")
+                        .help(result.deepVisual == true ? "All sampled groups indexed. The best 24 candidates per orientation are checked." :
+                            "Latest 4,096 sampled groups. Up to 48 hits per band and 12 candidates per orientation.")
+                }
                 if result.unavailableSamples > 0 { Text("\(result.unavailableSamples) inconclusive samples") }
             }
         }.font(.caption).foregroundStyle(.secondary)
@@ -283,7 +300,8 @@ struct DuplicateView: View {
             Divider()
             rules
             Button("Review Cleanup (\(review.plan.count))") { review.reviewPlan(playback.reviews) }
-                .buttonStyle(.borderedProminent).disabled(review.plan.isEmpty)
+                .amberPrimary(emphasized: !review.groups.isEmpty && review.group?.files.count == 1)
+                .disabled(review.plan.isEmpty)
                 .frame(maxWidth: .infinity)
         }
         .padding(12).frame(width: 218)
@@ -307,7 +325,9 @@ struct DuplicateView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-            }.padding(7).background(review.index == i ? Color.accentColor.opacity(0.23) : .clear, in: .rect(cornerRadius: 10))
+            }.padding(7).background(review.index == i ? EditSurfaceStyle.accent.opacity(EditSurfaceStyle.activeControlFill) : .clear, in: .rect(cornerRadius: 10))
+                .overlay { if review.index == i { RoundedRectangle(cornerRadius: 10).strokeBorder(EditSurfaceStyle.accent, lineWidth: 2) } }
+                .accessibilityAddTraits(review.index == i ? .isSelected : [])
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
@@ -386,7 +406,9 @@ struct DuplicateView: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(review.group?.files ?? []) { file in
-                        DuplicateChoiceRow(file: file, review: review, playback: playback).id(file.url)
+                        DuplicateChoiceRow(file: file, review: review, playback: playback) {
+                            comparison.presents(file.url, in: review.comparison)
+                        }.id(file.url)
                     }
                 }
             }
@@ -412,7 +434,7 @@ struct DuplicateView: View {
                         .help("Keep the selected copy and protected files. Mark other copies for cleanup.")
                 }
                 Button("Confirm Group") { review.confirm(advance: advance) }
-                    .buttonStyle(.borderedProminent).help("Confirm marks without moving files (Return)")
+                    .amberPrimary().help("Confirm marks without moving files (Return)")
             }
         }.controlSize(.regular)
     }
@@ -557,9 +579,14 @@ struct DuplicateView: View {
         default:
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "x":
-                if flags.isEmpty, let url = review.selected {
-                    expanded = false
-                    review.remove(url, playback: playback)
+                if flags.isEmpty, let url = review.selected, review.group?.files.count != 1,
+                   comparison.presents(url, in: review.comparison),
+                   let file = review.comparison.first(where: { $0.url == url }) {
+                    if !review.choice.remove.contains(url), let reason = review.removalLock(file) {
+                        review.notice = reason
+                    } else {
+                        review.choose(url, keep: false)
+                    }
                 }
             case "k":
                 if review.group?.files.count != 1, let url = review.selected { review.choose(url, keep: true) }
@@ -575,6 +602,7 @@ private struct DuplicateChoiceRow: View {
     let file: DuplicateFile
     let review: DuplicateReview
     let playback: Playback
+    let presented: () -> Bool
     private var selected: Bool { review.selected == file.url }
     private var locked: String? { review.removalLock(file) }
     private var detail: String {
@@ -609,19 +637,25 @@ private struct DuplicateChoiceRow: View {
                 }
                 .tint(.orange).disabled(locked != nil && !review.choice.remove.contains(file.url))
                 .accessibilityLabel("Mark for batch cleanup")
-                .help("Mark for Review Cleanup without moving this file.")
+                .help("Mark for Review Cleanup without moving this file (X).")
                 Button(role: .destructive) {
                     if NSApp.currentEvent?.type == .leftMouseUp, (NSApp.currentEvent?.clickCount ?? 0) > 1 { return }
+                    guard presented() else {
+                        review.select(file.url)
+                        review.notice = "Check this file in the comparison before removing it."
+                        return
+                    }
                     review.remove(file.url, playback: playback)
                 } label: {
                     Label("Remove", systemImage: "trash").foregroundStyle(locked == nil ? Color.red : Color.secondary)
                 }
                 .disabled(locked != nil)
-                .help(locked ?? "Move this video to Trash immediately (X). Undo with ⌘Z.")
+                .help(locked ?? "Move this video to Trash immediately. Undo with ⌘Z.")
             }
         }
         .toggleStyle(.button).padding(.horizontal, 10).padding(.vertical, 5)
-        .background(selected ? Color.accentColor.opacity(0.20) : .secondary.opacity(0.07), in: .rect(cornerRadius: 10))
+        .background(selected ? EditSurfaceStyle.accent.opacity(EditSurfaceStyle.activeControlFill) : .secondary.opacity(0.07), in: .rect(cornerRadius: 10))
+        .overlay { if selected { RoundedRectangle(cornerRadius: 10).strokeBorder(EditSurfaceStyle.accent, lineWidth: 2) } }
     }
 
     private func toggle(_ keep: Bool) -> Binding<Bool> {

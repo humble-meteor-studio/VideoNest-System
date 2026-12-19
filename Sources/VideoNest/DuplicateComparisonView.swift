@@ -68,18 +68,21 @@ struct DuplicateComparisonView: View {
                     } else if let side, player.failure == nil {
                         ComparisonSurface(player: side.player).allowsHitTesting(false)
                     } else {
-                        Label(player.failure ?? "Preview unavailable. Open in Player to review.", systemImage: "film")
-                            .foregroundStyle(.white).font(.callout).padding(10)
+                        Label(player.failure ?? (player.stamps[file.url] == nil
+                              ? "File changed or unavailable. Scan again."
+                              : "A/B preview unavailable for this file. Select this pane, then choose Open in Player for additional format support."),
+                              systemImage: "film")
+                            .foregroundStyle(.white).font(.callout).multilineTextAlignment(.leading).padding(10)
                     }
                 }
                 .clipShape(.rect(cornerRadius: 10))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 10).strokeBorder(active ? Color.accentColor : .clear, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(active ? EditSurfaceStyle.accent : .clear, lineWidth: 2)
                 }
                 HStack(spacing: 6) {
                     if paired {
                         Text(letter(file.url)).font(.caption.bold())
-                            .foregroundStyle(active ? Color.accentColor : .secondary)
+                            .foregroundStyle(active ? EditSurfaceStyle.accent : .secondary)
                     }
                     Text(file.url.lastPathComponent).font(.callout.weight(.medium))
                         .truncationMode(.middle).help(file.url.path)
@@ -175,7 +178,7 @@ struct DuplicateComparisonView: View {
                 Text(clock(player.position)).font(.caption.monospacedDigit())
                 Slider(value: Binding(get: { player.position }, set: player.seek),
                        in: 0...max(0.001, player.duration), onEditingChanged: player.scrub)
-                    .accessibilityLabel(paired ? "Shared timeline" : "Timeline")
+                    .amberControl().accessibilityLabel(paired ? "Shared timeline" : "Timeline")
                     .accessibilityValue(clock(player.position, precise: true))
                     .help(paired ? "Seek within the overlapping section" : "Seek")
                 Text(clock(player.duration)).font(.caption.monospacedDigit())
@@ -188,7 +191,7 @@ struct DuplicateComparisonView: View {
                     Image(systemName: "rectangle.split.2x1").accessibilityLabel("Side by side").tag(URL?.none)
                     Text("B").tag(files.last?.url)
                 }
-                .labelsHidden().pickerStyle(.segmented).frame(width: 108)
+                .labelsHidden().pickerStyle(.segmented).amberControl().frame(width: 108)
                 .help("Show A, both videos or B. Press Tab to switch.")
             }
             control(expanded ? "Exit full screen" : "Full screen",

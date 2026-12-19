@@ -272,8 +272,8 @@ struct QuickReviewSettings: View {
             Stepper("Clips per video: \(count)", value: $count, in: 1...20)
             Stepper("Clip length: \(seconds) s", value: $seconds, in: 1...60)
             Stepper("Minimum video length: \(minimum) s", value: $minimum, in: 0...3600, step: 5)
-            Toggle("Play sound", isOn: $sound)
-            Toggle("Continue to the next video outside Review Mode", isOn: $advance)
+            Toggle("Play sound", isOn: $sound).amberControl()
+            Toggle("Continue to the next video outside Review Mode", isOn: $advance).amberControl()
             Text("In Review Mode, short videos play in full. Playback pauses for a decision after the last sample.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -286,7 +286,7 @@ struct QuickReviewBadge: View {
     var body: some View {
         if let progress = controller.progress {
             HStack(spacing: 8) {
-                Text(progress).monospacedDigit()
+                Text(progress).monospacedDigit().foregroundStyle(EditSurfaceStyle.overlayAccent)
                 Button(action: controller.stop) {
                     Image(systemName: "xmark.circle.fill")
                 }

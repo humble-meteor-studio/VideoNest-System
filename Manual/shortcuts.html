@@ -1,0 +1,75 @@
+<p>The first tables cover the Studio timeline. See the last two sections for Player and Quick Edit. Close the Media Library and finish typing in any text field before using single-letter keys.</p>
+
+<h2>Playback and navigation</h2>
+<table>
+  <thead><tr><th>Key</th><th>Action</th></tr></thead>
+  <tbody>
+    <tr><td><kbd>Space</kbd></td><td>Play or pause.</td></tr>
+    <tr><td><kbd>J</kbd> / <kbd>K</kbd> / <kbd>L</kbd></td><td>Play backward, pause or play forward.</td></tr>
+    <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td>Step one frame backward or forward. In Focus Trim, adjust the active edge instead.</td></tr>
+    <tr><td><kbd>⌥←</kbd> / <kbd>⌥→</kbd></td><td>Jump to the previous or next cut in Precision Edit.</td></tr>
+    <tr><td><kbd>F</kbd></td><td>Match Frame. In Precision Edit, select one picture clip and place the playhead inside it to see the corresponding source frame.</td></tr>
+  </tbody>
+</table>
+
+<h2>Ranges and clips</h2>
+<table>
+  <thead><tr><th>Key</th><th>Action</th></tr></thead>
+  <tbody>
+    <tr><td><kbd>I</kbd></td><td>Set In and clear the previous Out point.</td></tr>
+    <tr><td><kbd>O</kbd></td><td>Set Out just after the current frame to include it.</td></tr>
+    <tr><td><kbd>M</kbd></td><td>Add a range mark from In to Out, or through the current frame if Out is unset.</td></tr>
+    <tr><td><kbd>S</kbd></td><td>Split the selection at the playhead.</td></tr>
+    <tr><td><kbd>Delete</kbd></td><td>Lift the selection and leave a gap.</td></tr>
+    <tr><td><kbd>Tab</kbd></td><td>Switch edges in <a href="#edit">Focus Trim</a>.</td></tr>
+  </tbody>
+</table>
+
+<h2>Project commands</h2>
+<table>
+  <thead><tr><th>Key</th><th>Action</th></tr></thead>
+  <tbody>
+    <tr><td><kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd></td><td>Undo or redo the last edit.</td></tr>
+    <tr><td><kbd>⌘S</kbd> / <kbd>⇧⌘S</kbd></td><td>Save or Save As.</td></tr>
+    <tr><td><kbd>⌘E</kbd></td><td><a href="#deliver">Review the export</a> before queuing it.</td></tr>
+  </tbody>
+</table>
+
+<h2>Copy and move material</h2>
+<ol>
+  <li>Hold <kbd>⌘</kbd> or <kbd>Shift</kbd> while clicking clips to change the selection. Use <kbd>⌘C</kbd> to copy the selection and its linked clips.</li>
+  <li>Move the playhead to an empty destination and press <kbd>⌘V</kbd> to paste. To duplicate directly after the selection, press <kbd>⌘D</kbd>.</li>
+  <li>Drag a clip body with <kbd>Control</kbd> held down to bypass snapping. Press <kbd>Esc</kbd> during a timeline drag to cancel it.</li>
+</ol>
+
+<h2>Change the result of a drag</h2>
+<table>
+  <thead><tr><th>Gesture</th><th>Action</th></tr></thead>
+  <tbody>
+    <tr><td>Shift-drag a shared edge</td><td>Roll the boundary between two adjoining clips.</td></tr>
+    <tr><td>Option-drag a linked edge</td><td>Trim only the picture or sound side of a <a href="#cut">J or L cut</a>.</td></tr>
+    <tr><td>Option-drop a media file</td><td>Overwrite on the destination track. Dropping without Option inserts the file.</td></tr>
+  </tbody>
+</table>
+
+<h2>Leave a temporary mode</h2>
+<ol>
+  <li>In Match Frame, press <kbd>Esc</kbd> to return to the sequence. In Focus Trim, press it to leave a pending trim unapplied.</li>
+  <li>Check the active view before pressing <kbd>Esc</kbd> again. In the regular timeline it can request that the editor close. Save the project first with <kbd>⌘S</kbd>.</li>
+</ol>
+<h2>Use shortcuts outside Studio</h2>
+<p>In Player, <kbd>⇧⌘S</kbd> saves a frame. In Studio it opens Save As. Check the active window before using a shortcut.</p>
+<table><thead><tr><th>Keys</th><th>Player action</th></tr></thead><tbody>
+<tr><td><kbd>⇧⌘H</kbd></td><td>Return to Home.</td></tr>
+<tr><td><kbd>⌘O</kbd> / <kbd>⌥⌘O</kbd></td><td>Open files or open a folder.</td></tr>
+<tr><td><kbd>⌘F</kbd> / <kbd>⌘I</kbd></td><td>Find a file or inspect the current file.</td></tr>
+<tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Go to the previous or next file.</td></tr>
+<tr><td><kbd>⇧⌘G</kbd></td><td>Open <a href="#review">Visual Review</a>.</td></tr>
+<tr><td><kbd>⇧⌘C</kbd> / <kbd>⇧⌘S</kbd></td><td>Copy the current frame or save a PNG.</td></tr>
+<tr><td><kbd>⌘1</kbd> – <kbd>⌘4</kbd></td><td>Switch 360° viewing modes. Use <kbd>⌘D</kbd> to save a bookmark.</td></tr>
+<tr><td><kbd>⌘,</kbd></td><td>Open <a href="#settings">Settings</a> to check custom archive and review keys.</td></tr>
+</tbody></table>
+<h2>Trim with the keyboard in Quick Edit</h2>
+<ol><li>Press <kbd>Space</kbd> to pause. Step with <kbd>←</kbd> or <kbd>→</kbd>. Press <kbd>I</kbd> on the first frame to keep and <kbd>O</kbd> on the first frame to exclude.</li>
+<li>Press <kbd>M</kbd> to save this selection as a range. To change the timeline, press <kbd>S</kbd> to split at the playhead or <kbd>Delete</kbd> to cut the selection. Undo with <kbd>⌘Z</kbd>.</li>
+<li>Use <kbd>⌥←</kbd> and <kbd>⌥→</kbd> to select a clip in the strip. Add <kbd>Shift</kbd> to move that clip earlier or later. Play the joins again before saving.</li></ol>

@@ -1,0 +1,50 @@
+<p>Choose a format by what the recipient needs. For a review copy, start with H.264 MP4. For further editing, confirm the editor’s required frame rate, picture size, codec and audio format before rendering a master.</p>
+
+<h2>Check whether a source will edit</h2>
+<p>In <a href="#player">Player</a>, open <strong>View → Show File Information…</strong> and check the tracks inside the file. A filename extension alone cannot establish compatibility. Test a representative shot in the intended editor, especially when it has multiple soundtracks.</p>
+<table>
+<thead><tr><th>Source</th><th>What to check</th></tr></thead>
+<tbody>
+<tr><td>MOV, MP4, M4V</td><td>These are native candidates for <a href="#quick">Quick Edit</a>. Protected or unreadable media, unsupported audio and embedded subtitle tracks can prevent editing. H.264 with AAC in MP4 is a useful first test.</td></tr>
+<tr><td>MKV, WebM, AVI, ASF, WMV</td><td>Compatible tracks may be prepared for editing. HEVC in MKV is playback only. The editor cannot prepare VP8. If asked to <a href="#proxies">Save Studio Media</a>, keep the prepared MOV or MP4 with the project.</td></tr>
+<tr><td>Other Player files</td><td>Player can list formats such as MXF, MPEG, TS, MTS and M2TS. Test picture and sound. Studio needs a readable local source with usable frame timing. A video source can contain up to 4,000,000 indexed frames.</td></tr>
+<tr><td>Still images</td><td>Studio reads the first image from a supported image file. The limit is 64 million pixels. Reduce oversized images before import.</td></tr>
+<tr><td>Audio files</td><td>Studio can import a readable audio track without video. Check duration and channels. The final mix is mono or stereo.</td></tr>
+<tr><td>Paired 360° recordings</td><td>Use <a href="#panorama">360° Studio</a> to choose the view and export a flat movie. Keep the camera originals to reframe later.</td></tr>
+</tbody>
+</table>
+<p>If a file plays but editing would lose a track, keep the original and prepare a compatible working copy. For missing frames or interrupted playback, run a <a href="#health">health check</a>.</p>
+
+<h2>Choose a Studio output</h2>
+<p>Open <a href="#deliver">Deliver → Review Export…</a>. Rendered movies contain visible layers, active effects, permanent text and the audible mix. Source metadata and extra tracks are omitted. Check for <strong>No audio track</strong> if you expect sound.</p>
+<table>
+<thead><tr><th>Output</th><th>Picture and sound</th><th>Typical use</th></tr></thead>
+<tbody>
+<tr><td>H.264 MP4</td><td>8-bit video, AAC at 96 kbps per channel</td><td>Share a review copy. Stereo AAC targets 192 kbps.</td></tr>
+<tr><td>H.264 MOV</td><td>8-bit video, PCM mix</td><td>Keep uncompressed audio with H.264 picture.</td></tr>
+<tr><td>HEVC MOV</td><td>8-bit or Main 10 for a 10-bit sequence, PCM mix</td><td>Deliver 10-bit SDR when the recipient can decode HEVC.</td></tr>
+<tr><td>ProRes 422 or 422 HQ MOV</td><td>10-bit 4:2:2, variable bitrate, PCM mix</td><td>Prepare a master for another editing pass. Allow more space for HQ.</td></tr>
+<tr><td>PCM audio MOV</td><td>32-bit floating-point audio only</td><td>Supply the mixed soundtrack. Confirm that the recipient accepts a MOV audio file.</td></tr>
+</tbody>
+</table>
+<p>Rendered MOV mixes use 32-bit floating-point PCM. For individual tracks and cut positions, check the limits of <a href="#exchange">OTIO and EDL interchange</a>. For optional subtitles, export a separate <a href="#titles">SRT or VTT file</a>.</p>
+
+<h2>Match size, timing and color</h2>
+<ul>
+<li><strong>Dimensions.</strong> Width and height must each be even and between 16 and 8192 pixels. The Mac must also be able to encode the selected size and codec together. If encoding fails, try a smaller frame or another codec.</li>
+<li><strong>Frame rates.</strong> Choose 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 100, 119.88 or 120 fps. The fractional rates retain their exact timing of 24000/1001, 30000/1001, 60000/1001 and 120000/1001 respectively.</li>
+<li><strong>Color.</strong> Studio renders Rec.709 SDR. HDR footage is tone-mapped to SDR. Preview and stills are 8-bit. For 10-bit SDR, check <a href="#sequences">Sequence Settings</a> and select HEVC Main 10 or ProRes. Greater output depth cannot recover missing source detail.</li>
+<li><strong>Audio.</strong> Choose mono or stereo at 44.1 or 48 kHz. Check the result in <a href="#audio">Master</a> before queueing.</li>
+<li><strong>Bitrate.</strong> For rendered H.264 and HEVC, enter 0.1–200 Mbps. The Small File, Balanced and High Quality profiles set 2, 8 and 32 Mbps respectively. At 8 Mbps, one minute of video uses roughly 60 MB before sound and container overhead. Check the space estimate in Review Export.</li>
+</ul>
+
+<h2>Decide whether stream copy is possible</h2>
+<p>For a simple trim, Studio can sometimes reuse the encoded picture. Both copy modes write MOV files. If either boundary must fall on a specific frame, check the proposed times before snapping.</p>
+<ol>
+<li>Use one verified interval covered by a single unmodified, normal-speed H.264 MOV picture clip. Match the original size and constant frame rate in an 8-bit Rec.709 sequence. Joined ranges require rendering.</li>
+<li>Keep the original orientation and framing. Rotation metadata, reordered frames, complex time mappings, HDR, alpha, grades, stabilization, masks, transitions, animation, titles or adjustment layers can prevent copying.</li>
+<li>Start on a full source keyframe. End on another full keyframe or at the source end. Use <strong>Snap to Keyframe</strong> if offered. Play the revised range to catch extra or missing frames.</li>
+<li>Choose <strong>Original Quality • copy streams</strong> for an eligible silent source and silent timeline, or one unchanged, aligned PCM track from the same source. Sample rate and channel count must match the sequence. Both ends must align with audio samples.</li>
+<li>Choose <strong>Copy Video • mix PCM audio</strong> if the picture qualifies but sound is compressed, replaced or mixed. For edited pictures or exact cuts between source keyframes, choose a rendered format instead.</li>
+</ol>
+<p>Export a short test through the <a href="#queue">Export Queue</a>. Open the finished file on the recipient’s playback system and check motion, sync, captions and the first and last frames before committing a full batch.</p>

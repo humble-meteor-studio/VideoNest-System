@@ -39,9 +39,9 @@ struct FolderListing: Sendable {
     static func load(_ root: URL, options: FolderOptions, order: MediaQueue.SortOrder,
                      audioOnly: Bool? = nil, reusing previous: [URL: Take] = [:],
                      preferred: URL? = nil, fastStart: Bool = false) async throws -> Self {
-        var listing = try read(root, options: options, order: order, audioOnly: audioOnly,
-                               includeCandidates: true)
-        if let candidates = listing.media?.files, candidates.contains(where: MediaQueue.isCamera) {
+        let scan = try scanFolder(root, options: options, order: order, audioOnly: audioOnly, includeCandidates: true)
+        var listing = scan.listing
+        if scan.hasCamera, let candidates = listing.media?.files {
             // Never hand raw lens URLs to the UI. Return just the requested row
             // while larger camera folders are validated by the queue refresh.
             // Sorting role 00 rather than LRV / 10 keeps the final folder order.
@@ -74,38 +74,50 @@ struct FolderListing: Sendable {
     // Inspect only the current level unless the user explicitly includes descendants.
     static func read(_ root: URL, options: FolderOptions, order: MediaQueue.SortOrder,
                      audioOnly: Bool? = nil, includeCandidates: Bool = false) throws -> Self {
+        try scanFolder(root, options: options, order: order, audioOnly: audioOnly, includeCandidates: includeCandidates).listing
+    }
+
+    private static func scanFolder(_ root: URL, options: FolderOptions, order: MediaQueue.SortOrder,
+                                   audioOnly: Bool?, includeCandidates: Bool) throws -> (listing: Self, hasCamera: Bool) {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey]
         var pending = [root]
         var folders = [URL]()
         var files = [URL]()
         var skipped = 0
+        var hasCamera = false
         while let directory = pending.popLast() {
             try Task.checkCancellation()
-            let children: [URL]
-            do {
-                children = try FileManager.default.contentsOfDirectory(
-                    at: directory, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
-            } catch {
-                if directory == root { throw error }
-                skipped += 1
-                continue
-            }
-            for child in children {
-                try Task.checkCancellation()
-                guard let info = try? child.resourceValues(forKeys: keys), info.isSymbolicLink != true else { continue }
-                if info.isDirectory == true {
-                    guard info.isPackage != true else { continue }
-                    if !options.showArchive && child.lastPathComponent.caseInsensitiveCompare(options.archive) == .orderedSame {
-                        continue
+            try autoreleasepool {
+                let children: [URL]
+                do {
+                    children = try FileManager.default.contentsOfDirectory(
+                        at: directory, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+                } catch {
+                    if directory == root { throw error }
+                    skipped += 1
+                    return
+                }
+                for child in children {
+                    try Task.checkCancellation()
+                    guard let info = try? child.resourceValues(forKeys: keys), info.isSymbolicLink != true else { continue }
+                    if info.isDirectory == true {
+                        guard info.isPackage != true else { continue }
+                        if !options.showArchive && child.lastPathComponent.caseInsensitiveCompare(options.archive) == .orderedSame {
+                            continue
+                        }
+                        if directory == root && options.showFolders { folders.append(child.standardizedFileURL) }
+                        if options.recursive { pending.append(child.standardizedFileURL) }
+                    } else if info.isRegularFile == true {
+                        let ext = child.pathExtension.lowercased()
+                        let camera = includeCandidates && ext == "insv"
+                        guard MediaQueue.supportedExtensions.contains(ext) || camera else { continue }
+                        let audio = MediaQueue.audioExtensions.contains(ext)
+                        if let audioOnly, audio != audioOnly { continue }
+                        if directory == root || !audio {
+                            if camera { hasCamera = true }
+                            files.append(child.standardizedFileURL)
+                        }
                     }
-                    if directory == root && options.showFolders { folders.append(child.standardizedFileURL) }
-                    if options.recursive { pending.append(child.standardizedFileURL) }
-                } else if info.isRegularFile == true,
-                          MediaQueue.supportedExtensions.contains(child.pathExtension.lowercased()) ||
-                          (includeCandidates && MediaQueue.isCamera(child)) {
-                    let audio = MediaQueue.isAudio(child)
-                    if let audioOnly, audio != audioOnly { continue }
-                    if directory == root || !audio { files.append(child.standardizedFileURL) }
                 }
             }
         }
@@ -114,13 +126,13 @@ struct FolderListing: Sendable {
         var media: MediaQueue?
         if !files.isEmpty {
             var sorted = MediaQueue(files: files, index: 0)
-            if !includeCandidates || !files.contains(where: MediaQueue.isCamera) {
+            if !hasCamera {
                 sorted.sort(by: order)
                 _ = sorted.move(-sorted.index)
             }
             media = sorted
         }
-        return Self(root: root, folders: folders, media: media, options: options, audioOnly: audioOnly, skipped: skipped)
+        return (Self(root: root, folders: folders, media: media, options: options, audioOnly: audioOnly, skipped: skipped), hasCamera)
     }
 }
 

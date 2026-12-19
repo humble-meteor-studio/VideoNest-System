@@ -14,7 +14,7 @@ work=$(mktemp -d)
 
 The build verifies [FFmpeg 8.0.4](https://ffmpeg.org/releases/ffmpeg-8.0.4.tar.xz) and both patches, then extracts the archive into a new directory. The release applies CVE-2026-150003.patch to the disabled swscale code and visible-vp8.patch to the VP8 decoder. It removes the generated H.263 decoder entry. See build.sh for hashes, options and component selection. FFmpeg is under LGPL-2.1-or-later in this configuration. The player, wrapper and build scripts are GPL-3.0-or-later. See [notices](../THIRD_PARTY_NOTICES.md).
 
-To modify FFmpeg, edit the extracted sources in `$work/codec/ffmpeg-8.0.4`, rebuild the libraries and relink the wrapper. The inventory comparison flags any changes to the enabled formats or library version. Review intentional changes before updating baseline.txt or inventory.txt in your own copy.
+To modify FFmpeg, edit the extracted sources in `$work/codec/ffmpeg-8.0.4`, rebuild the libraries and relink the wrapper. The inventory comparison flags any changes to the enabled formats or library version. Review intentional changes before updating release.txt, baseline.txt or inventory.txt in your own copy.
 
 ```sh
 make -C "$work/codec/ffmpeg-8.0.4" -j 6
@@ -83,7 +83,7 @@ Use a development FFmpeg executable with lavfi, x264, libvpx, Vorbis, Opus, MP3,
 ```sh
 helper="$work/Release.app/Contents/Helpers/AVIDecoder"
 ./build.sh "$work/Release.app"
-./Tests/Audit.sh --format-preview "$work/Preview.app"
+./Tests/Audit.sh "$work/Release.app"
 ./Tests/FormatMatrix.sh /path/to/ffmpeg "$helper"
 python3 Decoder/CheckTiming.py "$helper" /path/to/ffmpeg
 python3 Decoder/CheckTimedSession.py "$helper" /path/to/ffmpeg
@@ -97,7 +97,7 @@ The matrix exercises native and compatibility paths, audio and subtitle switchin
 Run these optional tests with the release app, Python 3 and a separate FFmpeg executable with the encoders listed above. The matrix checks supported playback, silent review, file switching, fallback, and refusal of unsupported combinations including a VP8 clip with hidden reference pictures.
 
 ```sh
-helper="outputs/VideoNest System 3.3.0.app/Contents/Helpers/AVIDecoder"
+helper="outputs/VideoNest System 8.0.0.app/Contents/Helpers/AVIDecoder"
 ff=/path/to/ffmpeg
 ./Tests/FormatMatrix.sh "$ff" "$helper"
 python3 -B Decoder/CheckTiming.py "$helper" "$ff"

@@ -43,6 +43,10 @@ final class DuplicateComparisonPlayer: ObservableObject {
 
     var ready: Bool { duration > 0 && failure == nil }
 
+    func presents(_ file: URL, in pair: [DuplicateFile]) -> Bool {
+        !loading && pair.map(\.url) == urls && stamps[file] != nil && (!solo || focus == file)
+    }
+
     func stop() {
         generation = UUID()
         pause()

@@ -67,7 +67,7 @@ final class PlaybackCopy: Sendable {
 @MainActor
 enum SystemPlaybackEngine {
     // AVFoundation does not automatically request the supplemental VP9 decoder.
-    private static let registerVP9: Void = VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
+    private nonisolated static let registerVP9: Void = VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
 
     static func playableAsset(_ url: URL, audioOnly: Bool) async throws -> AVURLAsset {
         try await prepare(url, audioOnly: audioOnly, recoveryStamp: nil).asset
@@ -76,8 +76,21 @@ enum SystemPlaybackEngine {
     /// The sample tables can be readable even when a bad avcC profile makes
     /// AVFoundation reject the track. Try the virtual index before isPlayable.
     /// Callers opening prepared copies or retrying the original never recurse.
-    static func prepare(_ url: URL, audioOnly: Bool, recoveryStamp: CacheStamp?) async throws
+    @concurrent nonisolated static func prepare(_ url: URL, audioOnly: Bool, recoveryStamp: CacheStamp?,
+                                               originalSize: Int64? = nil) async throws
         -> (asset: AVURLAsset, recovery: LocalMovie?) {
+        // Only the first opening needs the continuation check. Retrying an
+        // original or opening an already prepared copy must not recurse.
+        try Task.checkCancellation()
+        if let originalSize {
+            guard url.isFileURL, FileManager.default.isReadableFile(atPath: url.path) else {
+                throw PlaybackError.unavailable
+            }
+            if originalSize >= 1_000_000_000 || url.pathExtension.lowercased() == "avi",
+               await AVIContainer.hasContinuation(url) {
+                throw PlaybackError.unsupported
+            }
+        }
         // Raw DV and MPEG elementary streams can claim readiness without advancing.
         let file = try await SystemInspector.playbackHeader(url)
         try Task.checkCancellation()
@@ -108,14 +121,20 @@ enum SystemPlaybackEngine {
         return (try await validate(asset, audioOnly: audioOnly), nil)
     }
 
-    static func validate(_ asset: AVURLAsset, audioOnly: Bool) async throws -> AVURLAsset {
+    nonisolated static func validate(_ asset: AVURLAsset, audioOnly: Bool) async throws -> AVURLAsset {
         _ = registerVP9
         guard try await asset.load(.isPlayable) else { throw PlaybackError.unsupported }
         try Task.checkCancellation()
         let audio = try await asset.loadTracks(withMediaType: .audio)
         if audioOnly && audio.isEmpty { throw PlaybackError.unsupported }
-        for track in audio {
-            guard try await track.load(.isPlayable) else { throw PlaybackError.unsupported }
+        // A secondary unsupported soundtrack must not veto a playable default.
+        if !audio.isEmpty {
+            var hasPlayableAudio = false
+            for track in audio where (try? await track.load(.isPlayable)) == true {
+                hasPlayableAudio = true
+                break
+            }
+            guard hasPlayableAudio else { throw PlaybackError.unsupported }
         }
         if !audioOnly {
             guard let video = try await asset.loadTracks(withMediaType: .video).first,
@@ -128,5 +147,6 @@ enum SystemPlaybackEngine {
 
 enum SystemStorage {
     static let folder = Bundle.main.bundleIdentifier == "app.humblemeteor.videonest.system"
-        ? "VideoNest System 3" : "VideoNest System 3 RC"
+        ? "VideoNest System 3" : (Bundle.main.bundleIdentifier == "app.humblemeteor.videonest.system.dev81"
+            ? "VideoNest System 8.1 Development" : "VideoNest System 8.0 Development")
 }

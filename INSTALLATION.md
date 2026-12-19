@@ -1,4 +1,4 @@
-# Install VideoNest System 3.3.0
+# Install VideoNest System 8.1.0
 
 You need a Mac with Apple silicon and macOS 27 or later. No account, additional player or codec pack is required.
 
@@ -6,14 +6,18 @@ You need a Mac with Apple silicon and macOS 27 or later. No account, additional 
 
 ## Upgrading from an earlier version
 
-Quit all versions of VideoNest System first. Version 3.3.0 uses the same local ratings, sessions and settings as 3.0.0, 3.1.0 and 3.2.0. When upgrading directly from 2.2.0, the app copies the previous review database on first launch. Release candidates store their reviews separately. Because the version is part of the filename, an older app may remain in Applications. After testing 3.3.0, you can move the older app to the Trash. Keep your local settings, ratings and library data in place.
+Quit all versions before switching. Back up your media, projects and local app data. Version 8.1.0 build 60 uses the same production ratings, sessions and preferences as 3.3.0. With the app closed, preserve a copy of the entire `~/Library/Application Support/VideoNest System 3` folder. Do not copy individual database files while the app is running. A direct upgrade from 2.2.0 copies the older review database on first launch.
+
+If you used a test version, finish exports in that version. Test profiles and export queues stay separate. Before moving files, open **Settings → Studio → Protect Original Media** and decide whether to check earlier project indexes. Add each folder containing project files you want checked. Read the [project compatibility notes](STUDIO-8.1.md#project-compatibility). New transitions, chroma key and masks require VNEDIT 6. Keep your earlier project and its media.
+
+An earlier version may have a different filename. Keep it until you have verified 8.1. If a local test build has the same filename, keep a separate backup before replacing it. The version and build number in About help identify the copy you launched.
 
 ## Copy the app
 
-1. Open **VideoNest-System-3.3.0-macOS-arm64.dmg** in Finder. If the disk window stays closed, select **VideoNest System 3.3.0** in the Finder sidebar.
+1. Open **VideoNest-System-8.1.0-macOS-arm64.dmg** in Finder. If the disk window stays closed, select **VideoNest System 8.1.0** in the Finder sidebar.
 2. Drag the VideoNest icon on the left onto the **Applications** folder on the right. Wait for the copy to finish. If asked to replace an app, check which version is already installed before proceeding.
-3. Click the eject button next to **VideoNest System 3.3.0** in the Finder sidebar.
-4. In Finder press **Shift-Command-A** to open Applications. Double-click **VideoNest System 3.3.0** there.
+3. Click the eject button next to **VideoNest System 8.1.0** in the Finder sidebar.
+4. In Finder press **Shift-Command-A** to open Applications. Double-click **VideoNest System 8.1.0** there.
 
 If you chose the app ZIP instead, double-click it in Finder, move the extracted app to Applications and continue at step 4. The source ZIP is for building the app yourself.
 
@@ -30,6 +34,8 @@ Only proceed if you trust the source and your Mac allows it. **Stop if macOS rep
 
 ## Play your first video
 
+Choose **Help → VideoNest User Guide** for the complete offline guide or **Help → Help for This Workspace** for the current task.
+
 Choose **File → Open** and select a local video. Try a copy first. Archive moves the original file to a subfolder and Move to Trash sends the original to the Trash. Use Space to play or pause and the up and down arrows to switch files. See [supported formats](FORMATS.md) for playback limits.
 
 ## Check the download
@@ -38,10 +44,14 @@ Download SHA256SUMS from the same trusted release. Run the following in Terminal
 
 ```sh
 cd ~/Downloads
-shasum -a 256 VideoNest-System-3.3.0-macOS-arm64.dmg
+shasum -a 256 VideoNest-System-8.1.0-macOS-arm64.dmg
 ```
 
 Compare the entire result with the matching line in SHA256SUMS. For the app ZIP, change the filename extension to .zip. Checksums help detect changes to a file. They cannot authenticate the publisher.
+
+## Return to an earlier version
+
+Quit 8.1 before opening the earlier app. If you need the earlier state, preserve a separate copy of the current profile before restoring a complete, known-good backup with every version closed. Restoring an older profile can discard newer ratings and sessions. Use the original project and media with the version that created them. Version 3.3.0 can play a compatible exported movie but cannot open Studio projects.
 
 ## Remove VideoNest System
 

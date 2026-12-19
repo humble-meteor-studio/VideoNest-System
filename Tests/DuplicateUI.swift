@@ -6,6 +6,31 @@ import AVKit
 
 // Invokes only the hidden review's keyboard handler. Never sends events to the desktop.
 @main @MainActor enum DuplicateUICheck {
+    // macOS may touch ctime asynchronously after a move out of Trash.
+    // Check restored identities and actual bytes independently of that
+    // volatile timestamp. Never refresh the scan's production safeguards.
+    @MainActor struct Originals {
+        let groups: [[URL]]
+        let files: [URL: (MediaSelection, Data)]
+
+        init(_ review: DuplicateReview) throws {
+            groups = review.groups.map { $0.files.map(\.url) }
+            files = try Dictionary(uniqueKeysWithValues: Set(groups.joined()).map {
+                ($0, (try MediaSelection($0), try Data(contentsOf: $0)))
+            })
+        }
+
+        func verify(_ review: DuplicateReview) throws {
+            precondition(review.groups.map { $0.files.map(\.url) } == groups)
+            for file in review.groups.flatMap(\.files) {
+                let expected = files[file.url]!
+                let identity = try MediaSelection(file.url)
+                let contents = try Data(contentsOf: file.url)
+                precondition(identity == expected.0 && contents == expected.1 && file.afterRestore() != nil)
+            }
+        }
+    }
+
     static func wait(_ ready: () -> Bool) async throws {
         for _ in 0..<600 {
             if ready() { return }
@@ -157,6 +182,15 @@ import AVKit
         precondition(!menu.perform(.keep, on: b) && !menu.perform(.open, on: b))
         comparison.stop()
         passed("PASS pane-specific menu for inactive B, audio, A/B view, info, health, open, keep, mark, undo, protected A and stale group")
+        try await settle("markReady")
+        key(7, "x", repeating: true)
+        key(7, "x", flags: .shift)
+        precondition(!review.moving && exists(representative))
+        key(7, "x")
+        precondition(!review.moving && review.choice.remove.contains(representative) && exists(representative))
+        key(7, "x")
+        precondition(!review.moving && !review.choice.remove.contains(representative) && exists(representative))
+        passed("PASS rapid X presses only toggle staging. Originals remain in place.")
         if realTrash {
             // Only the opt-in shell harness creates this private fixture directory.
             let expected = URL(fileURLWithPath: ProcessInfo.processInfo.environment["VIDEONEST_REGRESSION_DIR"]!)
@@ -164,17 +198,17 @@ import AVKit
             precondition(root.path == expected.path && root.deletingLastPathComponent().lastPathComponent.hasPrefix("vn-duplicate-ui."))
             precondition(Set(review.groups.flatMap(\.files).map(\.url)) ==
                          [first, root.appendingPathComponent("second.mp4"), visual])
-            let bytes = try Data(contentsOf: representative)
-            key(7, "x", repeating: true)
-            key(7, "x", flags: .shift)
-            precondition(!review.moving && exists(representative))
-            key(7, "x")
+            let originals = try Originals(review)
+            precondition(playback.workspace == .player && playback.showsDuplicates && review.selected == representative)
+            review.remove(representative, playback: playback)
             try await idle()
             precondition(!exists(representative) && exists(surviving) && review.index == 1)
+            precondition(playback.canUndoTrash && playback.reviews.status(for: representative) == .unreviewed)
             precondition(review.groups[0].files.count == 1 && review.reviewed == 1)
             precondition(review.groups[1].files.contains { $0.url == surviving })
             precondition(review.groups[1].files.allSatisfy(\.unchanged))
             try await settle("advanced")
+            await comparison.load(review.comparison, offsets: review.group!.offsets, selected: review.selected)
             let keptA = pane(0), removableB = pane(1)
             review.select(keptA.file.url)
             precondition(!menu.perform(.trash, on: keptA))
@@ -201,17 +235,26 @@ import AVKit
             precondition(exists(visual) && review.selected == visual && review.index == 1)
             key(6, "z", flags: .command)
             try await idle()
-            let restored = try Data(contentsOf: representative)
-            precondition(restored == bytes && review.index == 0 && review.selected == representative)
-            precondition(!playback.canUndoTrash && review.groups.flatMap(\.files).allSatisfy(\.unchanged))
+            precondition(review.index == 0 && review.selected == representative && !playback.canUndoTrash)
+            try originals.verify(review)
             passed("PASS X, held-key suppression, real Trash, advance, exact/visual overlap, last-file lock and two undos")
+            // Staging is a new scenario, independent of post-restore metadata.
+            let fresh = root.deletingLastPathComponent().appendingPathComponent("decisions", isDirectory: true)
+            try fm.createDirectory(at: fresh, withIntermediateDirectories: false)
+            for (file, snapshot) in originals.files {
+                try snapshot.1.write(to: fresh.appendingPathComponent(file.lastPathComponent), options: .withoutOverwriting)
+            }
+            let scope = DuplicateScope(root: fresh, visible: [], options: FolderOptions())
+            review.start(scope: scope, recursive: true, visual: true, reviews: playback.reviews)
+            try await idle()
+            precondition(review.groups.count == 2 && review.exactCount == 1 && review.index == 0)
         }
         let keep = review.selected
         key(40, "k")
         key(48)
         precondition(review.selected != keep)
         review.choose(review.selected!, keep: false)
-        precondition(review.plan.isEmpty && exists(surviving))
+        precondition(review.plan.isEmpty && exists(review.selected!))
         key(36)
         precondition(review.plan.count == 1)
         key(6, "z", flags: .command)
@@ -243,19 +286,44 @@ import AVKit
         key(53)
         precondition(review.page == .groups)
         if realTrash {
-            let triple = root.appendingPathComponent("third.mp4")
-            try fm.copyItem(at: surviving, to: triple)
-            let scope = DuplicateScope(root: root, visible: [], options: FolderOptions())
+            let folder3 = root.deletingLastPathComponent().appendingPathComponent("three", isDirectory: true)
+            try fm.createDirectory(at: folder3, withIntermediateDirectories: false)
+            let bytes = try Data(contentsOf: surviving)
+            let representative = folder3.appendingPathComponent("A.mp4")
+            let surviving = folder3.appendingPathComponent("B.mp4")
+            let triple = folder3.appendingPathComponent("C.mp4")
+            for file in [representative, surviving, triple] {
+                try bytes.write(to: file, options: .withoutOverwriting)
+            }
+            let scope = DuplicateScope(root: folder3, visible: [], options: FolderOptions())
             review.start(scope: scope, recursive: true, visual: false, reviews: playback.reviews)
             try await idle()
             precondition(review.groups.count == 1 && review.group?.files.count == 3)
+            let originals = try Originals(review)
+            // Inode, mtime, length and contents remain unchanged. A change in
+            // ctime alone must still prevent removal with stale evidence.
+            let stale = review.group!.files.first { $0.url == triple }!
+            precondition(stale.unchanged)
+            let mode = try fm.attributesOfItem(atPath: triple.path)[.posixPermissions] as! NSNumber
+            try fm.setAttributes([.posixPermissions: mode.intValue ^ 0o200], ofItemAtPath: triple.path)
+            try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: triple.path)
+            precondition(!stale.unchanged)
+            review.select(triple)
+            review.remove(triple, playback: playback)
+            try await idle()
+            precondition(review.notice?.contains("changed or unavailable") == true && !playback.canUndoTrash)
+            try originals.verify(review)
+            passed("PASS Remove rejects stale metadata even when bytes, inode, size and mtime match")
+            review.start(scope: scope, recursive: true, visual: false, reviews: playback.reviews)
+            try await idle()
+            precondition(review.group!.files.allSatisfy(\.unchanged))
             let copies = review.group!.files.map(\.url)
             review.select(copies[2])
             precondition(review.comparison.map(\.url) == [copies[0], copies[2]])
             review.select(copies[0])
             precondition(review.comparison.map(\.url) == [copies[0], copies[2]])
             passed("PASS three exact copies keep A and replace B with the chosen file")
-            review.protect(root)
+            review.protect(folder3)
             review.remove(triple, playback: playback)
             precondition(exists(triple) && !review.moving)
             review.protect(nil)
@@ -284,13 +352,13 @@ import AVKit
             try await idle()
             let conflict = try Data(contentsOf: surviving)
             precondition(conflict == Data([42]) && review.group?.files.count == 1 && playback.canUndoTrash)
-            try fm.moveItem(at: surviving, to: root.appendingPathComponent("conflict.tmp"))
+            try fm.moveItem(at: surviving, to: folder3.appendingPathComponent("conflict.tmp"))
             playback.openError = nil
             for _ in 0..<2 {
                 key(6, "z", flags: .command)
                 try await idle()
             }
-            precondition(review.group?.files.count == 3 && review.group!.files.allSatisfy(\.unchanged))
+            try originals.verify(review)
             precondition(exists(triple) && exists(surviving) && !playback.canUndoTrash)
             review.select(triple)
             let changedTarget = pane(review.comparison.firstIndex { $0.url == triple }!)
@@ -308,6 +376,7 @@ import AVKit
             try await idle()
             precondition(review.exactCount == 0 && review.groups.count == 1 && review.group?.files.count == 3)
             let old = review.group!
+            let visualOriginals = try Originals(review)
             let reference = old.files[0].url
             let last = old.files[2].url
             review.select(last)
@@ -315,6 +384,13 @@ import AVKit
             review.select(old.files[1].url)
             precondition(!menu.perform(.trash, on: oldB))
             review.select(last)
+            // This menu has its own comparison player outside the SwiftUI
+            // host. Reject a stale presentation before loading the new pair
+            // just as DuplicateComparisonView.task does on a group change.
+            precondition(!comparison.presents(reference, in: review.comparison))
+            precondition(!menu.perform(.trash, on: pane(0)) && exists(reference) && !review.moving)
+            await comparison.load(review.comparison, offsets: old.offsets, selected: review.selected)
+            precondition(comparison.ready && comparison.presents(reference, in: review.comparison))
             precondition(review.selected == last && menu.perform(.trash, on: pane(0)))
             try await idle()
             precondition(review.comparison.count == 2 && review.group?.evidence.isEmpty == true)
@@ -323,7 +399,8 @@ import AVKit
             key(6, "z", flags: .command)
             try await idle()
             precondition(exists(reference) && review.selected == reference && review.partner == last)
-            precondition(review.group?.offsets == old.offsets && review.group?.files.allSatisfy(\.unchanged) == true)
+            precondition(review.group?.offsets == old.offsets)
+            try visualOriginals.verify(review)
             try fm.moveItem(at: old.files[1].url, to: folder.appendingPathComponent("moved.tmp"))
             review.remove(reference, playback: playback)
             try await idle()

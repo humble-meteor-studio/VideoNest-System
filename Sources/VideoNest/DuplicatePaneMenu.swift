@@ -69,6 +69,7 @@ struct DuplicatePaneActions {
             playback.health.checkCurrent(url)
         case .keep, .mark, .trash:
             guard review.group?.files.count ?? 0 > 1 else { return false }
+            if command == .trash && !player.presents(url, in: review.comparison) { return false }
             if command == .trash || (command == .mark && !review.choice.remove.contains(url)) {
                 if let reason = review.removalLock(file) {
                     collapse()

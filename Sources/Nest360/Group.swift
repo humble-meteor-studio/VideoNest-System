@@ -69,6 +69,8 @@ public enum TakeScan {
   private struct Stamp {
     let identity: String
     let size: UInt64
+    let contentStamp: String
+    let changedAt: TimeInterval
     let token: String
     init(_ url: URL) throws {
       var st = stat()
@@ -78,8 +80,9 @@ public enum TakeScan {
       size = UInt64(st.st_size)
       identity =
         "\(st.st_dev):\(st.st_ino):\(st.st_birthtimespec.tv_sec):\(st.st_birthtimespec.tv_nsec)"
-      token =
-        "\(identity):\(size):\(st.st_mtimespec.tv_sec):\(st.st_mtimespec.tv_nsec):\(st.st_ctimespec.tv_sec):\(st.st_ctimespec.tv_nsec)"
+      contentStamp = "\(identity):\(size):\(st.st_mtimespec.tv_sec):\(st.st_mtimespec.tv_nsec)"
+      changedAt = Double(st.st_ctimespec.tv_sec) + Double(st.st_ctimespec.tv_nsec) / 1e9
+      token = "\(contentStamp):\(st.st_ctimespec.tv_sec):\(st.st_ctimespec.tv_nsec)"
     }
   }
 
@@ -111,13 +114,37 @@ public enum TakeScan {
   }
 
   private static func version(_ files: [URL]) throws -> String {
+    version(files, stamps: try files.map(Stamp.init))
+  }
+
+  private static func version(_ files: [URL], stamps: [Stamp]) -> String {
     var hash = SHA256()
-    for file in files {
+    for (file, stamp) in zip(files, stamps) {
       hash.update(data: Data(file.path.utf8))
       hash.update(data: Data([0]))
-      hash.update(data: Data(try Stamp(file).token.utf8))
+      hash.update(data: Data(stamp.token.utf8))
     }
     return digest(hash)
+  }
+
+  // Recent copies can receive Finder metadata after the last byte. Delay the
+  // *first* probe only. No cached row, decoder or file action gets a new stamp.
+  private static func settledVersion(_ files: [URL], id: String, previous: Take?) async throws -> String {
+    let initial = try files.map(Stamp.init)
+    let key = version(files, stamps: initial)
+    guard previous?.version != key, let latest = initial.map(\.changedAt).max(),
+      let first = files.first else { return key }
+    let age = Date().timeIntervalSince1970 - latest
+    let settleWindow: TimeInterval = 0.85
+    guard age >= -1, age < settleWindow else { return key }
+
+    try await Task.sleep(for: .seconds(settleWindow - max(0, age)))
+    let settled = try files.map(Stamp.init)
+    guard zip(initial, settled).allSatisfy({ $0.contentStamp == $1.contentStamp }),
+      let group = try list(first.deletingLastPathComponent())[id], Set(group) == Set(files)
+    else { throw changed }
+    // A changed ctime always requires a full probe, even if a cached entry exists.
+    return version(files, stamps: settled)
   }
 
   // Reuse only the open folder's verified rows. Even large folders stay warm
@@ -134,7 +161,7 @@ public enum TakeScan {
     }
     for id in keys {
       try Task.checkCancellation()
-      result.append(await inspect(id, groups[id]!, previous: byID[id]))
+      result.append(await inspect(id, groups[id]!, previous: byID[id], opening: true))
     }
     try Task.checkCancellation()
     return result
@@ -181,7 +208,8 @@ public enum TakeScan {
     _ = try members()
   }
 
-  private static func inspect(_ id: String, _ entries: [URL], previous: Take?) async -> Take {
+  private static func inspect(_ id: String, _ entries: [URL], previous: Take?,
+                              opening: Bool = false) async -> Take {
     let files = entries.sorted { a, b in
       let x = a.lastPathComponent
       let y = b.lastPathComponent
@@ -211,7 +239,11 @@ public enum TakeScan {
             "Unrecognized or duplicate file “\(file.lastPathComponent)”. Check names and wait for copying to finish.")
         }
       }
-      key = try version(files)
+      if opening {
+        key = try await settledVersion(files, id: id, previous: previous)
+      } else {
+        key = try version(files)
+      }
       if let previous, previous.version == key { return previous }
       guard let master else {
         return blocked("Missing lens 00. Keep both original VID files in the same folder.")

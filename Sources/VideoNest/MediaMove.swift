@@ -6,7 +6,7 @@ import Foundation
 
 // Preserve the identity of both the file and its containing directory across
 // moves. A new file at the same path must not be used to satisfy Undo.
-struct MediaIdentity: Hashable {
+struct MediaIdentity: Hashable, Codable {
     let device: dev_t
     let inode: ino_t
     let birth: Int
@@ -36,7 +36,7 @@ struct MediaIdentity: Hashable {
     fileprivate static func error() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 }
 
-struct MediaSelection: Equatable {
+struct MediaSelection: Equatable, Codable {
     let file: MediaIdentity
     let folder: MediaIdentity
 
@@ -85,7 +85,10 @@ struct MediaMove {
         let selection = try MediaSelection(url)
         if let expected, selection != expected { throw MoveError.changed }
         var location: NSURL?
+        try SequenceDependencies.shared.check(url)
         try validate()
+        guard try MediaSelection(url) == selection else { throw MoveError.changed }
+        try SequenceDependencies.shared.check(url)
         try FileManager.default.trashItem(at: url, resultingItemURL: &location)
         guard let destination = location as URL?,
               let folder = try? MediaIdentity(destination.deletingLastPathComponent(), directory: true) else {
@@ -138,6 +141,7 @@ struct MediaMove {
     func restore() throws { try transfer(reverse: true) }
 
     private func transfer(reverse: Bool, validate: () throws -> Void = {}) throws {
+        for entry in entries { try SequenceDependencies.shared.check(reverse ? entry.destination : entry.source) }
         try validate()
         guard try MediaIdentity(source.deletingLastPathComponent(), directory: true) == originalFolder,
               try MediaIdentity(folder, directory: true) == destinationFolder else { throw MoveError.changed }
@@ -155,6 +159,7 @@ struct MediaMove {
         var completed: [Entry] = []
         do {
             for entry in entries {
+                try SequenceDependencies.shared.check(reverse ? entry.destination : entry.source)
                 try entry.transfer(reverse: reverse)
                 completed.append(entry)
             }
@@ -166,5 +171,14 @@ struct MediaMove {
             if partial { throw MoveError.partial }
             throw error
         }
+    }
+}
+
+extension MediaMove {
+    static func restoreReceipt(from destination: URL, to source: URL,
+                               expected: MediaSelection, folder: MediaIdentity) throws {
+        let entry = Entry(source: source, destination: destination, identity: expected.file)
+        try Self(entries: [entry], originalFolder: expected.folder, destinationFolder: folder,
+                 isTrash: false).restore()
     }
 }

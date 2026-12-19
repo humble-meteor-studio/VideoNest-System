@@ -20,9 +20,15 @@ import Foundation
 
         let action = CommandLine.arguments[1]
         let seed = action == "seed"
+        #if !VN_SHARED_PROFILE
         let old = seed || action == "rollback"
+        #endif
         let changed = action == "relaunch"
+        #if VN_SHARED_PROFILE
+        precondition(SystemStorage.folder == "VideoNest System 3")
+        #else
         precondition(SystemStorage.folder == (old ? "VideoNest System" : "VideoNest System 3"))
+        #endif
         let a = scratch.appending(path: "review", directoryHint: .isDirectory)
         let b = scratch.appending(path: "ordinary", directoryHint: .isDirectory)
         let movie = a.appending(path: "one.mov")
@@ -84,6 +90,9 @@ import Foundation
         precondition(store.restoredFile(saved, in: [second, movie]) == movie)
         let history = store.session(for: b)!
         precondition(history.position == (changed ? 9 : 6.5) && history.file == other && !history.sidebarVisible)
+        #if VN_SHARED_PROFILE
+        if action == "interrupt" { _exit(74) }
+        #endif
         if action == "upgrade" {
             precondition(store.setStatus(.again, for: movie))
             store.save(ReviewSession(file: other, position: 9, sort: "Name", search: "",
@@ -91,6 +100,9 @@ import Foundation
         }
         store.flush()
         precondition(store.storageError == nil)
+        #if VN_SHARED_PROFILE
+        try await checkProfile(at: scratch, action: action)
+        #endif
         print("PASS", action, "production storage routing, preference fixture, three decisions, history and review session")
     }
 }

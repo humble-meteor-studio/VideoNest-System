@@ -43,7 +43,7 @@ private struct VideoMenuTarget {
         let playback = app.playback
         guard let window, app.window === window, window.isKeyWindow,
               window.attachedSheet == nil, NSApp.modalWindow == nil,
-              !playback.showsDuplicates, !playback.fileOperation, playback.openError == nil,
+              playback.workspace == .player, !playback.showsDuplicates, !playback.fileOperation, playback.openError == nil,
               playback.reviewing == reviewing, playback.duplicates.returning == returning,
               playback.queueID == session, playback.activeFile == url, transport.isReady,
               playback.queue?.currentTake?.version == recording else { return false }
@@ -264,6 +264,12 @@ extension VideoNestApp {
     private func addFileCommands(_ root: VideoMenu) {
         let target = root.target
         let url = target.url
+        root.command(playback.cameraActive ? "360 Studio…" : "Edit Video…", #selector(editVideo), "scissors")
+        if !playback.cameraActive {
+            root.command("Add to Edit…", #selector(addSceneToEdit), "plus.rectangle.on.rectangle")
+            root.command("Scene Collection…", #selector(openSceneCollection), "film.stack")
+        }
+        root.command("Visual Review…", #selector(visualReview), "square.grid.2x2", key: "g", flags: [.command, .shift])
         root.command("Show File Information…", #selector(showFileInspector), "info.circle", key: "i")
         root.action("Show in Finder", "folder") { _ in
             NSWorkspace.shared.activateFileViewerSelecting(Array(target.files.keys))

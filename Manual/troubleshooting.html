@@ -1,0 +1,71 @@
+<p>Start with the symptom you see. For an export problem, play the same moment in the Studio timeline and the finished movie. If only the exported copy is wrong, check the selected sequence, range and export settings first.</p>
+
+<h2>A video plays in Player but will not import</h2>
+<ol>
+  <li>Make sure the original file is available locally. In Studio, choose <strong>Project → Append Media…</strong> and select the file. Some MKV, AVI, WebM and ASF recordings need a separate working copy.</li>
+  <li>If <strong>Save Studio Media</strong> appears, choose a folder you can keep with the project and click <strong>Prepare Copies</strong>. Play through the new clip and save. Studio references the prepared copy, so keep it alongside the original.</li>
+  <li>If playback also fails, enable <strong>Settings → Playback → Allow Compatibility Playback</strong> and reopen the video. For a damaged recording, <a href="#health">check the file and save a repaired copy</a> before editing.</li>
+</ol>
+
+<h2>Media is offline after moving files</h2>
+<ol>
+  <li>Reconnect the drive. In Finder, check that the original file opens. If you created a Studio copy, find that specific working file.</li>
+  <li>Choose <strong>Relink…</strong> for one missing file. For a moved folder, use <strong>Project → Preview Proxies… → Relink Offline Media by Folder…</strong> and select its new location.</li>
+  <li>Review unmatched files individually. A matching name alone is insufficient. Play the affected sections and save. Before another move, <a href="#portable">collect the project and its media</a>.</li>
+</ol>
+
+<h2>Preview playback is choppy</h2>
+<ol>
+  <li>For slow or stuttering 4K footage, try a lower-resolution preview. Open <strong>Project → Preview Proxies…</strong>, select one problem source and check available space.</li>
+  <li>Click <strong>Generate Proxy</strong>. After verification, enable <strong>Use verified proxies in the timeline</strong>. Look for <strong>Proxy</strong> beside the active source.</li>
+  <li>Replay the same section. If a preview is faulty, turn proxy playback off to compare the original, then try <strong>Regenerate Proxy</strong>. Keep originals connected for export. See <a href="#proxies">preview playback</a>.</li>
+</ol>
+
+<h2>A clip will not move or trim</h2>
+<ol>
+  <li>Leave <strong>Edit curves</strong> if the timeline is adding points instead of trimming. Select one clip and drag its body to move it or its edge to trim.</li>
+  <li>Check for a lock on the selected track and any linked sound or picture tracks. Choose an empty interval on a matching track. A multi-clip selection moves horizontally.</li>
+  <li>If extending a shot fails, check whether you have reached the original recording’s start or end. To move a shared boundary between touching clips, try a <a href="#cut">rolling edit</a>.</li>
+</ol>
+
+<h2>Black bars or cropped faces</h2>
+<ol>
+  <li>Open the sequence name menu and check <strong>Sequence Settings…</strong>. A phone movie in portrait orientation might need 1080 × 1920 instead of 1920 × 1080. Make a <a href="#sequences">duplicate sequence</a> before changing the format.</li>
+  <li>In <strong>Edit</strong>, select the problem clip and open <strong>Inspector → Transform</strong>. Choose <strong>Fit</strong> to show the full image or <strong>Fill</strong> to remove bars by cropping the edges.</li>
+  <li>Adjust the position and press <kbd>Return</kbd>. Check both ends of the shot, then check the export dimensions. For a complete phone workflow, see <a href="#social">make a vertical video</a>.</li>
+</ol>
+
+<h2>No sound in the movie</h2>
+<ol>
+  <li>Play the original video. In Studio, look for an audio clip beneath the picture. If the track is empty, check whether <strong>Audio</strong> was set to <strong>Off</strong> during import. Use <a href="#sources-insert-a-selected-passage">Source</a> with Video off and an available audio target to place the matching sound at the same start time.</li>
+  <li>In <strong>Audio → Tracks</strong>, unmute the intended track and turn off Solo on other tracks. Watch the meters. Reverse playback silences the affected sound.</li>
+  <li>Apply pending audio previews and open <strong>Review Export…</strong> again. If it says <strong>No audio track</strong>, check the selected interval includes audible clips. Play it before queueing a new file. See <a href="#audio">mix audio</a>.</li>
+</ol>
+
+<h2>Captions are missing from the MP4</h2>
+<ol>
+  <li>Open <strong>Project → Titles and Subtitles…</strong> and check the subtitle times against the exported range. Automatically generated captions start with permanent display turned off.</li>
+  <li>Choose <strong>All Subtitles → Burn into Movie</strong> and click <strong>Apply to Sequence</strong>. The sidecar preview alone only shows the words inside Studio.</li>
+  <li>Render a fresh <strong>H.264 · MP4</strong> and play it. To let viewers switch captions off, <a href="#titles-choose-permanent-subtitles-or-a-separate-file">export a separate subtitle file</a> instead.</li>
+</ol>
+
+<h2>I saved a project but cannot find the movie</h2>
+<ol>
+  <li>A .vnedit file stores your editing decisions. Open the project in Studio and select the sequence you want to share.</li>
+  <li>Choose <strong>Deliver → H.264 · MP4 → Review Export…</strong>. Use <strong>Entire Sequence</strong>, click <strong>Choose Destination…</strong> and give the movie a new name. Click <strong>Add to Queue</strong>.</li>
+  <li>Open <strong>Export Queue…</strong> and wait for <strong>Verified</strong>. Click the folder icon to reveal the movie in Finder. See <a href="#deliver">export a movie</a> for additional formats.</li>
+</ol>
+
+<h2>The export failed or shows an old edit</h2>
+<ol>
+  <li>Open <strong>Export Queue…</strong> and read the row message. Check the source drive, destination and available disk space. For a destination problem, wait until the queue is idle, then choose <strong>Change Destination…</strong> from the unfinished row’s menu and select an unused name.</li>
+  <li>Click <strong>Resume</strong> if the edit is still correct. An existing job keeps the version that was queued. Later timeline changes need a new job.</li>
+  <li>For missing edits or an unexpectedly short file, check the active project, sequence, applied changes and <strong>Entire Sequence</strong> range. Queue the corrected cut under a new name. See <a href="#queue">manage exports</a>.</li>
+</ol>
+
+<h2>I lost edits after a crash</h2>
+<ol>
+  <li>Reconnect the project and media drives. Choose <strong>File → Recover Edit…</strong> and compare draft and backup dates.</li>
+  <li>Choose <strong>Recover as Copy…</strong> and give the recovered project a new location. Play the last section you edited and check the sources.</li>
+  <li>For earlier saved work, check <strong>Project Manager → Restore as Copy…</strong> for a previous save or named version. See <a href="#projects">save and recover projects</a>.</li>
+</ol>

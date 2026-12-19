@@ -3,6 +3,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 
+# Preserve the original 2.2 -> current upgrade path below.
+if [[ ${1:-} == --profiles ]]; then
+    shift
+    exec /bin/zsh -f "${0:A:h}/ProductionUpgradeProfiles.sh" "$@"
+fi
+
 [[ $# == 1 && -f "$1/Info.plist" ]] || { print -u2 "Usage: $0 [trusted VideoNest System 2.2.0 source directory]"; exit 2; }
 old=${1:A}
 root=${0:A:h:h}

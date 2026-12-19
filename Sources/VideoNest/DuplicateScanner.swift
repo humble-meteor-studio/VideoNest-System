@@ -32,6 +32,7 @@ struct DuplicateFile: Identifiable, Codable, Sendable {
     let linked: Bool
     private let stamp: CacheStamp
     let parent: DuplicateParent?
+    var expectsNoSubtitles: Bool?
     private let changed: Int
     private let changedNanos: Int
     var id: URL { url }
@@ -145,7 +146,7 @@ struct DuplicateScope: Sendable {
 
     var recursiveList: Bool { root != nil && options.recursive }
 
-    @concurrent func scan(includeSubfolders: Bool, visual: Bool = false,
+    @concurrent func scan(includeSubfolders: Bool, visual: Bool = false, deep: Bool = false,
                           progress: @Sendable (String) async -> Void = { _ in }) async throws -> DuplicateScan {
         try Task.checkCancellation()
         var files = visible
@@ -174,7 +175,7 @@ struct DuplicateScope: Sendable {
         }
         try Task.checkCancellation()
         await progress("Checking file sizes…")
-        var result = try await DuplicateScan.scan(files, visual: visual, progress: progress)
+        var result = try await DuplicateScan.scan(files, visual: visual, deep: deep, progress: progress)
         try Task.checkCancellation()
         result.skippedFolders = skippedFolders
         return result
@@ -188,8 +189,10 @@ struct DuplicateScan: Codable, Sendable {
     var skippedFolders = 0
     var skipped = 0
     var unavailableSamples = 0
+    var visualCandidates: Int?
+    var deepVisual: Bool?
 
-    static func scan(_ urls: [URL], visual: Bool = false,
+    static func scan(_ urls: [URL], visual: Bool = false, deep: Bool = false,
                      progress: @Sendable (String) async -> Void = { _ in }) async throws -> Self {
         var result = Self()
         var files: [DuplicateFile] = []
@@ -238,14 +241,22 @@ struct DuplicateScan: Codable, Sendable {
         // Each exact set contributes only one candidate to the visual pass.
         let redundant = Set(result.verified.flatMap { $0.files.dropFirst().map(\.url) })
         let candidates = files.filter { !redundant.contains($0.url) }
+        result.deepVisual = deep
+        result.visualCandidates = candidates.count
         var index = DuplicateFingerprintIndex()
+        if deep { try index.enableDeepScan() }
         for (i, file) in candidates.enumerated() {
             try Task.checkCancellation()
             await progress("Checking visual similarity · \(i + 1) of \(candidates.count)…")
-            do {
-                let sample = try await DuplicateFingerprintCache.shared.read(file)
-                try index.insert(file, sample: sample)
-            } catch { try Task.checkCancellation(); result.unavailableSamples += 1 }
+            let sample: DuplicateFingerprint
+            do { sample = try await DuplicateFingerprintCache.shared.read(file) }
+            catch {
+                try Task.checkCancellation()
+                result.unavailableSamples += 1
+                continue
+            }
+            // A disk error must not masquerade as an inconclusive video sample.
+            try index.insert(file, sample: sample)
         }
         try Task.checkCancellation()
         result.suggestions = try index.groups()

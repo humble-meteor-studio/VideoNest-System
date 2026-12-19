@@ -139,6 +139,19 @@ import AVFoundation
       && camera.visibleFrame?.image.pair.index == camera.frame
   }
   await wait("present bookmark view", viewPresented)
+  await wait("ready for Studio") { app.canEditVideo }
+  let studioFrame = camera.frame
+  let studioDirection = camera.direction
+  key(14, "e")
+  await wait("E opens Studio") { app.workspace == .studio && app.studioPlayer === camera && camera.cancelStudio != nil }
+  await delay(350)
+  print("Studio window", host.isKeyWindow, "sheet", host.attachedSheet != nil, "modal", NSApp.modalWindow != nil)
+  key(53, "\u{1b}")
+  await delay(250)
+  print("Studio return", app.workspace, "sheet", host.attachedSheet != nil)
+  await wait("cancel Studio") { app.workspace == .player && cameraReady() }
+  check(camera.frame == studioFrame && camera.direction == studioDirection, "Studio restores view")
+  print("PASS Studio entry and return to the same frame and direction")
   camera.addBookmark()
   guard let mark = camera.bookmarks.first else { fail("add bookmark") }
   key(40, "k")

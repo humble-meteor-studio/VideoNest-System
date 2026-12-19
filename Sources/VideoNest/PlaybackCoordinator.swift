@@ -49,6 +49,9 @@ final class PlaybackCoordinator: ObservableObject {
     @Published private(set) var routeReason: String?
     @Published private(set) var appliedDelayMS = 0
     private var sourceStamp: CacheStamp?
+    // Keep only a route hint across file and camera switches, never a
+    // descriptor, playback object, index or decoded image.
+    private var lastHEVC: (url: URL, stamp: CacheStamp)?
     private var policy = PlaybackPolicy()
     private var previewLoad: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
@@ -164,6 +167,7 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func stepFrame(_ offset: Int, whileHeld: (() -> Bool)? = nil) {
+        PlaybackPriority.request()
         if let hevc {
             if whileHeld?() != false { hevc.step(offset) }
             return
@@ -193,7 +197,10 @@ final class PlaybackCoordinator: ObservableObject {
 
     func skip(_ seconds: Double) {
         if let hevc {
-            if hevc.isPlaying { hevc.seek(to: hevc.currentTime + seconds) }
+            if hevc.isPlaying {
+                PlaybackPriority.request()
+                hevc.seek(to: hevc.currentTime + seconds)
+            }
             return
         }
         guard player.timeControlStatus != .paused || currentURL.map(MediaQueue.isAudio) == true,
@@ -206,6 +213,7 @@ final class PlaybackCoordinator: ObservableObject {
     // While it runs, replace the destination rather than queueing earlier frames.
     func previewSeek(to seconds: Double) {
         guard phase == .ready, seconds.isFinite else { return }
+        PlaybackPriority.request()
         if let hevc { hevc.previewSeek(to: seconds); return }
         guard let item = player.currentItem else { return }
         if scrubRate == nil {
@@ -219,7 +227,9 @@ final class PlaybackCoordinator: ObservableObject {
         guard skipTarget != target else { return }
         skipTarget = target
         guard skipTask == nil else { return }
-        skipTask = Task { @MainActor [weak self, weak item] in
+        // Submit the first preview within this input event. While the seek is
+        // in flight, newer drag positions still coalesce into skipTarget.
+        skipTask = .immediate { @MainActor [weak self, weak item] in
             guard let self, let item else { return }
             let tolerance = CMTime(value: 1, timescale: 15)
             while !Task.isCancelled, player.currentItem === item, let next = skipTarget {
@@ -238,6 +248,7 @@ final class PlaybackCoordinator: ObservableObject {
     /// Keep the decoder hints and MPEG recovery used by keyboard skips.
     func seek(to seconds: Double, skipForward: Bool? = nil) {
         guard phase == .ready, seconds.isFinite else { return }
+        PlaybackPriority.request()
         if let hevc { hevc.seek(to: seconds); return }
         guard let item = player.currentItem else { return }
         let fromSkip = skipForward != nil
@@ -291,11 +302,15 @@ final class PlaybackCoordinator: ObservableObject {
             }
             let decoded = localMovie?.usesCompatibilityDecoder == true
             if superseding || decoded { item.cancelPendingSeeks() }
-            let forward = skipForward ?? (target > item.currentTime())
-            skipReadAhead?.didSkip(forward: forward)
-            if decoded {
-                warmedAt = nil
-                localMovie?.prioritizeSkip(to: target.seconds, forward: forward)
+            // The clock can block behind a pending seek. Only read it for
+            // assets that actually need a directional decoder or cache hint.
+            if decoded || skipReadAhead != nil {
+                let forward = skipForward ?? (target > item.currentTime())
+                skipReadAhead?.didSkip(forward: forward)
+                if decoded {
+                    warmedAt = nil
+                    localMovie?.prioritizeSkip(to: target.seconds, forward: forward)
+                }
             }
             if let mpegSkip, let track = stepTrack, target < item.currentTime(), target.seconds > lower {
                 await mpegSkip.seek(to: target, lower: lower, in: item, track: track, player: player) {
@@ -341,6 +356,7 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func shutdown() async {
+        lastHEVC = nil
         close()
         while let (id, task) = cancelledLoads.first {
             await task.value
@@ -383,8 +399,10 @@ final class PlaybackCoordinator: ObservableObject {
         requestedRate = nil
         reachedEndTime = nil
         if let videoTimeObserver { player.removeTimeObserver(videoTimeObserver); self.videoTimeObserver = nil }
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        if player.currentItem != nil {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+        }
     }
 
     private func trackCleanup(_ task: Task<Void, Never>) {
@@ -413,29 +431,46 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func open(_ url: URL, resume: Double? = nil) {
+        PlaybackPriority.request(opening: true)
         stop()
         resetFileState()
         currentURL = url
         sourceStamp = CacheStamp(url)
         policy = PlaybackPolicy()
+        if !policy.allowRemux || (lastHEVC?.url == url && lastHEVC?.stamp != sourceStamp) {
+            lastHEVC = nil
+        }
         pendingResume = resume.map { (url, $0, 0) }
         subtitles.open(url)
         phase = .loading
-        loadTask = Task {
+        // Submit the probe before returning to the UI. The load task owns
+        // cancellation through validation, fallback and item installation.
+        loadTask = .immediate { [self] in
             guard !Task.isCancelled, currentURL == url else { return }
-            guard url.isFileURL, FileManager.default.isReadableFile(atPath: url.path) else {
-                phase = .failed(PlaybackError.unavailable.localizedDescription)
-                return
-            }
-            if (sourceStamp?.size ?? 0) >= 1_000_000_000 || url.pathExtension.lowercased() == "avi",
-               await AVIContainer.hasContinuation(url) {
-                guard !Task.isCancelled, sourceUnchanged(url) else { return }
-                await tryRepackaging(url)
-                return
+            // Avoid repeating the native and remux failures for the same
+            // file version. HEVCPlayback still verifies the newly opened
+            // descriptor, parses its index and decodes the first picture.
+            if let hint = lastHEVC, hint.url == url, hint.stamp == sourceStamp, policy.allowRemux {
+                do {
+                    let direct = try await HEVCPlayback.prepare(url, stamp: hint.stamp,
+                                                               videoOnly: false, delayMS: policy.delayMS)
+                    guard !Task.isCancelled, currentURL == url, sourceUnchanged(url) else {
+                        direct.close()
+                        return
+                    }
+                    playHEVC(direct, videoOnly: false, handoff: nil)
+                    return
+                } catch {
+                    guard !Task.isCancelled, currentURL == url else { return }
+                    lastHEVC = nil
+                    guard sourceUnchanged(url) else { return }
+                    // Fall through for the normal error and recovery paths.
+                }
             }
             do {
                 let (asset, recovery) = try await SystemPlaybackEngine.prepare(
-                    url, audioOnly: MediaQueue.isAudio(url), recoveryStamp: policy.allowRemux ? sourceStamp : nil
+                    url, audioOnly: MediaQueue.isAudio(url), recoveryStamp: policy.allowRemux ? sourceStamp : nil,
+                    originalSize: sourceStamp?.size ?? 0
                 )
                 guard !Task.isCancelled, currentURL == url, sourceUnchanged(url) else {
                     recovery?.close()
@@ -447,7 +482,12 @@ final class PlaybackCoordinator: ObservableObject {
                 }
                 await play(asset, originalURL: url, source: recovery == nil ? .original : .recovered)
             } catch {
-                guard !Task.isCancelled, sourceUnchanged(url) else { return }
+                guard !Task.isCancelled, currentURL == url else { return }
+                if case PlaybackError.unavailable = error {
+                    phase = .failed(PlaybackError.unavailable.localizedDescription)
+                    return
+                }
+                guard sourceUnchanged(url) else { return }
                 guard Self.compatibilityFailure(error) else {
                     phase = .failed(PlaybackError.unavailable.localizedDescription)
                     return
@@ -516,6 +556,7 @@ final class PlaybackCoordinator: ObservableObject {
                         let direct = try await HEVCPlayback.prepare(url, stamp: stamp, videoOnly: videoOnly,
                                                                     delayMS: policy.delayMS)
                         guard !Task.isCancelled, sourceUnchanged(url) else { direct.close(); return }
+                        if !videoOnly { lastHEVC = (url, stamp) }
                         playHEVC(direct, videoOnly: videoOnly, handoff: handoff)
                         return
                     }

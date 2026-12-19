@@ -126,12 +126,27 @@ struct PlayerSettings: View {
     @AppStorage(PlayerPreferences.archiveFolder) private var archiveFolder = PlayerPreferences.defaultArchiveFolder
     @AppStorage(PlayerPreferences.archiveShortcut) private var archiveShortcut = PlayerPreferences.defaultArchiveShortcut
 
+    @AppStorage(ProjectSetupModel.skipKey) private var skipSetup = false
     @AppStorage("archiveSubtitles") private var archiveSubtitles = false
 
     var body: some View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             PlaybackSettings().tabItem { Label("Playback", systemImage: "play.circle") }
+            Form {
+                ProjectProtectionSettings()
+                Section("New Project") {
+                    Toggle("Skip setup for the next new project", isOn: $skipSetup).amberControl()
+                    Text("Open an unsaved timeline with your last settings. Media and the project name are never reused.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Reset Project Defaults") {
+                        skipSetup = false
+                        UserDefaults.standard.removeObject(forKey: ProjectSetupModel.defaultKey)
+                    }
+                    Text("Saved presets and existing projects stay unchanged.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }.formStyle(.grouped).tabItem { Label("Studio", systemImage: "timeline.selection") }
             SidebarSettings().tabItem { Label("Sidebar", systemImage: "sidebar.left") }
             ReviewSettings(playback: playback).tabItem { Label("Review", systemImage: "checkmark.circle") }
         }.frame(width: 490, height: 520)
@@ -141,8 +156,8 @@ struct PlayerSettings: View {
     private var general: some View {
         Form {
             Section("Controls") {
-                Toggle("Start new files paused", isOn: $startPaused)
-                Toggle("Automatically load matching subtitle files", isOn: $loadMatchingSubtitles)
+                Toggle("Start new files paused", isOn: $startPaused).amberControl()
+                Toggle("Automatically load matching subtitle files", isOn: $loadMatchingSubtitles).amberControl()
                 LabeledContent("Skip Interval") {
                     TextField("Skip interval in seconds", value: Binding(
                         get: { max(1, skipSeconds) },
@@ -155,10 +170,10 @@ struct PlayerSettings: View {
                 }
             }
             Section("Appearance") {
-                Toggle("Keep the bottom bar visible", isOn: $keepBottomBarVisible)
+                Toggle("Keep the bottom bar visible", isOn: $keepBottomBarVisible).amberControl()
             }
             Section("Archiving") {
-                Toggle("Include matching SRT subtitles", isOn: $archiveSubtitles)
+                Toggle("Include matching SRT subtitles", isOn: $archiveSubtitles).amberControl()
                 LabeledContent("Folder Name") {
                     TextField("Archive folder name", text: $archiveFolder)
                         .labelsHidden()
@@ -205,7 +220,7 @@ private struct PlaybackSettings: View {
         Form {
             Section {
                 LabeledContent("Playback Engine", value: "macOS · AVFoundation")
-                Toggle("Allow Compatibility Playback", isOn: $allowRemux)
+                Toggle("Allow Compatibility Playback", isOn: $allowRemux).amberControl()
             } header: {
                 Text("System Playback")
             } footer: {
@@ -254,17 +269,17 @@ private struct SidebarSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Show Subfolders", isOn: $showFolders)
-                Toggle("Show Archive Folder", isOn: $showArchive)
-                Toggle("Include Videos in Subfolders", isOn: $recursive)
+                Toggle("Show Subfolders", isOn: $showFolders).amberControl()
+                Toggle("Show Archive Folder", isOn: $showArchive).amberControl()
+                Toggle("Include Videos in Subfolders", isOn: $recursive).amberControl()
             } header: {
                 Text("Folders")
             } footer: {
                 Text("Include videos from nested folders in one list. Large folders can take longer to load. Hidden archive folders are skipped.")
             }
             Section {
-                Toggle("Remember Folder Position", isOn: $remember)
-                Toggle("Auto-play When Entering Folder", isOn: $autoplay)
+                Toggle("Remember Folder Position", isOn: $remember).amberControl()
+                Toggle("Auto-play When Entering Folder", isOn: $autoplay).amberControl()
             } header: {
                 Text("Browsing")
             } footer: {
@@ -272,5 +287,41 @@ private struct SidebarSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct ProjectProtectionSettings: View {
+    @AppStorage(SequenceDependencies.legacyKey) private var previous = false
+    @State private var folders = UserDefaults.standard.stringArray(forKey: SequenceDependencies.foldersKey) ?? []
+
+    var body: some View {
+        Section("Protect Original Media") {
+            Toggle("Check earlier VideoNest project indexes", isOn: $previous).amberControl()
+            Text("Include registered Studio projects and queued exports from earlier local profiles, including 8.0 test builds. These profiles stay read-only.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(folders, id: \.self) { path in
+                HStack {
+                    Text(path).lineLimit(1).truncationMode(.middle).help(path)
+                    Spacer()
+                    Button("Stop Checking") { update(folders.filter { $0 != path }) }
+                }
+            }
+            Button("Add Project Folders…") {
+                let picker = NSOpenPanel()
+                picker.canChooseFiles = false
+                picker.canChooseDirectories = true
+                picker.allowsMultipleSelection = true
+                if picker.runModal() == .OK {
+                    update(Set(folders + picker.urls.map { $0.resolvingSymlinksInPath().path }).sorted())
+                }
+            }
+            Text("Checks Studio, Quick Edit and portable projects directly in selected folders. Add subfolders separately. Other unregistered projects are excluded. Reconnect offline folders before cleanup.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func update(_ paths: [String]) {
+        folders = paths
+        UserDefaults.standard.set(paths, forKey: SequenceDependencies.foldersKey)
     }
 }

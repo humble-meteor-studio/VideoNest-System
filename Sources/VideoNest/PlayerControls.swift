@@ -79,8 +79,7 @@ struct PlayerControls: View {
             }
             .padding(.horizontal, layout.compact ? 10 : 16)
             .frame(width: frame.width, height: frame.height)
-            .foregroundStyle(.white)
-            .tint(.white)
+            .foregroundStyle(EditSurfaceStyle.icon)
             .buttonStyle(.plain)
             .overlay(alignment: .top) {
                 Capsule().fill(.white.opacity(drag == nil ? 0.38 : 0.8))
@@ -174,10 +173,11 @@ struct PlayerControls: View {
                 let icon = muted ? "speaker.slash.fill" : transport.volume == 0 ? "speaker.fill" :
                     transport.volume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.3.fill"
                 control(muted ? "Unmute" : "Mute", icon: icon, action: transport.toggleMute)
+                    .foregroundStyle(muted ? EditSurfaceStyle.overlayAccent : EditSurfaceStyle.icon)
                 if transport.supportsVolume {
                     Slider(value: Binding(get: { transport.volume }, set: transport.setVolume),
                            in: 0...1, onEditingChanged: { footer.setInteraction(.volume, active: $0) })
-                        .frame(width: 80)
+                        .amberControl().frame(width: 80)
                         .accessibilityLabel("Volume")
                 }
             }
@@ -203,7 +203,8 @@ struct PlayerControls: View {
                         .frame(height: 4).padding(.horizontal, 6).offset(y: 2)
                 }
             }
-            .disabled(!transport.canSeek)
+            .amberControl()
+            .disabled(length <= 0)
             .accessibilityLabel("Playback position")
             .accessibilityValue(timestamp(elapsed))
             .accessibilityAdjustableAction { direction in
@@ -213,7 +214,7 @@ struct PlayerControls: View {
             Text(length > 0 ? timestamp(length) : "–:––")
         }
         .foregroundStyle(.white.opacity(0.7))
-        .font(.system(size: 12, weight: .medium)).monospacedDigit().lineLimit(1)
+        .font(EditSurfaceStyle.clock).lineLimit(1)
     }
 
     private func finishSeek() {
@@ -229,19 +230,21 @@ struct PlayerControls: View {
             }
             if transport.supportsRate {
                 control("Playback Speed", icon: "speedometer") { choosingSpeed.toggle() }
+                    .foregroundStyle(choosingSpeed || transport.rate != 1 ? EditSurfaceStyle.overlayAccent : EditSurfaceStyle.icon)
+                    .accessibilityValue(transport.rate.formatted() + "×")
                     .popover(isPresented: $choosingSpeed) {
                         Picker("Playback Speed", selection: Binding(get: { transport.rate }, set: transport.setRate)) {
                             ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
                                 Text(rate.formatted() + "×").tag(rate)
                             }
-                        }.pickerStyle(.radioGroup).padding()
+                        }.pickerStyle(.radioGroup).amberControl().padding()
                     }
             }
             let full = footer.isFullScreen
             control(full ? "Exit Full Screen" : "Enter Full Screen",
                     icon: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                 playerView.window?.toggleFullScreen(nil)
-            }
+            }.foregroundStyle(full ? EditSurfaceStyle.overlayAccent : EditSurfaceStyle.icon)
         }
     }
 

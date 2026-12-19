@@ -72,7 +72,7 @@ struct IntegratedCameraView: View {
         )
         .font(.callout.weight(.medium)).monospacedDigit().padding(.horizontal, 16).padding(
           .vertical, 8)
-      }.buttonStyle(.plain).glassEffect().help("Stop samples and inspect this frame")
+      }.buttonStyle(.plain).foregroundStyle(EditSurfaceStyle.overlayAccent).glassEffect().help("Stop samples and inspect this frame")
         .accessibilityLabel("Stop samples")
     } else if controlsVisible && player.mode != .single {
       if player.mode == .dual {
@@ -86,6 +86,7 @@ struct IntegratedCameraView: View {
         }.allowsHitTesting(false)
       } else {
         Text(player.mode.title + "  ·  Click to inspect").font(.callout.weight(.medium))
+          .foregroundStyle(EditSurfaceStyle.overlayAccent)
           .padding(.horizontal, 14).padding(.vertical, 6).glassEffect().allowsHitTesting(false)
       }
     }
@@ -100,7 +101,7 @@ struct IntegratedCameraView: View {
             VStack(spacing: 8) {
               viewOverlay
               if let feedback = player.bookmarkFeedback {
-                Label(feedback, systemImage: "bookmark.fill")
+                Label(feedback, systemImage: "bookmark.fill").foregroundStyle(EditSurfaceStyle.overlayAccent)
                   .font(.callout.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 7)
                   .glassEffect().allowsHitTesting(false)
               }

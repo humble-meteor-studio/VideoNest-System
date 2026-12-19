@@ -123,6 +123,7 @@ struct ThumbnailList: View {
                     Button { showsFilters.toggle() } label: {
                         Image(systemName: playback.filter.isEmpty && playback.reviewFilter == nil
                               ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                            .foregroundStyle(playback.currentFilter.isEmpty ? EditSurfaceStyle.icon : EditSurfaceStyle.overlayAccent)
                     }
                     .buttonStyle(.borderless).help("Smart Filters").accessibilityLabel("Smart Filters")
                     .popover(isPresented: $showsFilters, arrowEdge: .trailing) {
@@ -184,6 +185,7 @@ struct ThumbnailList: View {
                 Spacer()
                 Button { pinned.toggle() } label: {
                     Image(systemName: pinned ? "pin.fill" : "pin")
+                        .foregroundStyle(pinned ? EditSurfaceStyle.overlayAccent : EditSurfaceStyle.icon)
                 }.buttonStyle(.borderless).help(pinned ? "Unpin Sidebar" : "Pin Sidebar")
                     .accessibilityLabel(pinned ? "Unpin Sidebar" : "Pin Sidebar")
             }
@@ -275,14 +277,15 @@ struct ThumbnailList: View {
                     let marked = (folderFocus ?? browser.highlighted) == folder
                     Button { visit(folder) } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "folder.fill").foregroundStyle(Color(red: 0.37, green: 0.77, blue: 1))
+                            Image(systemName: "folder.fill").foregroundStyle(marked ? EditSurfaceStyle.overlayAccent : EditSurfaceStyle.icon)
                             Text(folder.lastPathComponent).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }
                         .padding(8)
-                        .background(marked ? Color.accentColor.opacity(0.24) : .clear,
+                        .background(marked ? EditSurfaceStyle.overlayAccent.opacity(EditSurfaceStyle.activeControlFill) : .clear,
                                     in: RoundedRectangle(cornerRadius: 7))
+                        .overlay { if marked { RoundedRectangle(cornerRadius: 7).strokeBorder(EditSurfaceStyle.overlayAccent, lineWidth: 2) } }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -325,8 +328,9 @@ struct ThumbnailList: View {
                             }
                             .padding(6)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(selected ? Color.accentColor.opacity(0.20) : .clear,
+                            .background(selected ? EditSurfaceStyle.overlayAccent.opacity(EditSurfaceStyle.activeControlFill) : .clear,
                                         in: RoundedRectangle(cornerRadius: 7))
+                            .overlay { if selected { RoundedRectangle(cornerRadius: 7).strokeBorder(EditSurfaceStyle.overlayAccent, lineWidth: 2) } }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

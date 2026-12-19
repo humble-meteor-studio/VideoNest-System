@@ -18,7 +18,7 @@ lens=${name/_00_/_10_}
 proxy=${name/_00_/_11_}
 proxy=${proxy/VID_/LRV_}
 scratch=$(mktemp -d /private/tmp/vn-mixed.XXXXXXXX)
-fixture=$(mktemp -d "$logs/vn-fixture.XXXXXXXX")
+fixture=$(mktemp -d "$HOME/Library/Caches/vn-fixture.XXXXXXXX")
 trap 'rm -rf -- "$scratch" "$fixture"' EXIT
 cd "$root"
 "$helper" --inventory | diff -u Decoder/release.txt -
@@ -40,8 +40,12 @@ cp -X "$avi" "$fixture/clips/Z.avi"
 for member in "$name" "$lens" "$proxy"; do
     cp -X "${master:h}/$member" "$fixture/clips/"
 done
-export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/"
-export VIDEONEST_REGRESSION_DIR="$fixture/session" VN_BRIDGE_FOLDER="$fixture/clips"
-export NSUnbufferedIO=YES
-"$c/MacOS/VideoNest" | tee "$logs/mixed.log"
+touch "$scratch/results" "$scratch/errors"
+open -nW --stdout "$scratch/results" --stderr "$scratch/errors" \
+    --env HOME="$scratch/home" --env CFFIXED_USER_HOME="$scratch/home" --env TMPDIR="$scratch/tmp/" \
+    --env VIDEONEST_REGRESSION_DIR="$fixture/session" --env VN_BRIDGE_FOLDER="$fixture/clips" \
+    --env NSUnbufferedIO=YES "$app"
+cp "$scratch/errors" "$logs/mixed-errors.log"
+cp "$scratch/results" "$logs/mixed.log"
+cat "$logs/mixed.log"
 grep -q '^PASS mixed playback' "$logs/mixed.log"

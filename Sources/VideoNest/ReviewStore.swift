@@ -38,6 +38,12 @@ struct ReviewSession: Codable, Sendable {
     var passIDs: Set<String>? = nil
     var remaining: Int? = nil
     var cameraFrame: Int? = nil
+    // Part of the optional session record, cleared together with folder history.
+    // Older sessions are still resumable from the folder that owns them.
+    var reviewFolder: URL? = nil
+    var reviewDate: Date? = nil
+    var ratedVideos: Int? = nil
+    var totalVideos: Int? = nil
     fileprivate var cameraKeys: Set<String> {
         var ids = Set([fileIdentity, lastRatedID].compactMap { $0 })
         for values in [knownIDs, skippedIDs, passIDs] { if let values { ids.formUnion(values) } }
@@ -396,6 +402,13 @@ final class ReviewStore {
 
     func session(for folder: URL) -> ReviewSession? {
         Self.identity(for: folder).flatMap { sessions[$0] }
+    }
+
+    var lastHomeReview: ReviewSession? {
+        guard UserDefaults.standard.bool(forKey: "resumeFolder"), !clearingHistory else { return nil }
+        return sessions.values.lazy.filter {
+            $0.reviewFolder?.isFileURL == true && $0.file.isFileURL && $0.reviewDate != nil && $0.scope != nil
+        }.max { ($0.reviewDate ?? .distantPast) < ($1.reviewDate ?? .distantPast) }
     }
 
     func restoredFile(_ session: ReviewSession, in files: [URL]) -> URL? {

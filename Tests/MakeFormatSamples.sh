@@ -9,6 +9,7 @@ ff=${1:A}
 out=${2:A}
 [[ -x "$ff" && ! -e "$out" ]] || { print -u2 "Check the executable and use a new directory."; exit 2; }
 mkdir "$out"
+if [[ ${VN_REPAIR_ONLY:-0} != 1 ]]; then
 fps=25
 freq=48000
 make_clip() {
@@ -80,6 +81,7 @@ for name in 320x180 switches; do
         -movflags +faststart "$out/$name.mp4"
 done
 
+fi
 # A recording with a wrong profile, an AAC dropout and an unusable keyframe.
 # Keep the time of each retained packet, including the first one after the gap.
 "$ff" -nostdin -loglevel error -n -f lavfi -i "testsrc2=s=320x180:r=25:d=9" \

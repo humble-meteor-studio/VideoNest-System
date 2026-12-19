@@ -2,6 +2,8 @@
 # Copyright © 2026 Humble Meteor Studio
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Set VN_CONTROLS_UI=1 to run the transparent window interaction test instead. FFmpeg is only used to generate silent fixtures with and without AAC.
+# Add VN_DROP_UI=1 for AppKit file/folder drops. VN_SYSTEM_CONTROLS=1
+# briefly opens and closes Picture in Picture and checks route-picker wiring.
 set -euo pipefail
 (( $# == 1 || $# == 2 )) && [[ -x "$1" ]] || {
     print -u2 "Usage: $0 /path/to/ffmpeg [ONE-R-lens-00.insv]"

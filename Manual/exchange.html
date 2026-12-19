@@ -1,0 +1,15 @@
+<p>Send the cut to another editor using a timeline file. These files do not contain the footage. For a finished movie with effects, titles and sound, <a href="#deliver">render a movie</a>.</p>
+<h2>Send multiple tracks as OpenTimelineIO</h2>
+<ol>
+<li><a href="#sequences">Duplicate the sequence</a> and work on the copy. Remove freezes, speed changes, alternate audio channels and audio offsets. Check each source link.</li>
+<li>Choose <strong>Project → Export Multitrack Cuts as OTIO…</strong>. Save with the <code>.otio</code> extension.</li>
+<li>Review the file before sharing. It includes local paths, clip names, track order, cuts and gaps. Effects, masks, transitions, titles and mix levels are omitted. Anyone with access to the sources can see the unmasked picture. Share only a rendered, reviewed movie if those details must stay hidden.</li>
+<li>Open the timeline in the receiving editor, relink authorized footage and compare with a reference movie. Check sound placement at the first and last cuts.</li>
+</ol>
+<h2>Send a single picture track as a CMX edit list</h2>
+<ol>
+<li>Use one populated, visible video track with at most 999 cuts. Use constant-rate sources matching the timeline at 24, 25 or 30 fps. Use ASCII source filenames and frame-aligned times below 24 hours.</li>
+<li>In your duplicate, keep only normal-speed video cuts. Remove stills, transforms, transitions, effects, titles, background fills and adjustment layers.</li>
+<li>Choose <strong>Project → Export Video Cuts as EDL…</strong> and save the list. The EDL omits sound and markers. Reel numbering starts at one, and source time starts at zero.</li>
+<li>Reconnect the originals manually in the receiving editor. Compare each cut with your reference and supply sound separately.</li>
+</ol>

@@ -27,6 +27,14 @@ target=blank synthetic_video -f lavfi -i color=black:size=320x180:duration=6
 target=intro synthetic_video -i original.mp4 -i other.mp4 \
     -filter_complex '[0:v]trim=end=4[a];[1:v]trim=end=20[b];[a][b]concat=n=2:v=1:a=0[v]' -map '[v]'
 printf 'not a video' > damaged.mp4
+if [[ -n ${VN_ENTRY_CORE:-} ]]; then
+    core=${VN_ENTRY_CORE:A}
+    { print '@testable import PlayerCore'; cat "$root/Tests/DuplicateMatching.swift"; } > Probe.swift
+    xcrun swiftc -parse-as-library -swift-version 6 -target arm64-apple-macosx27.0 \
+        -module-cache-path "$core/modules" -I "$core" -L "$core" -lPlayerCore Probe.swift -o check
+    ./check "$scratch"
+    exit
+fi
 sources=("$root"/Sources/VideoNest/*.swift "$root"/Sources/VideoNest/Camera/*.swift "$root"/Sources/Nest360/*.swift)
 xcrun swiftc -j 4 -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
     "${(@)sources:#*/(VideoNestApp|VideoContextMenu).swift}" "$root/Tests/DuplicateMatching.swift" -o "$scratch/check"

@@ -356,6 +356,27 @@ final class HEVCPlayback: ObservableObject {
         }
     }
 
+    private struct StalledClock: LocalizedError {
+        var errorDescription: String? { "The playback clock stopped. Try reopening the video." }
+    }
+
+    // The synchronizer may remain at the seek origin while the output
+    // device primes. A sleep measured on the host clock alone can present
+    // multiple frames before media time starts advancing.
+    private static func waitForPresentation(_ pts: Double, clock: AVSampleBufferRenderSynchronizer) async throws {
+        var lead = pts - clock.currentTime().seconds
+        guard lead.isFinite else { throw AVError(.invalidSourceMedia) }
+        guard lead > 0 else { return }
+        let deadline = ContinuousClock.now + .seconds(lead + 5)
+        repeat {
+            try await Task.sleep(for: .seconds(lead), tolerance: .microseconds(250))
+            try Task.checkCancellation()
+            lead = pts - clock.currentTime().seconds
+            guard lead.isFinite else { throw AVError(.invalidSourceMedia) }
+            if lead > 0 && ContinuousClock.now >= deadline { throw StalledClock() }
+        } while lead > 0
+    }
+
     private func startClock(at start: Double) {
         clock.setRate(1, time: CMTime(seconds: start, preferredTimescale: 1_000_000_000))
         videoTask = Task { [weak self, frames, source, position, clock, duration] in
@@ -364,8 +385,7 @@ final class HEVCPlayback: ObservableObject {
                 while next < source.index.video.count {
                     try Task.checkCancellation()
                     let frame = try await frames.picture(at: next)
-                    let wait = Double(frame.pts) / nanos - clock.currentTime().seconds
-                    if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+                    try await Self.waitForPresentation(Double(frame.pts) / nanos, clock: clock)
                     try Task.checkCancellation()
                     // A slow read or a busy main thread can leave us behind the audio.
                     // Keep the decoder's references, but never render a backlog at high speed.
@@ -377,8 +397,7 @@ final class HEVCPlayback: ObservableObject {
                     self?.display(frame, at: next)
                     next += 1
                 }
-                let remaining = duration - clock.currentTime().seconds
-                if remaining > 0 { try await Task.sleep(for: .seconds(remaining)) }
+                try await Self.waitForPresentation(duration, clock: clock)
                 try Task.checkCancellation()
                 self?.freeze(at: duration)
                 self?.isPlaying = false

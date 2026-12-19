@@ -5,7 +5,7 @@ import AVFoundation
 
 /// Corroboration only. Compare the shape of the first track's short-term
 /// autocorrelation, independent of gain. Never use sound alone to form a group.
-struct DuplicateFingerprintAudio: Sendable {
+struct DuplicateFingerprintAudio: Codable, Sendable {
     private let windows: [SIMD8<Int8>?]
 
     static func read(_ asset: AVURLAsset, duration: Double) async throws -> Self? {
@@ -13,7 +13,8 @@ struct DuplicateFingerprintAudio: Sendable {
         let reader = try AVAssetReader(asset: asset)
         let pcm = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsNonInterleaved: false, AVSampleRateKey: 8000, AVNumberOfChannelsKey: 1
+            AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+            AVSampleRateKey: 8000, AVNumberOfChannelsKey: 1
         ])
         guard reader.canAdd(pcm) else { return nil }
         let limit = min(duration, 32)
@@ -32,6 +33,7 @@ struct DuplicateFingerprintAudio: Sendable {
             let copied = buffer.withUnsafeSampleBuffer { sample in
                 guard let data = sample.dataBuffer, let description = sample.formatDescription,
                       let format = description.audioStreamBasicDescription,
+                      format.mFormatFlags & kAudioFormatFlagIsBigEndian == 0,
                       format.mSampleRate == 8000, format.mBytesPerFrame == 2, format.mChannelsPerFrame == 1
                 else { return false }
                 let end = min(samples.count, index + min(sample.numSamples, samples.count))

@@ -13,6 +13,8 @@ import SwiftUI
 @MainActor
 final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
     let playback = Playback()
+    let home = GraphiteModel()
+    private var homeObservation: AnyCancellable?
     let playerView = ZoomablePlayerView()
     private(set) var window: NSWindow!
     private var inputMonitor: Any?
@@ -91,9 +93,24 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         ]
         inputMonitor = NSEvent.addLocalMonitorForEvents(matching: activityEvents) { [weak self] event in
             guard let self else { return event }
+            if self.playback.workspace != .player {
+                if event.window === self.window, self.window.isKeyWindow, self.window.attachedSheet == nil,
+                   event.type == .keyDown, NSApp.modalWindow == nil, !self.editingText {
+                    if self.playback.clipEditor?.shortcut?(event) == true { return nil }
+                    if event.keyCode == 53, let cancel = self.playback.studioPlayer?.cancelStudio {
+                        if !event.isARepeat { cancel() }
+                        return nil
+                    }
+                }
+                return event
+            }
             if event.window === self.window, self.playback.showsDuplicates {
                 if event.type == .keyDown, self.window.attachedSheet == nil, NSApp.modalWindow == nil,
                    !self.editingText, self.playback.duplicates.shortcut?(event) == true { return nil }
+                return event
+            }
+            if self.playback.isHome {
+                if event.window === self.window, event.type == .keyDown, self.handleHomeKey(event) { return nil }
                 return event
             }
             if self.isVideoMenuEvent(event) {
@@ -168,19 +185,39 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                    chooseFiles: { [weak self] in self?.chooseFiles() },
                    chooseFolder: { [weak self] in self?.chooseFolder() },
                    rotateVideo: { [weak self] in self?.rotateVideo(by: $0) },
-                   saveRepairedCopy: { [weak self] in self?.saveRepairedCopy() })
+                   saveRepairedCopy: { [weak self] in self?.saveRepairedCopy() },
+                   home: home, homeAction: { [weak self] in self?.performHome($0) })
             .install(in: window)
         window.center()
-        reviewPresentation = playback.$showsDuplicates.removeDuplicates().sink { [weak self] visible in
+        reviewPresentation = playback.$showsDuplicates.combineLatest(playback.$workspace)
+            .map { $0 || $1 != .player }.removeDuplicates()
+            // @Published emits before the new value is stored. A synchronous
+            // window resize can lay out the previous workspace during that send.
+            .receive(on: RunLoop.main).sink { [weak self] visible in
             self?.setDuplicateLayout(visible)
         }
         installMenu()
+        homeObservation = playback.$homePresented.removeDuplicates().dropFirst()
+            .receive(on: RunLoop.main).sink { [weak self] presented in
+                guard let self, self.playback.homePresented == presented else { return }
+                self.trackpad.finish()
+                if presented && !self.playback.isPaused { self.playback.togglePlaying() }
+                self.stopFrameRepeat()
+                self.restoreCursor()
+                self.window.title = presented ? "VideoNest System" : self.playback.activeFile?.lastPathComponent ?? "VideoNest System"
+                if presented {
+                    self.window.makeFirstResponder(nil)
+                    if self.playback.reviewing { self.home.section = .review }
+                } else if self.playback.workspace == .player {
+                    self.window.makeFirstResponder(self.playerView)
+                }
+            }
         selectionObservation = playback.objectWillChange.receive(on: RunLoop.main).map { [weak self] _ in self?.playback.activeFile }.removeDuplicates().sink { [weak self] file in
             self?.trackpad.finish()
             self?.stopFrameRepeat()
             self?.cameraMenuItem?.isHidden = file.map(MediaQueue.isCamera) != true
             if file != nil { self?.fullScreenFooter.show() }
-            self?.window.title = file?.lastPathComponent ?? "VideoNest System"
+            self?.window.title = self?.playback.homePresented == true ? "VideoNest System" : file?.lastPathComponent ?? "VideoNest System"
             self?.playerView.magnification = 1
             self?.playerView.resetOrientation()
         }
@@ -190,8 +227,18 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         Task { await smokeBridge(playback, window) }
         #endif
         if !pendingFiles.isEmpty {
-            playback.open(pendingFiles)
+            playback.receiveFiles(pendingFiles)
             pendingFiles.removeAll()
+        }
+        if SequenceDependencies.shared.needsProtectionChoice {
+            let alert = NSAlert()
+            alert.messageText = "Protect media from earlier VideoNest profiles?"
+            alert.informativeText = "Before moving or deleting files, VideoNest can check registered Studio projects and queued exports from earlier profiles, including 8.0 test builds. Nothing will be imported or changed in those profiles. You can change this in Settings → Studio."
+            alert.addButton(withTitle: "Include Earlier Profiles")
+            alert.addButton(withTitle: "Current Profile Only")
+            alert.beginSheetModal(for: window) { response in
+                UserDefaults.standard.set(response == .alertFirstButtonReturn, forKey: SequenceDependencies.legacyKey)
+            }
         }
     }
 
@@ -201,7 +248,11 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             return
         }
         window.makeKeyAndOrderFront(nil)
-        playback.open(urls)
+        guard playback.workspace == .player, !playback.showsDuplicates, panel == nil, window.attachedSheet == nil else {
+            playback.openError = "Finish the current task before opening other files."
+            return
+        }
+        playback.receiveFiles(urls)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -318,7 +369,42 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     func applicationDidResignActive(_ notification: Notification) { restoreCursor() }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool { !playback.fileOperation && !repairUI.isPresenting }
+    private var closingDraft: EditDraft?
+
+    private func readyToClose() -> Bool {
+        guard playback.projectSetup == nil, playback.clipEditor?.projectSetup == nil, !playback.fileOperation, !repairUI.isPresenting else { return false }
+        guard playback.editingVideo else { return true }
+        guard window.attachedSheet == nil, NSApp.modalWindow == nil else { return false }
+        if let editor = playback.clipEditor, editor.busy == nil, !editor.openingProject,
+           editor.projects.allSatisfy({ $0.busy == nil }) {
+            for project in editor.projects where project.audioDrafts.count > 0 {
+                guard project.allowCloseWithDrafts() else { return false }
+            }
+            if editor.dirty {
+                editor.stop()
+                let alert = NSAlert()
+                alert.messageText = editor.projects.count > 1
+                    ? "Discard unsaved edits in all open projects and close?" : "Discard unsaved edits and close?"
+                alert.informativeText = "Your original files will stay unchanged. Discarding removes this session’s recovery draft."
+                alert.addButton(withTitle: "Keep Editing").keyEquivalent = "\r"
+                alert.addButton(withTitle: "Discard Edits").hasDestructiveAction = true
+                guard alert.runModal() == .alertSecondButtonReturn,
+                      playback.clipEditor === editor, editor.busy == nil else { return false }
+                editor.projects.forEach { $0.shutdown(discard: true) }
+                closingDraft = editor.draft
+                editor.draft.discard()
+            }
+            playback.endEditing(nil)
+            return true
+        }
+        let alert = NSAlert()
+        alert.messageText = "Finish editing before closing"
+        alert.informativeText = "Finish or cancel the current operation and return to the player."
+        alert.beginSheetModal(for: window)
+        return false
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { readyToClose() }
 
     func windowWillClose(_ notification: Notification) {
         stopFrameRepeat()
@@ -332,13 +418,15 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         stopFrameRepeat()
         restoreCursor()
-        guard !playback.fileOperation, !repairUI.isPresenting else { return .terminateCancel }
+        guard readyToClose() else { return .terminateCancel }
         // The last window may already be gone when the final write finishes.
         // Report a new failure here instead of presenting a SwiftUI sheet.
         let reportWriteFailure = playback.reviews.storageError == nil
         playback.reviews.onError = nil
         Task {
             async let thumbnails: Void = ThumbnailLoader.shared.shutdown()
+            await closingDraft?.flush()
+            closingDraft = nil
             await playback.shutdown()
             await thumbnails
             if reportWriteFailure, let error = playback.reviews.storageError {
@@ -375,7 +463,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     }
 
     private func hideCursorIfAppropriate() {
-        guard !playback.showsDuplicates, fullScreenFooter.isFullScreen, NSApp.isActive, window.isKeyWindow, window.attachedSheet == nil,
+        guard !playback.isHome, playback.workspace == .player, !playback.showsDuplicates, fullScreenFooter.isFullScreen, NSApp.isActive, window.isKeyWindow, window.attachedSheet == nil,
               !fullScreenFooter.pointerOverSidebar, !fullScreenFooter.pointerOverBottomBar else { return }
         lastPointerLocation = window.mouseLocationOutsideOfEventStream
         NSCursor.setHiddenUntilMouseMoves(true)
@@ -388,6 +476,41 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     @objc private func chooseFiles() { presentOpenPanel(folderOnly: false) }
     @objc private func chooseFolder() { presentOpenPanel(folderOnly: true) }
+
+    @objc private func chooseProject() { presentProjectPicker() }
+    @objc private func recoverProject() {
+        guard panel == nil, window.attachedSheet == nil, playback.workspace == .player,
+              playback.canStartProject else { return }
+        let sheet = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: 420),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.title = "Recover Edit"
+        sheet.contentViewController = NSHostingController(rootView:
+            RecoveryBrowser(store: NLEDocumentStore(directory: ReviewStore.storageDirectory)) { [weak self, weak sheet] url in
+                guard let self, let sheet else { return }
+                self.window.endSheet(sheet)
+                if let url { self.playback.beginProject(url) }
+            })
+        window.beginSheet(sheet)
+    }
+
+    private func presentProjectPicker(template: Bool = false) {
+        guard panel == nil, window.attachedSheet == nil, playback.workspace == .player else { return }
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [UTType(filenameExtension: EditProject.ext) ?? .data]
+        picker.prompt = "Open Project"
+        if template {
+            picker.prompt = "Use Layout"
+            picker.message = "Choose a multitrack project to reuse its sequence settings and track layout. Media and edits stay in the original."
+        }
+        panel = picker
+        picker.beginSheetModal(for: window) { [weak self] response in
+            self?.panel = nil
+            if response == .OK, let url = picker.url {
+                if template { self?.playback.beginProjectLaunch(.template(url)) }
+                else { self?.playback.beginProject(url) }
+            }
+        }
+    }
 
     private func presentOpenPanel(folderOnly: Bool) {
         guard panel == nil, window.attachedSheet == nil, !playback.fileOperation, !playback.showsDuplicates else { return }
@@ -405,12 +528,16 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         self.panel = panel
         panel.beginSheetModal(for: window) { [weak self] response in
             self?.panel = nil
-            if response == .OK { self?.playback.open(panel.urls) }
+            if response == .OK { self?.playback.receiveFiles(panel.urls) }
         }
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "o" {
+            if window.isKeyWindow, !event.isARepeat, !playback.browser.loading { chooseProject() }
+            return true
+        }
         if modifiers == .command {
             switch event.keyCode {
             case 126:
@@ -448,6 +575,8 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
         guard modifiers.isEmpty, playback.queue != nil || (playback.reviewing && playback.canUndoTrash) else { return false }
         switch event.keyCode {
+        case 53 where playback.visualReturnID == playback.queueID:
+            visualReview()
         case 126: previous()
         case 125: next()
         case 123: horizontalArrow(-1, event: event)
@@ -460,12 +589,30 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                 if !event.isARepeat { action.run(playback) }
                 return true
             }
+            if event.charactersIgnoringModifiers?.lowercased() == "e", ArchiveShortcut.current != "e",
+               playback.canEditVideo {
+                if !event.isARepeat { editVideo() }
+                return true
+            }
             guard playback.canArchive, let characters = event.charactersIgnoringModifiers,
                   ArchiveShortcut.normalized(characters) == ArchiveShortcut.current else { return false }
             if !event.isARepeat { archive() }
         }
         return true
     }
+
+    @objc func editVideo() { playback.beginEditing() }
+    @objc func addSceneToEdit() {
+        guard playback.canEditVideo, !playback.cameraActive, let url = playback.activeFile else { return }
+        playback.addToEdit(url: url, seconds: PlayerTransport(playback: playback).currentTime)
+    }
+    @objc func openSceneCollection() { playback.showSceneShelf() }
+    @objc func showExportQueue() { playback.showsExportQueue = true }
+    @objc func visualReview() {
+        playback.visualReturnID = nil
+        playback.enterWorkspace(.visual)
+    }
+    @objc func cleanupReview() { playback.enterWorkspace(.cleanup) }
 
     @objc private func previous() { playback.move(-1) }
     @objc private func next() { playback.move(1) }
@@ -608,11 +755,33 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard !playback.showsDuplicates else { return false }
+        if item.action == #selector(openUserGuide) { return true }
+        if item.action == #selector(newProject), let editor = playback.clipEditor,
+           let current = editor.sequenceEditor {
+            return playback.workspace == .editor && panel == nil && window.attachedSheet == nil &&
+                !editor.openingProject && editor.projectSetup == nil && editor.busy == nil && current.busy == nil
+        }
+        guard playback.workspace == .player, !playback.showsDuplicates else { return false }
         guard !playback.fileOperation else { return false }
         if item.action == #selector(showAbout) || item.action == #selector(showSettings) { return true }
+        if playback.openingFromHome { return false }
+        if item.action == #selector(toggleHome) {
+            item.title = playback.homePresented ? "Back to Player" : "Home"
+            return (playback.canPresentHome || playback.homePresented) && panel == nil && window.attachedSheet == nil
+        }
+        if item.action == #selector(newProject) || item.action == #selector(chooseProject) || item.action == #selector(recoverProject) {
+            return !playback.browser.loading && panel == nil && window.attachedSheet == nil
+        }
         if item.action == #selector(chooseFiles) || item.action == #selector(chooseFolder) {
             return panel == nil && window.attachedSheet == nil
+        }
+        if playback.isHome {
+            if item.action == #selector(undoTrash) {
+                item.title = playback.undoTitle
+                return playback.canUndoTrash && !editingText && window.attachedSheet == nil
+            }
+            return [#selector(showLibrary), #selector(openSceneCollection), #selector(showExportQueue),
+                    #selector(checkVideoHealth)].contains(item.action) && panel == nil && window.attachedSheet == nil
         }
         if item.action == #selector(skipBackward) || item.action == #selector(skipForward) {
             let direction = item.action == #selector(skipBackward) ? "Back" : "Forward"
@@ -623,6 +792,14 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
         guard window.isKeyWindow, window.attachedSheet == nil else { return false }
         switch item.action {
+        case #selector(addSceneToEdit): return playback.canEditVideo && !playback.cameraActive && !editingText
+        case #selector(openSceneCollection): return !playback.browser.loading && !editingText
+        case #selector(showExportQueue): return window.attachedSheet == nil && !editingText
+        case #selector(editVideo):
+            item.title = playback.cameraActive ? "360 Studio…" : "Edit Video…"
+            return playback.canEditVideo && !editingText
+        case #selector(visualReview): return playback.queue != nil || playback.browser.preview != nil
+        case #selector(cleanupReview): return !playback.preparingReviews && !playback.browser.loading
         case #selector(previous): return playback.canMove(-1)
         case #selector(next): return playback.canMove(1)
         case #selector(archive):
@@ -719,6 +896,48 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         playback.camera?.playConfiguredSamples(item.tag == 0 ? .guided : .pan)
     }
     @objc private func contactSheet() { playback.camera?.exportPNG(.sheet) }
+    private var guideTopic: String {
+        if settingsWindow.window?.isKeyWindow == true { return "settings" }
+        if playback.projectSetup != nil || playback.clipEditor?.projectSetup != nil { return "media" }
+        if playback.showsExportQueue { return "queue" }
+        if playback.showsSceneShelf { return "sources" }
+        if playback.showsHealth { return "health" }
+        if playback.showsDuplicates { return "duplicates" }
+        if playback.showsLibrary { return "library" }
+        switch playback.workspace {
+        case .visual, .cleanup: return "review"
+        case .studio: return "panorama"
+        case .editor:
+            guard let sequence = playback.clipEditor?.sequenceEditor else { return "quick" }
+            if sequence.showLibrary { return "sources" }
+            if sequence.composing { return "inspector" }
+            let desk = sequence.initialWorkspace ?? .edit
+            return desk == .media ? "sources" : desk.rawValue.lowercased()
+        case .player:
+            if playback.isHome {
+                switch home.section {
+                case .watch: return "player"
+                case .cleanUp: return "duplicates"
+                case .review: return "review"
+                case .quickEdit: return "first-trim"
+                case .studio: return "first-movie"
+                }
+            }
+            if playback.cameraActive { return "panorama" }
+            return playback.reviewing ? "review" : "player"
+        }
+    }
+
+    @objc private func openUserGuide(_ sender: NSMenuItem) {
+        let topic = sender.tag == 1 ? guideTopic : "index"
+        if let page = Bundle.main.url(forResource: topic, withExtension: "html", subdirectory: "UserGuide"),
+           NSWorkspace.shared.open(page) { return }
+        let alert = NSAlert()
+        alert.messageText = "Could not open the VideoNest User Guide"
+        alert.informativeText = "Check that the guide is included in this build and that a browser can open local HTML files."
+        alert.runModal()
+    }
+
     @objc private func showCameraHelp() {
         let alert = NSAlert()
         alert.messageText = "Viewing a 360° recording"
@@ -829,9 +1048,13 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         app.addItem(withTitle: "Quit VideoNest System", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = addMenu("File", to: main)
+        addItem("Home", #selector(toggleHome), "h", modifiers: [.command, .shift], to: file)
+        addItem("New Project…", #selector(newProject), "n", to: file)
         addItem("Open…", #selector(chooseFiles), "o", to: file)
+        addItem("Open Edit Project…", #selector(chooseProject), "o", modifiers: [.command, .shift], to: file)
+        addItem("Recover Edit…", #selector(recoverProject), "", to: file)
         addItem("Open Folder…", #selector(chooseFolder), "o", modifiers: [.command, .option], to: file)
-        addItem("Archive Library…", #selector(showLibrary), "o", modifiers: [.command, .shift], to: file)
+        addItem("Archive Library…", #selector(showLibrary), "", to: file)
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         file.addItem(.separator())
         addItem("Save Frame as PNG…", #selector(savePicture), "s", modifiers: [.command, .shift], to: file)
@@ -841,6 +1064,10 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         addItem("Move to Trash", #selector(trash), "\u{8}", to: file)
 
         let edit = addMenu("Edit", to: main)
+        addItem("Edit Video…", #selector(editVideo), "", to: edit)
+        addItem("Add to Edit…", #selector(addSceneToEdit), "", to: edit)
+        addItem("Scene Collection…", #selector(openSceneCollection), "", to: edit)
+        addItem("Export Queue…", #selector(showExportQueue), "", to: edit)
         addItem("Find File…", #selector(findFile), "f", to: edit)
         addItem("Undo File Move", #selector(undoTrash), "z", to: edit)
         edit.addItem(.separator())
@@ -869,6 +1096,9 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
 
         let review = addMenu("Review", to: main)
+        addItem("Visual Review…", #selector(visualReview), "g", modifiers: [.command, .shift], to: review)
+        addItem("Review Cleanup & History…", #selector(cleanupReview), "", to: review)
+        review.addItem(.separator())
         addItem("Start Review", #selector(toggleReview), "", to: review)
         addItem("Resume Last Session", #selector(resumeReview), "", to: review)
         review.addItem(.separator())
@@ -940,6 +1170,10 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         windows.addItem(.separator())
         windows.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         let help = addMenu("Help", to: main)
+        addItem("Help for This Workspace", #selector(openUserGuide), "?", to: help)
+        help.items.last?.tag = 1
+        addItem("VideoNest User Guide", #selector(openUserGuide), "", to: help)
+        help.addItem(.separator())
         addItem("Viewing 360° Recordings", #selector(showCameraHelp), "", to: help)
         NSApp.helpMenu = help
         NSApp.windowsMenu = windows
@@ -948,6 +1182,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        guard !playback.isHome else { return }
         if menu === cameraMarks {
             for mark in playback.camera?.bookmarks ?? [] {
                 addItem(mark.title, #selector(goToMark(_:)), "", to: menu)
@@ -1043,5 +1278,105 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
         item.target = self
+    }
+}
+
+extension VideoNestApp {
+    @objc func newProject() {
+        guard panel == nil, window.attachedSheet == nil else { return }
+        if playback.workspace == .editor { playback.clipEditor?.requestProject() }
+        else if playback.workspace == .player { playback.requestProject() }
+    }
+
+    @objc func toggleHome() {
+        if playback.homePresented { playback.dismissHome() }
+        else { playback.presentHome() }
+    }
+
+    func handleHomeKey(_ event: NSEvent) -> Bool {
+        guard window.isKeyWindow, window.attachedSheet == nil, panel == nil, !editingText,
+              NSApp.modalWindow == nil, playback.openError == nil,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+        if event.keyCode == 53 {
+            if !event.isARepeat {
+                if playback.openingFromHome { playback.cancelHomeOpen() }
+                else { playback.dismissHome() }
+            }
+            return true
+        }
+        guard !playback.openingFromHome else { return false }
+        switch event.keyCode {
+        case 125, 126:
+            let sections = HomeSection.allCases
+            let index = sections.firstIndex(of: home.section) ?? 0
+            let next = index + (event.keyCode == 125 ? 1 : -1)
+            if sections.indices.contains(next) { home.section = sections[next] }
+            return true
+        case 36, 76:
+            if !event.isARepeat { performHome(home.primaryAction) }
+            return true
+        default: return false
+        }
+    }
+
+    func performHome(_ action: HomeAction) {
+        guard playback.isHome, playback.workspace == .player, !playback.showsDuplicates,
+              !playback.fileOperation, panel == nil, window.attachedSheet == nil, playback.openError == nil,
+              !playback.openingFromHome || action == .cancelOpen else { return }
+        switch action {
+        case .cancelOpen: playback.cancelHomeOpen()
+        case .files: chooseFiles()
+        case .folder: chooseFolder()
+        case .openProject: chooseProject()
+        case .newProject: newProject()
+        case .recover: recoverProject()
+        case .template: presentProjectPicker(template: true)
+        case .back: playback.dismissHome()
+        case .startReview: pickHomeSource(.review)
+        case .resumeReview:
+            if let folder = home.review?.url { playback.openFromHome(folder, action: .resume) }
+        case .duplicates: pickHomeSource(.duplicates)
+        case .health: checkVideoHealth()
+        case .quickEdit: pickHomeSource(.quickEdit)
+        case .project(let url): playback.beginProject(url)
+        case .forget(let url): forgetProjects([url])
+        case .clearRecent: forgetProjects(nil)
+        case .library: showLibrary()
+        case .scenes: openSceneCollection()
+        case .settings: showSettings()
+        }
+    }
+
+    private func forgetProjects(_ urls: [URL]?) {
+        let store = NLEDocumentStore(directory: ReviewStore.storageDirectory)
+        do {
+            if let urls { for url in urls { try store.removeRecent(url) } }
+            else { try store.clearRecent() }
+        } catch {
+            playback.openError = "Could not update recent projects. " + error.localizedDescription
+        }
+        home.refreshID = UUID()
+    }
+
+    private func pickHomeSource(_ intent: Playback.HomeIntent) {
+        let picker = NSOpenPanel()
+        picker.allowsMultipleSelection = false
+        picker.canChooseDirectories = intent != .quickEdit
+        picker.canChooseFiles = intent == .quickEdit
+        switch intent {
+        case .quickEdit:
+            picker.allowedContentTypes = MediaQueue.videoExtensions.sorted().compactMap { UTType(filenameExtension: $0) }
+            picker.prompt = "Edit Video"
+        case .duplicates:
+            picker.message = "Choose a folder. You can include subfolders before starting the scan."
+            picker.prompt = "Choose Folder"
+        case .review: picker.prompt = "Start Review"
+        case .resume: return
+        }
+        panel = picker
+        picker.beginSheetModal(for: window) { [weak self] response in
+            self?.panel = nil
+            if response == .OK, let url = picker.url { self?.playback.openFromHome(url, action: intent) }
+        }
     }
 }

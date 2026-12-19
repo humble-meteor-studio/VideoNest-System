@@ -1,0 +1,37 @@
+<p>Open <strong>Edit</strong> and select one timeline clip. In <strong>Inspector</strong>, expand <strong>Keyframes &amp; Transitions</strong>. If the clip has linked sound, choose <strong>Picture</strong> or <strong>Audio</strong> to edit each separately.</p>
+
+<h2>Dissolve between two shots</h2>
+<ol>
+  <li>Place the shots next to each other on the same video track. Leave unused source footage beyond the first shot’s Out point.</li>
+  <li>Select the incoming shot. Under <strong>Picture</strong>, choose <strong>Cross Dissolve</strong> in the <strong>Cut</strong> menu. Set <strong>Seconds</strong> to 0.5 for a half-second blend beginning on the incoming shot’s first frame.</li>
+  <li>Review the draft preview. For a colored dip, switch to <strong>Dip to Color</strong> and enter a six-digit color such as <code>#FF8800</code>.</li>
+  <li>Click <strong>Apply</strong>, then <strong>Play Applied Transition</strong>. To return to a straight cut, click <strong>Remove</strong>. If there is too little footage, shorten the transition or trim the preceding source earlier and close the gap.</li>
+</ol>
+
+<h2>Crossfade sound</h2>
+<ol>
+  <li>Select the incoming audio clip or choose <strong>Audio</strong> for a linked clip. Check that the preceding audio ends exactly where this one begins.</li>
+  <li>Under <strong>Audio Crossfade</strong>, enter a duration that fits inside the incoming clip. Leave enough original sound beyond the preceding clip’s Out point.</li>
+  <li>Click <strong>Apply</strong> and <strong>Play Applied Transition</strong>. If the crossfade fails, unfreeze both clips, use constant forward speed on the outgoing clip and forward playback on the incoming clip.</li>
+</ol>
+
+<h2>Animate a zoom</h2>
+<ol>
+  <li>Select one video clip, move the playhead inside it and choose <strong>Scale</strong> under <strong>Animate</strong>.</li>
+  <li>Enter <code>1</code> for the starting scale and click <strong>Set Key at Playhead</strong>. Move later in the clip, enter <code>1.2</code> and set another key for a 20% zoom.</li>
+  <li>Enable <strong>Ease in and out</strong> when setting keys for a softer change. Play through the shot. Use a key’s menu to move or copy it to the playhead, or delete it.</li>
+  <li>Repeat with X and Y to reframe during the zoom. For a fade, animate opacity between 0 and 1.</li>
+</ol>
+
+<h2>Automate a volume change</h2>
+<ol>
+  <li>Choose <strong>Audio</strong> and set a <strong>Gain</strong> key at <code>1</code> just before the change. This keeps the original level.</li>
+  <li>Move forward, set a key at <code>0.5</code> and listen. Add a second key at that lower level to hold it, then another at <code>1</code> to return to the original level.</li>
+</ol>
+
+<h2>Pan across a still image</h2>
+<ol>
+  <li>Select a still lasting at least two frames. Under <strong>Transform</strong>, choose <strong>Fill</strong> if the image should cover the frame.</li>
+  <li>In <strong>Keyframes &amp; Transitions</strong>, open the <strong>Ken Burns</strong> presets and choose <strong>Pan Left</strong> or <strong>Zoom In</strong>. Adjust <strong>Start</strong> and <strong>End</strong> zoom and offsets. Use <strong>Reverse</strong> to swap direction.</li>
+  <li>Preview the motion before choosing <strong>Apply Motion</strong>. This replaces existing scale and position keys on the clip.</li>
+</ol>

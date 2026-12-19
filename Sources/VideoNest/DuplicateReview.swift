@@ -103,7 +103,7 @@ final class DuplicateReview {
         return [first, second]
     }
 
-    func start(scope newScope: DuplicateScope, recursive: Bool, visual: Bool, reviews: ReviewStore) {
+    func start(scope newScope: DuplicateScope, recursive: Bool, visual: Bool, deep: Bool = false, reviews: ReviewStore) {
         guard work == nil, !moving else { return }
         let label = newScope.root?.path ?? "Selected files"
         work = "Starting scan…"
@@ -111,7 +111,7 @@ final class DuplicateReview {
         worker = Task {
             defer { work = nil; worker = nil }
             do {
-                let found = try await newScope.scan(includeSubfolders: recursive, visual: visual) { [weak self] value in
+                let found = try await newScope.scan(includeSubfolders: recursive, visual: visual, deep: deep) { [weak self] value in
                     await MainActor.run { if !Task.isCancelled { self?.work = value } }
                 }
                 let description = label + (recursive && newScope.root != nil ? " · Including subfolders" : "")
@@ -431,7 +431,7 @@ final class DuplicateReview {
 }
 
 extension DuplicateReview {
-    /// Quick Picks stages a batch. A deliberate Remove or X uses only this one
+    /// Quick Picks stages a batch. A deliberate Remove uses only this one
     /// row and a separate surviving file, never the existing cleanup plan.
     func removalLock(_ file: DuplicateFile) -> String? {
         guard let group, group.files.count > 1 else { return "Last remaining copy" }

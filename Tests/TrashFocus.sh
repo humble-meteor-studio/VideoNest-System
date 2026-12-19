@@ -25,4 +25,9 @@ codesign --force --sign - "$app"
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/"
 export VIDEONEST_REGRESSION_DIR="$scratch/session" VN_BRIDGE_FOLDER="$scratch/clips"
 export VN_FOCUS_FULLSCREEN="${2:-}"
-"$app/Contents/MacOS/VideoNest"
+open -nW --stdout "$scratch/results" --stderr "$scratch/errors" \
+    --env HOME="$HOME" --env CFFIXED_USER_HOME="$CFFIXED_USER_HOME" --env TMPDIR="$TMPDIR" \
+    --env VIDEONEST_REGRESSION_DIR="$VIDEONEST_REGRESSION_DIR" --env VN_BRIDGE_FOLDER="$VN_BRIDGE_FOLDER" \
+    --env VN_FOCUS_FULLSCREEN="$VN_FOCUS_FULLSCREEN" "$app"
+cat "$scratch/results"
+grep -q '^PASS explicit search' "$scratch/results"

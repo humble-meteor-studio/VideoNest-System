@@ -55,6 +55,15 @@ enum DuplicateCleanup {
                                     isKept: @MainActor (URL) -> Bool,
                                     progress: @MainActor (String) -> Void) async -> Report {
         var report = Report()
+        let batch = UUID(), date = Date()
+        let directory = await ReviewStore.storageDirectory
+        let journal: CleanupJournal
+        do {
+            journal = try CleanupJournal(directory: directory)
+        } catch {
+            report.results = plan.map { Result($0.file.url, "Could not open move history.", notProcessed: true) }
+            return report
+        }
         // Protect keepers across groups, including different spellings of the same path.
         let protected = Set(plan.map { $0.keeper.url.standardizedFileURL })
         var identities = Set<MediaIdentity>()
@@ -68,6 +77,7 @@ enum DuplicateCleanup {
                 try Task.checkCancellation()
                 await progress("Checking \(index + 1) of \(plan.count) · " + url.lastPathComponent)
                 try validate(item)
+                try SequenceDependencies.shared.check(url)
                 let selection = try MediaSelection(url)
                 guard !protected.contains(url.standardizedFileURL), !identities.contains(selection.file) else {
                     throw Skip("This file is selected to keep.")
@@ -77,17 +87,58 @@ enum DuplicateCleanup {
                 }
                 guard await !isKept(url) else { throw Skip("Marked Keep or rating unavailable.") }
                 try validate(item)
+                let folder = archiveFolder.flatMap(MediaArchive.folderName).map {
+                    url.deletingLastPathComponent().appendingPathComponent($0, isDirectory: true)
+                }
+                var receipt = CleanupReceipt(batch: batch, date: date, source: url, expected: selection,
+                                             folder: folder, duplicate: true)
+                // The archive directory is created and checked before this callback.
+                // Keep the keeper and exact-match checks above, and recheck both
+                // identities after committing intent, immediately before the move.
+                func prepare() throws {
+                    try validate(item)
+                    if let folder { receipt.destinationFolder = try MediaIdentity(folder, directory: true) }
+                    receipt.state = .pending
+                    try journal.save([receipt], new: true)
+                    if item.file.expectsNoSubtitles == true {
+                        let tracks = try ReviewCleanup.Tracks(url.deletingLastPathComponent())
+                        guard tracks.tracks(url).isEmpty else {
+                            throw Skip("Separate subtitles were added. Scan again before moving this file.")
+                        }
+                    }
+                    try validate(item)
+                    try SequenceDependencies.shared.check(url)
+                }
                 let move: MediaMove
-                if let archiveFolder {
-                    move = try MediaArchive.move(url, toFolderNamed: archiveFolder, includeSubtitles: false,
-                                                 expected: selection) { try validate(item) }
-                } else {
-                    move = try MediaMove.trash(url, expected: selection) { try validate(item) }
+                do {
+                    if let archiveFolder {
+                        move = try MediaArchive.move(url, toFolderNamed: archiveFolder, includeSubtitles: false,
+                                                     expected: selection, validate: prepare)
+                    } else {
+                        move = try MediaMove.trash(url, expected: selection, validate: prepare)
+                    }
+                } catch {
+                    if receipt.state == .pending, (try? MediaSelection(url)) == selection {
+                        receipt.state = .failed
+                        receipt.message = error.localizedDescription
+                        try journal.save([receipt])
+                    }
+                    throw error
                 }
                 if move.isTrash, (try? MediaIdentity(move.destination)) != selection.file {
                     throw MediaMove.MoveError.missingTrashURL
                 }
                 report.moves.append(move)
+                do {
+                    try receipt.recordMove(to: move.destination)
+                    try journal.save([receipt])
+                } catch {
+                    report.results.append(Result(url, "Moved. Check History and Finder.", moved: true, canUndo: true))
+                    report.results += plan.dropFirst(index + 1).map {
+                        Result($0.file.url, "Could not update move history.", notProcessed: true)
+                    }
+                    break
+                }
                 let text = move.isTrash ? "Moved to Trash." : "Archived in " + move.folder.path
                 report.results.append(Result(url, text, moved: true, canUndo: true))
             } catch is CancellationError {
@@ -95,6 +146,8 @@ enum DuplicateCleanup {
                 break
             } catch let error as Skip {
                 report.results.append(Result(url, error.reason, skipped: true))
+            } catch let warning as SequenceDependencies.Warning {
+                report.results.append(Result(url, warning.localizedDescription, skipped: true))
             } catch MediaMove.MoveError.missingTrashURL {
                 report.results.append(Result(url, MediaMove.MoveError.missingTrashURL.localizedDescription, moved: true))
                 report.results += plan.dropFirst(index + 1).map {

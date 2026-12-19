@@ -2,43 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleExecutable</key>
-	<string>VideoNest</string>
-	<key>CFBundleIdentifier</key>
-	<string>app.humblemeteor.videonest.system</string>
-	<key>CFBundleName</key>
-	<string>VideoNest System</string>
-	<key>CFBundleDisplayName</key>
-	<string>VideoNest System</string>
-	<key>CFBundleIconFile</key>
-	<string>AppIcon.icns</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>3.3.0</string>
-	<key>CFBundleVersion</key>
-	<string>31</string>
-	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 Humble Meteor Studio. GPL-3.0-or-later.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
-	<key>CFBundleLocalizations</key>
-	<array>
-		<string>en</string>
-	</array>
-	<key>LSMinimumSystemVersion</key>
-	<string>27.0</string>
-	<key>NSHighResolutionCapable</key>
-	<true/>
+	<key>CFBundleDisplayName</key>
+	<string>VideoNest System</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Video</string>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>mp4</string>
@@ -60,14 +30,14 @@
 				<string>3gp</string>
 				<string>3g2</string>
 			</array>
-		</dict>
-		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Audio</string>
+			<string>Video</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
+		</dict>
+		<dict>
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>m4a</string>
@@ -79,7 +49,51 @@
 				<string>flac</string>
 				<string>aac</string>
 			</array>
+			<key>CFBundleTypeName</key>
+			<string>Audio</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+		</dict>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>vnedit</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>VideoNest Project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
 		</dict>
 	</array>
+	<key>CFBundleExecutable</key>
+	<string>VideoNest</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>app.humblemeteor.videonest.system</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+	</array>
+	<key>CFBundleName</key>
+	<string>VideoNest System</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>8.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>60</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>27.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Humble Meteor Studio. GPL-3.0-or-later.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>VideoNest records your microphone only when you choose Record Voice-over to add narration to a project.</string>
 </dict>
 </plist>

@@ -26,8 +26,8 @@ struct ArchiveLibraryView: View {
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 10) {
                 folderList("Folders", paths: $selection.roots)
-                Toggle("Include subfolders", isOn: $selection.recursive)
-                Toggle("Skip archive folders", isOn: $selection.skipArchives)
+                Toggle("Include subfolders", isOn: $selection.recursive).amberControl()
+                Toggle("Skip archive folders", isOn: $selection.skipArchives).amberControl()
                 folderList("Excluded folders", paths: $selection.exclusions)
             }.disabled(job != nil)
             Divider()
@@ -47,12 +47,12 @@ struct ArchiveLibraryView: View {
                 Button("Clear Index…", role: .destructive) { confirmingClear = true }
                 Spacer()
                 Button("Rebuild") { start(rebuild: true) }.disabled(selection.roots.isEmpty)
-                Button("Update Index") { start(rebuild: false) }.disabled(selection.roots.isEmpty)
+                Button("Update Index") { start(rebuild: false) }.amberPrimary(emphasized: files.isEmpty).disabled(selection.roots.isEmpty)
                 Button("Open Results") {
                     let result = files
                     dismiss()
                     open(result)
-                }.disabled(files.isEmpty).buttonStyle(.borderedProminent)
+                }.disabled(files.isEmpty).amberPrimary()
             }.disabled(job != nil)
         }
         .padding(22)

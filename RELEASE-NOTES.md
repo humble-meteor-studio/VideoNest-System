@@ -1,53 +1,29 @@
-# VideoNest System 3.3.0
+# VideoNest System 8.1.0 · Build 60
 
-Build 31 · Apple silicon · macOS 27 or later · GPL-3.0-or-later
+VideoNest brings folder playback, review and multitrack editing together on Apple silicon Macs running macOS 27 or later. No account, external player or codec pack is required.
 
-## What’s new since 3.1.0
+## Changes in build 60
 
-- The new Liquid Frames start screen lights up when you drag in files or folders. It respects Reduce Motion.
-- Choose **Open Folder…** on the start screen or press **⌥⌘O** to open a folder directly.
-- Right-click or Control-click the video for playback, picture, audio, subtitles and file commands. Review, Duplicate Review and 360° playback offer their own actions. In a comparison, commands target the clicked picture.
-- Archive, Trash, Rename and Move wait for the next video to appear before accepting another action. Files that fail to load can still be managed.
-- Rename a video or move it to another folder on the same volume. Undo with **⌘Z**. Separate subtitle files stay in place.
-- Move the pointer to the bottom edge to reveal the bar. It slides away one second after the pointer leaves it.
-- Open **Review → Find Duplicates…** for Duplicate Review. Include subfolders, work through exact groups, return from the player and optionally save your place across restarts.
-- Compare exact copies and visual matches side by side, switch sound and check differences in timing, tracks, resolution and health. Similarity is a suggestion, including when a short excerpt matches perfectly.
-- **Remove** or **X** moves one video directly to Trash. The last copy stays in place. Continue in the same group if more than one file remains, or advance to the next unreviewed group. Press **⌘Z** to restore the video and the comparison.
-- Use **Mark** for later cleanup or Quick Picks for untouched exact groups. Protect important folders, confirm batch moves in Review Cleanup and undo a batch within the same session.
-- Run **File → Video Health Check…** for one video, the visible list or a folder. Review status icons and known gaps, then save verified copies in a batch.
-- Keep watching supported interrupted H.264 recordings across changes in picture size, damaged frames or gaps in AAC audio.
-- Choose **File → Save Repaired Copy…** to review the recovery estimate and save a verified copy without re-encoding. The original stays unchanged.
-- Use the same movable playback controls across formats. Drag the timeline or scrub with two fingers to preview a different point in the video.
-- Continue using keyboard shortcuts after moving a file to the Trash in full screen.
+- Open the offline guide from Help. Choose the current workspace or browse the full guide.
+- Read big-endian AIFF samples correctly for mixing, caption drafts, waveform previews, scene analysis and audio comparison.
+- Allow a short settling period for a just-copied 360° pair before its first inspection. Changes after inspection still stop the operation.
+- Reduce repeated reads of playback state during scrubbing. Reversing direction at the start or end of the movie moves the preview immediately.
 
-## Format limits
+## Creative editing
 
-Recovery requires readable sample tables and usable keyframes. A damaged section may still show a held picture, glitches or silence. Read the [recovery guide](FORMATS.md#recovery-for-interrupted-h264-recordings) before relying on a copy.
+Follow [Guided Edit](STUDIO-8.1.md) from adding clips to delivery. Try six new transitions, animated stills, chroma key, manual masks, cinematic looks, title templates and music ducking. Check local captions before applying them. Keep Studio media copies with the project. Save a separate project for 8.1 when using features that require VNEDIT 6.
 
-The MKV playback path supports a single HEVC Main or Main 10 video track (4:2:0) with mono or stereo AAC-LC or no sound. VideoNest prefers the default compatible soundtrack. If all soundtracks are unsupported and the picture check succeeds, choose **Review Without Audio** for silent playback.
+## Moving from 3.3.0
 
-This path requires hardware decoding. It does not offer alternate audio selection, embedded subtitles, HDR output or Dolby Vision. Check the [format guide](FORMATS.md) for additional timing and file limits. Compatible MP4 and MOV files still use standard macOS playback.
+- **Watch, Clean Up and Review** open directly from Home. Keep browsing folders without creating a project. Send a filtered selection or named ranges into a new edit. Check the selection summary for clips that can play but cannot enter Studio.
+- **Quick Edit** trims, rotates, crops and exports copies. Move supported adjustments into Studio when you need more control.
+- **Studio** adds multitrack editing with Media, Cut, Edit, Effects, Color, Audio and Deliver workspaces. Start from a clip, choose one of 12 production templates or customize the project. Change the frame rate while keeping track and delivery settings.
+- **Speed & Ramping** changes the timing of linked video and sound. Drag three points to shape one turn per clip. Pitch changes during a ramp. Reverse playback is silent.
+- **Delivery** brings the same settings together across export commands. Review the range, pending audio decisions, format and destination before adding a job. Deliver compatible H.264, HEVC or ProRes output with system encoders. Hardware and source format affect availability.
+- **Project recovery** opens backups as separate copies. Check source files after relinking. Keep original media even when you have a backup of the edit.
 
-In earlier stress tests, rapid repeated skips in VP8 video occasionally reached the requested time without displaying a new picture. If the picture stops updating, pause and select a position on the timeline.
+## Before your first cleanup
 
-A MOV file with an unsupported audio track can fail to open even if it also includes a playable track.
+Quit previous versions and back up your files. Production 8.1 shares the 3.3.0 review profile. Test builds have separate profiles. If you used one, check **Settings → Studio → Protect Original Media** and finish any exports in the original build. Add project folders explicitly for unregistered documents. Checks cover a single folder level at a time. In Duplicate Review, **Remove** sends a file to Trash immediately. **X** stages a choice.
 
-## Known review limits
-
-- A size filter can miss playable MKV files. Clear filters to see the full list.
-- If another app replaces a file under the same name, a resolution filter can still reflect the previous video. Check the current file before moving it.
-- A saved Review Again session can report zero remaining while videos are still listed. Check the list before considering the pass complete.
-
-## Updating
-
-Quit the previous version before opening 3.3.0. Versions 3.0.0, 3.1.0, 3.2.0 and 3.3.0 share the same local ratings, sessions and settings. See [local data and upgrades](PRIVACY.md).
-
-The app is locally signed and has not been notarized by Apple. Follow the [installation guide](INSTALLATION.md). No separate player or codec pack is required.
-
-## Source and verification
-
-The FFmpeg patches in the source archive are dated 13 December 2026 (swscale) and 14 December 2026 (VP8). The dates in the bundled notices refer to changes to the build.
-
-Compare your download with SHA256SUMS. The source ZIP contains the player, FFmpeg 8.0.4 source archive, local patches, helper source, licenses, tests and instructions for rebuilding and relinking. The helper does not decode HEVC. See [third-party notices](THIRD_PARTY_NOTICES.md).
-
-Copyright © 2026 Humble Meteor Studio. The player is free software under GPL version 3 or later and comes without warranty.
+The app is locally signed without Apple notarization. See the [installation and upgrade guide](INSTALLATION.md) before opening a downloaded copy. Keep copies of older projects. Multi-stage speed ramps require VNEDIT 5. See [project compatibility](PROJECTS-8.0.md), [supported formats](FORMATS.md), [editing](EDIT-GUIDE.md), [speed controls](SPEED-RAMPING.md) and [local data](PRIVACY.md).

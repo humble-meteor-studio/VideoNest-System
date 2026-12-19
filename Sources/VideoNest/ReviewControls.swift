@@ -103,7 +103,7 @@ struct SidebarReview: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: compact || collapsed ? "chevron.right" : "chevron.down")
-                                .font(.caption2.weight(.bold)).foregroundStyle(Color(red: 0.37, green: 0.82, blue: 1))
+                                .font(.caption2.weight(.bold)).foregroundStyle(EditSurfaceStyle.accent)
                             Text(playback.reviewRecursive ? "Review + Subfolders" : "Review")
                                 .font(.callout.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
                         }.contentShape(Rectangle())
@@ -132,7 +132,7 @@ struct SidebarReview: View {
                     presenting.toggle()
                 } label: {
                     HStack {
-                        Image(systemName: "checkmark.circle").foregroundStyle(Color(red: 0.37, green: 0.82, blue: 1))
+                        Image(systemName: "checkmark.circle").foregroundStyle(EditSurfaceStyle.icon)
                         Text(playback.reviewing ? "Start Review Here" : "Start Review")
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption2)
@@ -162,7 +162,7 @@ struct SidebarReview: View {
             if let root = playback.browser.root {
                 Label(root.lastPathComponent, systemImage: "folder").fontWeight(.semibold)
                     .lineLimit(1).truncationMode(.middle).help(root.path)
-                Toggle("Include subfolders", isOn: $recursive)
+                Toggle("Include subfolders", isOn: $recursive).amberControl()
                 Divider()
             }
             Group {
@@ -219,7 +219,7 @@ private struct ReviewProgressRow: View {
             GeometryReader { proxy in
                 Capsule().fill(.white.opacity(0.14))
                     .overlay(alignment: .leading) {
-                        Capsule().fill(rated == total ? ReviewStatus.keep.tint : Color(red: 0.37, green: 0.82, blue: 1))
+                        Capsule().fill(rated == total ? ReviewStatus.keep.tint : EditSurfaceStyle.accent)
                             .frame(width: proxy.size.width * CGFloat(rated) / CGFloat(max(1, total)))
                     }
             }.frame(height: 4).accessibilityHidden(true)
@@ -275,14 +275,14 @@ private struct ReviewSummary: View {
                     decision(.skip, nil)
                 }
                 HStack {
-                    Toggle("Advance after rating", isOn: $advance)
+                    Toggle("Advance after rating", isOn: $advance).amberControl()
                     Spacer(minLength: 0)
                     Button("Undo  ⌘Z") { releaseFocus(); playback.undoTrash() }
                         .buttonStyle(.borderless).disabled(!playback.canUndoTrash)
                         .opacity(playback.canUndoTrash ? 1 : 0.5).help(playback.undoTitle)
                 }
                 HStack {
-                    Toggle("Play samples", isOn: Binding(get: { playback.reviewSamples }, set: playback.setReviewSamples))
+                    Toggle("Play samples", isOn: Binding(get: { playback.reviewSamples }, set: playback.setReviewSamples)).amberControl()
                         .help("Play short clips and pause for a decision")
                     Spacer(minLength: 0)
                     Button {
@@ -310,7 +310,10 @@ private struct ReviewSummary: View {
                 ReviewGroups(playback: playback, releaseFocus: releaseFocus, menu: true)
             } label: {
                 Label(playback.showingSkipped ? "Skipped" : playback.reviewFilter?.rawValue ?? "All Videos",
-                      systemImage: "line.3.horizontal.decrease.circle")
+                      systemImage: playback.showingSkipped || playback.reviewFilter != nil
+                        ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    .foregroundStyle(playback.showingSkipped || playback.reviewFilter != nil
+                                     ? EditSurfaceStyle.accent : EditSurfaceStyle.icon)
             }
             .menuStyle(.borderlessButton).fixedSize().disabled(playback.preparingReviews)
             Spacer(minLength: 0)
@@ -320,7 +323,7 @@ private struct ReviewSummary: View {
 
     @ViewBuilder private var newVideos: some View {
         if playback.newVideoCount > 0 {
-            Text("\(playback.newVideoCount) new").foregroundStyle(Color(red: 0.37, green: 0.82, blue: 1))
+            Text("\(playback.newVideoCount) new").foregroundStyle(EditSurfaceStyle.secondary)
                 .fixedSize().help("New videos since the previous session")
         }
     }
@@ -354,8 +357,11 @@ private struct ReviewSummary: View {
                 }
             }
             .padding(.horizontal, 9).frame(height: 27)
-            .background(status == currentStatus ? Color.accentColor.opacity(0.28) : .white.opacity(0.08),
+            .background(status == currentStatus ? EditSurfaceStyle.accent.opacity(EditSurfaceStyle.activeControlFill) : .white.opacity(0.08),
                         in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                if status == currentStatus { RoundedRectangle(cornerRadius: 8).strokeBorder(EditSurfaceStyle.accent, lineWidth: 1) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.6)
@@ -389,6 +395,9 @@ struct ReviewGroups: View {
                 group(status.rawValue, status.symbol, status.tint, playback.reviewCount(status)) {
                     playback.setReviewFilter(status)
                 }
+            }
+            if playback.reviewing && playback.reviewCount(.keep) > 0 {
+                KeptProjectButton(playback: playback).font(.callout)
             }
             if playback.skippedCount > 0 {
                 group("Skipped", "forward.end.fill", .white, playback.skippedCount) { playback.showSkipped() }
@@ -433,13 +442,13 @@ struct ReviewSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Review Mode", isOn: Binding(get: { playback.reviewing }, set: playback.setReviewMode))
-                Toggle("Advance after rating", isOn: $advance)
-                Toggle("Play samples during review", isOn: Binding(get: { playback.reviewSamples }, set: playback.setReviewSamples))
+                Toggle("Review Mode", isOn: Binding(get: { playback.reviewing }, set: playback.setReviewMode)).amberControl()
+                Toggle("Advance after rating", isOn: $advance).amberControl()
+                Toggle("Play samples during review", isOn: Binding(get: { playback.reviewSamples }, set: playback.setReviewSamples)).amberControl()
                     .disabled(!playback.reviewing)
                 Text("Play short clips and pause for a decision. Adjust the clips in Quick Review below.")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("Resume folders paused at the last position", isOn: $resume)
+                Toggle("Resume folders paused at the last position", isOn: $resume).amberControl()
             }
             Section("Review shortcuts") {
                 ForEach(ReviewKey.allCases, id: \.self) { action in

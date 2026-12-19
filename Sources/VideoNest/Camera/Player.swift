@@ -48,6 +48,7 @@ struct CameraPresentation: Sendable {
   @Published private(set) var audioUnavailable = false
   var volume: Float = 1 { didSet { audio?.volume = volume } }
   @Published var muted = false { didSet { audio?.muted = muted } }
+  var cancelStudio: (() -> Void)?
   var onMuteChange: ((Bool) -> Void)?
   func toggleMute() {
     muted.toggle()
@@ -372,7 +373,14 @@ struct CameraPresentation: Sendable {
     audio?.close()
     audio = nil
     audioUnavailable = false
-    movie = nil
+    // Hardware session teardown may block. Release the two readers off the
+    // main actor after detaching all presentation and audio state.
+    if let retired = movie {
+      movie = nil
+      DispatchQueue.global(qos: .userInitiated).async {
+        withExtendedLifetime(retired) {}
+      }
+    }
     image = nil
     CVMetalTextureCacheFlush(gpu.cache, 0)
   }
@@ -435,7 +443,7 @@ struct CameraPresentation: Sendable {
   }
 
   func openIntegrated(_ take: Take, at frame: Int = 0, autoplay: Bool = false) {
-    closeIntegrated()
+    if current != nil { closeIntegrated() }
     current = take
     let token = generation
     let first = min(max(0, frame), max(0, take.count - 1))
@@ -449,13 +457,16 @@ struct CameraPresentation: Sendable {
     loading = true
     if let lockedPose { restore(lockedPose) }
     else { direction = Direction(); mode = .single }
-    task = Task {
+    task = .immediate { [self] in
       do {
         _ = try await validateOpening(take)
-        let source = try await Movie(url)
+        // The metadata was verified above. Prepare the composition alongside
+        // both decoders, then recheck the master, count and file version below.
+        async let sound = try? AudioClock.open(url, count: take.count)
+        let source = try await Movie(url, preparing: first)
         try Task.checkCancellation()
-        async let sound = try? AudioClock.open(source.masterURL, count: source.count)
         let pair = try await source.frame(first)
+        try await gpu.prepare()
         let clock = await sound
         try Task.checkCancellation()
         let current = try await validateOpening(take)

@@ -1,0 +1,45 @@
+<p>Use <strong>Deliver</strong> in Studio to save a finished movie or export part of your timeline. Each queued export keeps a snapshot of your edit, so you can continue working while it runs.</p>
+
+<h2>Export an MP4</h2>
+<ol>
+  <li>Open <strong>Deliver</strong>, choose <strong>H.264 · MP4</strong> and click <strong>Review Export…</strong>.</li>
+  <li>Set <strong>Range</strong> to <strong>Entire Sequence</strong> for the full movie. For a short test, set In and Out on the timeline first, then choose <strong>In to Out</strong>.</li>
+  <li>Check the frame size, frame rate and duration. Click <strong>Play</strong> to review the framing and sound. If the summary says <strong>No audio track</strong> and you expected sound, go <strong>Back to Edit</strong> and <a href="#audio">check the mix</a>.</li>
+  <li>Click <strong>Choose Destination…</strong> and enter an unused filename. VideoNest leaves existing files in place. Resolve any warnings, then click <strong>Add to Queue</strong>.</li>
+</ol>
+
+<h2>Check the finished file</h2>
+<ol>
+  <li>Open <strong>Export Queue…</strong> from Deliver. Once the file shows <strong>Verified</strong>, click the folder icon to reveal it in Finder.</li>
+  <li>Play the exported movie and check the first and last frames, speech and titles.</li>
+</ol>
+
+<h2>Keep a 10-bit master</h2>
+<ol>
+  <li>Check the sequence format in Deliver. For a 10-bit SDR sequence, choose HEVC or ProRes to keep 10-bit output. H.264 reduces the output to 8-bit.</li>
+  <li>Open <strong>Review Export…</strong>. Check the output depth in the summary. The preview always displays 8-bit SDR.</li>
+  <li>Check the space estimate before queueing. ProRes uses a variable bit rate, so the finished size can vary.</li>
+</ol>
+
+<h2>Export several intervals</h2>
+<ol>
+  <li>Mark the ranges on the timeline before opening <strong>Review Export…</strong>. Choose <strong>Join Marked Ranges</strong> for one continuous file or <strong>Separate Marked Ranges</strong> for individual files.</li>
+  <li>To split by shots, choose <strong>Separate V1 Clips</strong>. For one clip’s time span, select it in Edit first and choose <strong>Selected Clip Interval</strong>. Check the full picture for overlapping layers.</li>
+  <li>Expand <strong>Intervals</strong> to verify names and boundaries. For separate files, try <code>{n}-{name}</code> to put a sequence number before each title.</li>
+  <li>Choose the destination folder for separate files or a filename for joined ranges. Check the file count and total duration before queueing.</li>
+</ol>
+
+<h2>Prepare a portrait version</h2>
+<ol>
+  <li>In <strong>Review Export…</strong>, open <strong>Profiles</strong> and choose <strong>Portrait</strong> for 1080 × 1920. Check <strong>Output</strong>, frame rate and bitrate. For custom dimensions, adjust <strong>Width</strong> and <strong>Height</strong>.</li>
+  <li>Pause and enable <strong>Compare portrait and landscape</strong>. Check faces and titles at the edges. Only the selected dimensions are queued. If the framing needs work, go back to <a href="#inspector">reposition the picture</a>.</li>
+  <li>To reuse settings, enter a custom profile name and click <strong>Save Profile</strong>. When recalling a custom profile, reselect the desired output format before queueing.</li>
+</ol>
+
+<h2>Copy compatible footage or export audio alone</h2>
+<ol>
+  <li>For compatible source footage, look under <strong>Output</strong> for <strong>Original Quality • copy streams</strong> or <strong>Copy Video • mix PCM audio</strong>. The second option keeps the video stream and renders the audio mix.</li>
+  <li>If copying is unavailable, read the reason. For <strong>In to Out</strong>, use <strong>Snap to Keyframe</strong> when offered and check the revised times. To preserve precise boundaries, effects or permanent titles, choose a rendered format.</li>
+  <li>For an audio-only file, choose <strong>Audio Only • PCM</strong>. Check channel count and sample rate. The output is a MOV file with 32-bit floating-point PCM.</li>
+  <li>Check available space, add the job and follow it in the <a href="#queue">Export Queue</a>.</li>
+</ol>

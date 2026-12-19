@@ -6,6 +6,16 @@ import Foundation
 /// Index selected Matroska and WebM tracks as a virtual or disposable MP4.
 /// The caller owns temporary file cleanup, including after failure.
 enum SystemRemux {
+    enum TrackLoss: LocalizedError {
+        case captions, extras
+        var errorDescription: String? {
+            switch self {
+            case .captions: "The editor cannot retain embedded subtitles."
+            case .extras: "The editor cannot retain Matroska attachments or chapters."
+            }
+        }
+    }
+
     enum UnsupportedTrack: LocalizedError {
         case hevc, vp8, audio(String)
 
@@ -28,11 +38,13 @@ enum SystemRemux {
     }
 
     @concurrent static func copy(_ source: URL, to output: URL, videoOnly: Bool = false,
-                                 previewURL: URL? = nil,
+                                 requireAllTracks: Bool = false, previewURL: URL? = nil,
                                  onPreview: (@Sendable () async -> Void)? = nil) async throws {
         try Task.checkCancellation()
         do {
-            try await convert(source, to: output, videoOnly: videoOnly, previewURL: previewURL, onPreview: onPreview)
+            guard !requireAllTracks || !videoOnly else { throw unsupported }
+            try await convert(source, to: output, videoOnly: videoOnly, requireAllTracks: requireAllTracks,
+                              previewURL: previewURL, onPreview: onPreview)
         } catch {
             try Task.checkCancellation()
             throw error
@@ -40,7 +52,8 @@ enum SystemRemux {
         try Task.checkCancellation()
     }
 
-    private static func convert(_ source: URL, to output: URL, videoOnly: Bool, previewURL: URL?,
+    private static func convert(_ source: URL, to output: URL, videoOnly: Bool, requireAllTracks: Bool,
+                                previewURL: URL?,
                                 onPreview: (@Sendable () async -> Void)?) async throws {
         if let previewURL {
             guard previewURL.isFileURL, !previewURL.path.utf8.contains(0),
@@ -61,7 +74,8 @@ enum SystemRemux {
         let file = FileHandle(fileDescriptor: destination, closeOnDealloc: true)
         do {
             let reader = Matroska(input: input, output: file, videoOnly: videoOnly)
-            try await reader.convert(size: Int(info.st_size), previewURL: previewURL, onPreview: onPreview)
+            try await reader.convert(size: Int(info.st_size), previewURL: previewURL, onPreview: onPreview,
+                                     requireAllTracks: requireAllTracks)
         } catch {
             try? file.close()
             throw error
@@ -157,7 +171,8 @@ private final class Matroska {
 
     static let header = box("ftyp", ascii("isom") + u32(512) + ascii("isomiso2avc1mp41"))
 
-    func convert(size: Int, previewURL: URL?, onPreview: (@Sendable () async -> Void)?) async throws {
+    func convert(size: Int, previewURL: URL?, onPreview: (@Sendable () async -> Void)?,
+                 requireAllTracks: Bool = false) async throws {
         // Reserve an extended 64-bit mdat size before writing the first payload.
         try output?.write(contentsOf: Self.header + u32(1) + ascii("mdat") + u64(0))
         position = Self.header.count + 16 + (output == nil ? size : 0)
@@ -189,7 +204,10 @@ private final class Matroska {
                         // A file can list audio first. Check video before suggesting silent review.
                         guard let video = tracks.first(where: { $0.type == 1 }) else { throw unsupported }
                         try video.configure()
-                        try configureAlternates()
+                        if requireAllTracks, tracks.contains(where: { $0.type == 17 }) {
+                            throw SystemRemux.TrackLoss.captions
+                        }
+                        try configureAlternates(requireAllTracks: requireAllTracks)
                     case 0x1F43B675 where info && !tracks.isEmpty:
                         try cluster(field)
                         if !previewAttempted, let previewURL, let onPreview,
@@ -200,10 +218,11 @@ private final class Matroska {
                                 try Task.checkCancellation()
                             }
                         }
-                    case 0x114D9B74, 0x1C53BB6B, 0x1254C367, 0xEC, 0xBF,
-                         0x1941A469, 0x1043A770:
+                    case 0x1941A469, 0x1043A770:
                         // Linear playback ignores chapter navigation. Never open,
                         // extract or allocate payloads for arbitrary attachments.
+                        if requireAllTracks { throw SystemRemux.TrackLoss.extras }
+                    case 0x114D9B74, 0x1C53BB6B, 0x1254C367, 0xEC, 0xBF:
                         break
                     default: throw unsupported
                     }
@@ -217,12 +236,12 @@ private final class Matroska {
 
     // Keep original track IDs. An unsupported alternative may be skipped only
     // when at least one audio track can actually be offered to the player.
-    private func configureAlternates() throws {
+    private func configureAlternates(requireAllTracks: Bool) throws {
         var firstFailure: SystemRemux.UnsupportedTrack?
         for track in tracks where track.type != 1 {
             do { try track.configure() }
             catch let reason as SystemRemux.UnsupportedTrack {
-                guard track.type == 2, case .audio = reason else { throw reason }
+                guard !requireAllTracks, track.type == 2, case .audio = reason else { throw reason }
                 omittedAudio.insert(track.id)
                 if firstFailure == nil { firstFailure = reason }
             }

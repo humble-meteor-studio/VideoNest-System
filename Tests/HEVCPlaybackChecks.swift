@@ -172,6 +172,9 @@ enum HEVCChecks {
                   let clock = session.audioTime, let end = session.audioEnqueuedThrough,
                   end >= clock - 0.025 else { throw Failure("Continuous AAC playback stalled") }
             maxDelta = max(maxDelta, abs(clock - pts))
+            guard pts <= clock + 0.005 else {
+                throw Failure("Picture ran ahead of the media clock: PTS \(pts), clock \(clock)")
+            }
             guard maxDelta < 0.1 else { throw Failure("Delayed AAC drifted by \(maxDelta) s") }
             try await Task.sleep(for: .milliseconds(20))
         }

@@ -120,8 +120,13 @@ public final class Renderer {
   public let device: MTLDevice
   public let cache: CVMetalTextureCache
   private let queue: MTLCommandQueue
-  private let pipeline: MTLRenderPipelineState
-  public init(shader: URL) throws {
+  private var pipeline: MTLRenderPipelineState?
+  private var preparation: Task<MTLRenderPipelineState, Error>?
+  private let shader: URL
+
+  // Only integrated playback opts in. Export and standalone rendering retain
+  // synchronous construction and report shader errors immediately.
+  public init(shader: URL, prepareInBackground: Bool = false) throws {
     var cache: CVMetalTextureCache?
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
       CVMetalTextureCacheCreate(nil, nil, device, nil, &cache) == 0, let cache
@@ -129,18 +134,45 @@ public final class Renderer {
     self.device = device
     self.cache = cache
     self.queue = queue
+    self.shader = shader
+    if prepareInBackground {
+      preparation = Self.startPipeline(shader, device)
+    } else {
+      pipeline = try Self.makePipeline(shader, device)
+    }
+  }
+
+  private static func startPipeline(_ shader: URL, _ device: MTLDevice) -> Task<MTLRenderPipelineState, Error> {
+    Task.detached(priority: .userInitiated) { try makePipeline(shader, device) }
+  }
+
+  private static func makePipeline(_ shader: URL, _ device: MTLDevice) throws -> MTLRenderPipelineState {
     let library = try device.makeLibrary(
       source: String(contentsOf: shader, encoding: .utf8), options: nil)
     let descriptor = MTLRenderPipelineDescriptor()
     descriptor.vertexFunction = library.makeFunction(name: "triangle")
     descriptor.fragmentFunction = library.makeFunction(name: "sphere")
     descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-    pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+    return try device.makeRenderPipelineState(descriptor: descriptor)
   }
+
+  // This work belongs to the renderer across recording changes. No frames,
+  // URLs of recordings or players are retained by a pending compilation.
+  @MainActor public func prepare() async throws {
+    guard pipeline == nil else { return }
+    let job = preparation ?? Self.startPipeline(shader, device)
+    preparation = job
+    let result = await job.result
+    try Task.checkCancellation()
+    preparation = nil
+    pipeline = try result.get()
+  }
+
   public func encode(
     _ sources: Surfaces, direction: Direction, target: MTLTexture, correction: Float = 0.1725,
     mode: ViewMode = .single, motion: MotionTrack? = nil
   ) throws -> MTLCommandBuffer {
+    guard let pipeline else { throw PreviewError("The 360° renderer is not ready.") }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = target
     pass.colorAttachments[0].loadAction = .dontCare

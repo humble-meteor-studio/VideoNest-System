@@ -46,7 +46,7 @@ cp -X "$project/Decoder/FFmpeg-LGPL-2.1.txt" "$contents/Resources/Licenses/"
 install -m 755 "$bin/VideoNest" "$contents/MacOS/VideoNest"
 cp -X "$project/Info.plist" "$contents/Info.plist"
 if (( candidate )); then
-    plutil -replace CFBundleIdentifier -string app.humblemeteor.videonest.system.rc3 "$contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string app.humblemeteor.videonest.system.dev81 "$contents/Info.plist"
     plutil -insert VideoNestReleaseChannel -string "Local Test" "$contents/Info.plist"
     plutil -remove CFBundleDocumentTypes "$contents/Info.plist"
 fi
@@ -54,6 +54,14 @@ cp -X "$project/Sources/Nest360/Sphere.metal" "$contents/Resources/"
 if [[ $profile == preview ]]; then
     plutil -replace VideoNestReleaseChannel -string "Format Preview" "$contents/Info.plist"
 fi
+# Launch Services opens a file URL. Use small entry pages so browsers keep the section anchor.
+guide="$contents/Resources/UserGuide"
+mkdir -p "$guide"
+cp -X "$project/Manual/index.html" "$guide/index.html"
+for topic in settings media queue sources health duplicates library review panorama quick inspector cut edit effects color audio deliver player first-trim first-movie; do
+    LC_ALL=C grep -Fq "id=\"$topic\"" "$guide/index.html" || { print -u2 "Missing help topic $topic"; exit 1; }
+    printf '<!doctype html><html lang="en"><meta charset="utf-8"><title>VideoNest User Guide</title><meta http-equiv="refresh" content="0;url=index.html#%s"><a href="index.html#%s">Open guide</a></html>' "$topic" "$topic" > "$guide/$topic.html"
+done
 cp -X "$project/Brand/AppIcon.icns" "$contents/Resources/AppIcon.icns"
 cp -X "$project/LICENSE" "$contents/Resources/Licenses/VideoNest-GPL.txt"
 # SwiftPM can add its development toolchain as a fallback search path.

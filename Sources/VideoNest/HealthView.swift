@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension VideoHealthStatus {
     var symbol: String {
@@ -98,11 +99,23 @@ struct HealthView: View {
 
     private var actions: some View {
         HStack {
-            Button("Check Current") {
-                if let active { start { scan.checkCurrent(active) }; selection = [active] }
+            if active == nil {
+                Button("Check File…") {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = MediaQueue.videoExtensions.sorted().compactMap { UTType(filenameExtension: $0) }
+                    panel.prompt = "Check"
+                    if panel.runModal() == .OK, let url = panel.url {
+                        start { scan.checkCurrent(url) }
+                        selection = [url]
+                    }
+                }
+            } else if let active {
+                Button("Check Current") {
+                    start { scan.checkCurrent(active) }
+                    selection = [active]
+                }
+                .help(active.lastPathComponent)
             }
-            .disabled(active == nil)
-            .help(active?.lastPathComponent ?? "Open a regular video first.")
             Button("Check List") { start { scan.check(scope) } }
                 .disabled(scope.isEmpty)
                 .help("Check regular videos in the visible list.")
@@ -113,7 +126,7 @@ struct HealthView: View {
                     start { scan.checkFolder(folder, recursive: includeSubfolders) }
                 }
             }
-            Toggle("Include Subfolders", isOn: $includeSubfolders)
+            Toggle("Include Subfolders", isOn: $includeSubfolders).amberControl()
                 .help("Applies to Check Folder. Uses the sidebar archive setting.")
             Spacer()
         }
@@ -171,7 +184,7 @@ struct HealthView: View {
                       failure: scan.failures[url], copy: scan.saved[url])
                 .tag(url)
         }
-        .listStyle(.inset)
+        .listStyle(.inset).amberControl()
         .frame(minHeight: 98)
         .overlay {
             if shown.isEmpty {
@@ -209,7 +222,7 @@ struct HealthView: View {
                     confirmRepair = true
                 }
             }
-            .disabled(scan.running || repairable.isEmpty)
+            .amberPrimary().disabled(scan.running || repairable.isEmpty)
         }
     }
 }

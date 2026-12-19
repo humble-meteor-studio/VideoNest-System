@@ -49,6 +49,33 @@ enum PlayerTransportChecks {
         func check(_ condition: Bool, _ why: String) throws {
             guard condition else { throw Failure(why) }
         }
+        // An inactive subtitle track must not consult the playback clock.
+        // External subtitles still follow jumps, delay and track changes.
+        let captions = playback.subtitles
+        var clockReads = 0
+        var seconds = 0.5
+        captions.externalTime = { clockReads += 1; return seconds }
+        for _ in 0..<30 { captions.refresh() }
+        try check(clockReads == 0, "Read player clock without cues")
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".srt")
+        try "1\n00:00:00,100 --> 00:00:01,000\nProbe\n\n".write(to: fixture, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        captions.select(.external(fixture))
+        try await wait(playback, "External cue") { captions.text == "Probe" }
+        seconds = 1.5
+        captions.refresh()
+        try check(captions.text.isEmpty, "Cue persisted after jump")
+        captions.setDelay(1)
+        try check(captions.text == "Probe", "Subtitle delay")
+        let previousReads = clockReads
+        captions.select(.off)
+        captions.refresh()
+        try check(clockReads == previousReads && captions.text.isEmpty, "Inactive cue read clock")
+        captions.clearItem()
+        captions.reset()
+        try check(captions.delay == 0 && captions.selection == .automatic, "Reset captions")
+        print("PASS inactive subtitle clock, cue, delay, jump and reset")
+
         func open(_ name: String) async throws -> PlayerTransport {
             let url = folder.appendingPathComponent(name).standardizedFileURL
             playback.open([url], expandSingle: false)
@@ -188,6 +215,32 @@ enum PlayerTransportChecks {
         let destination = 4 + sign * event.scrollingDeltaX / 20
         try await Task.sleep(for: .milliseconds(300))
         try await wait(playback, "precise scroll with no phase") { abs(picture() - destination) < 0.15 && !panel.isPlaying }
+        // A sweep past either boundary must reverse on the very next
+        // delta. Verify a decoded frame before lift-off, not only the clock.
+        do {
+            let item = playback.player.currentItem
+            let output = FrameExport.output()
+            item?.add(output)
+            defer { item?.remove(output) }
+            func decoded(_ goal: Double) -> Bool {
+                guard !panel.isPlaying else { return false }
+                if !native { return abs(picture() - goal) < 0.1 }
+                guard let time = item?.currentTime(), abs(time.seconds - goal) < 0.15,
+                      output.hasNewPixelBuffer(forItemTime: time) else { return false }
+                let frame = output.pixelBufferAndDisplayTime(forItemTime: time)
+                return frame.pixelBuffer != nil && abs(frame.itemTimeForDisplay.seconds - goal) < 0.1
+            }
+            guard scroll(-1000, .began), scroll(40, .changed) else { throw Failure("Lower edge") }
+            try await wait(playback, "reversal after lower edge") { decoded(2) }
+            guard scroll(1000, .changed), scroll(-20, .changed) else { throw Failure("Upper edge") }
+            let goal = panel.duration - 1
+            try await wait(playback, "reversal after upper edge") { decoded(goal) }
+            guard scroll(0, .ended) else { throw Failure("Boundary release") }
+            try await Task.sleep(for: .milliseconds(130))
+            guard !panel.isPlaying && abs(panel.currentTime - goal) < 0.05 && abs(picture() - goal) < 0.05
+                else { throw Failure("Drift after reversal") }
+            print("PASS", native ? "MP4" : "HEVC MKV", "decoded frames after both edge reversals and paused release")
+        }
         panel.seek(to: 8)
         panel.seek(to: 0.25)
         panel.seek(to: 2)

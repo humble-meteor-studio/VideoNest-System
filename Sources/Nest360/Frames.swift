@@ -171,13 +171,24 @@ public struct Movie: Sendable {
   public let count: Int
   public let calibration: Calibration
   public let masterURL: URL
-  public init(_ url: URL) async throws {
+  // During interactive browsing, one lens can start decoding while the other
+  // is still setting up its session. Reader.frame retains this exact frame.
+  private static func openLens(_ url: URL, first: Int?) async throws -> Reader {
+    let reader = try await Reader(url)
+    try Task.checkCancellation()
+    if let first, first >= 0, first < reader.count {
+      _ = try await reader.frame(first)
+    }
+    return reader
+  }
+
+  public init(_ url: URL, preparing first: Int? = nil) async throws {
     let recording = try Recording(url)
     masterURL = recording.a
     try Task.checkCancellation()
+    async let left = Self.openLens(recording.a, first: first)
+    async let right = Self.openLens(recording.b, first: first)
     calibration = try Calibration(recording.a)
-    async let left = Reader(recording.a)
-    async let right = Reader(recording.b)
     (a, b) = try await (left, right)
     try Task.checkCancellation()
     guard abs(a.count - b.count) <= 1 else {

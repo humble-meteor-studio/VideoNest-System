@@ -1,0 +1,45 @@
+<p>Look up the terms you see in Studio. Follow a link to try the technique or check its settings.</p>
+
+<h2>Media and projects</h2>
+<ul>
+<li><strong>Source</strong> is a recording or still that Studio reads from disk. A <strong>clip</strong> uses part of a source on the timeline. Trimming a clip leaves the recording intact.</li>
+<li>A <strong>sequence</strong> holds the tracks, clips and timing of an edit. One <a href="#projects">project</a> can hold several sequences, such as a full film and a short trailer.</li>
+<li><strong>Source</strong> and <strong>Program</strong> are the two viewers. Check a shot in <a href="#sources">Source</a> before inserting it. Watch the assembled sequence in Program.</li>
+<li>A <a href="#proxies"><strong>proxy</strong></a> is a lighter video copy for preview. Keep the full source available for export. A <strong>Studio copy</strong> is a prepared file that becomes the source the project depends on.</li>
+<li><strong>Offline</strong> means Studio cannot access a source. To <strong>relink</strong>, point the project to the matching file at its current location.</li>
+</ul>
+
+<h2>Timing and cuts</h2>
+<ul>
+<li>The <strong>playhead</strong> marks your current position. <strong>In</strong> starts a range and <strong>Out</strong> is the first instant outside it. In at 10 seconds and Out at 15 gives five seconds.</li>
+<li><strong>Frame rate</strong> counts frames per second (fps). A 30 fps sequence and a 29.97 fps sequence have different frame lengths. Check the <a href="#sequences">sequence rate</a> before matching a delivery specification.</li>
+<li><strong>Insert</strong> makes room for a shot by shifting later material. <strong>Overwrite</strong> replaces material in the destination interval. <a href="#tracks">Track targets</a> choose where picture and sound land.</li>
+<li><a href="#edit"><strong>Ripple Delete</strong></a> removes footage and closes the gap by moving later clips. <strong>Lift</strong> leaves a gap. Check <strong>Sync Lock</strong> to see which other tracks follow a ripple.</li>
+<li>A <a href="#cut"><strong>roll</strong></a> moves a cut between two shots. A <strong>slip</strong> changes the source frames inside a fixed timeline interval. A <strong>slide</strong> moves a shot and trims its neighbors to fit.</li>
+<li><strong>Handles</strong> are unused frames or sound beyond the current cut. A dissolve may need extra footage after the outgoing shot’s Out point.</li>
+<li>A <a href="#speed"><strong>speed ramp</strong></a> changes playback speed during a clip. A constant speed change uses the same rate throughout.</li>
+</ul>
+
+<h2>Picture and color</h2>
+<ul>
+<li>A <a href="#transitions"><strong>keyframe</strong></a> in animation stores a value at a particular time. Set two scale keys to create a zoom. In <a href="#formats">stream copy</a>, a full keyframe is a source frame that can start decoding independently.</li>
+<li>A <a href="#effects"><strong>mask</strong></a> limits an effect to part of a picture. An <strong>adjustment layer</strong> applies an effect across a fixed timeline range after picture layers are combined.</li>
+<li>A <a href="#color"><strong>LUT</strong></a> (lookup table) maps input colors to output colors. A 3D LUT can change several color channels together.</li>
+<li><strong>Rec.709</strong> is the color standard used for Studio’s standard dynamic range (SDR) output. <strong>Bit depth</strong> describes how finely values are represented. A 10-bit SDR export still has standard dynamic range.</li>
+</ul>
+
+<h2>Audio and levels</h2>
+<ul>
+<li><strong>Gain</strong> changes level. At unity gain (0 dB) the level stays the same. <strong>Pan</strong> shifts a sound between left and right in a stereo mix.</li>
+<li><strong>dBFS</strong> measures level relative to digital full scale. A sample peak near 0 dBFS leaves little headroom. <strong>LUFS</strong> measures perceived loudness. Integrated LUFS describes the whole <a href="#audio">mix</a>.</li>
+<li><strong>Ducking</strong> lowers background music during speech. A <strong>crossfade</strong> fades between adjacent sounds. A <strong>limiter</strong> controls peaks against a ceiling.</li>
+<li><strong>Sample rate</strong> counts audio samples per second per channel. At 48 kHz, each channel carries 48,000 samples per second. An <a href="#recording"><strong>offset</strong></a> shifts a recording in time.</li>
+</ul>
+
+<h2>Delivery and interchange</h2>
+<ul>
+<li>A <strong>container</strong> such as MOV or MP4 holds tracks. A <strong>codec</strong> such as H.264 or HEVC encodes or decodes their contents. <strong>Bitrate</strong> measures data per second.</li>
+<li>To <a href="#deliver"><strong>render</strong></a> is to create output from the edited picture and sound. <strong>Stream copy</strong> reuses compatible encoded data without encoding it again.</li>
+<li>A <a href="#titles"><strong>sidecar</strong></a> is a separate file such as an SRT subtitle file. <strong>Burned-in</strong> text becomes part of the rendered picture.</li>
+<li><a href="#exchange"><strong>OTIO</strong> and <strong>EDL</strong></a> describe cuts for another editor. Studio’s OpenTimelineIO export carries multiple tracks. Its CMX edit decision list describes one picture track. Supply the media separately.</li>
+</ul>

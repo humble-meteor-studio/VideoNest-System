@@ -1,0 +1,33 @@
+<p>Set the average speed to make a clip shorter or longer. Then shape a ramp to vary the speed within that time. For example, slow down the instant a skateboard leaves the ground and speed up the approach and landing.</p>
+
+<h2>Set a fixed speed or duration</h2>
+<ol>
+  <li>In <strong>Edit</strong>, select a moving picture or audio clip and open <strong>Inspector → Speed &amp; Ramping</strong>.</li>
+  <li>Check <strong>Apply to Selected Clips</strong> and the video and audio counts. Linked clips change together. Use <strong>Apply to All Clips</strong> only when the change should cover the sequence.</li>
+  <li>Enter <strong>Speed %</strong> and press <kbd>Return</kbd>. At 200%, a four-second normal-speed shot takes about two seconds. At 50%, it takes about eight. Leave space after the clip on every affected track before slowing it down.</li>
+  <li>For an exact target length, enter <strong>Duration s</strong> instead and press <kbd>Return</kbd>. For a still or hold, use duration alone.</li>
+  <li>If the clip already has a ramp, choose <strong>Constant</strong> and confirm with <strong>Apply… → Apply Timing</strong> for even playback.</li>
+</ol>
+
+<h2>Slow the middle of a shot</h2>
+<ol>
+  <li>Set the overall duration first. In <strong>Ramp</strong>, choose <strong>Fast → slow → fast</strong>. For a single change of pace, use <strong>Accelerate</strong> or <strong>Decelerate</strong>. To speed up the middle, choose <strong>Slow → fast → slow</strong>.</li>
+  <li>Adjust <strong>Strength</strong> to control how far the speeds vary from the average. Drag the middle point sideways or use <strong>Turn</strong> to place the slowest moment over the action.</li>
+  <li>Drag points vertically or open <strong>Adjust points</strong> for Start, Middle and End. These values are relative. Read the actual speed multipliers below the graph. The dotted line marks the average.</li>
+  <li>Choose <strong>Apply… → Apply Timing</strong> before changing selection. The ramp keeps both source boundaries and the current clip duration. If the selection has mixed timing, only the first clip appears in the graph.</li>
+  <li>Play the result with sound. Check picture keyframes, captions and timeline markers. For more than one turn, <a href="#edit">split the shot</a> and shape each section separately.</li>
+</ol>
+
+<h2>Control audio and reverse playback</h2>
+<ol>
+  <li>For speech, choose <strong>Constant</strong> and keep forward speed between 50% and 200%. With eligible audio selected, enable <strong>Preserve Pitch</strong>. Ramps change pitch.</li>
+  <li>For a backward shot, enable <strong>Reverse • silent</strong>. Reverse playback silences the affected sound. Add a separate soundtrack if needed.</li>
+  <li>Click <strong>Apply… → Apply Timing</strong>. Listen across the boundaries and check synchronization with other tracks.</li>
+</ol>
+
+<h2>Recover from a timing change</h2>
+<ol>
+  <li>Press <kbd>⌘Z</kbd> immediately after applying a curve to undo it for all affected clips. To clear a curve later, click <strong>Reset Curve</strong> and apply it. This restores constant forward playback at the current average speed and clears pitch preservation.</li>
+  <li>If timing is blocked, check linked track locks and available space. Undo a staggered J or L trim before retiming, or deliberately <a href="#tracks">unlink the pair</a> and check sync manually.</li>
+  <li>When saving a multi-stage ramp, keep the previous project and save a new copy if prompted. These curves require build 56 or later. Finish queued exports before switching to an older build.</li>
+</ol>

@@ -30,6 +30,7 @@ enum MediaArchive {
         guard sourceValues.isSymbolicLink != true else { throw MoveError.sourceIsSymbolicLink }
         let selection = try MediaSelection(source)
         if let expected, selection != expected { throw MediaMove.MoveError.changed }
+        try SequenceDependencies.shared.check(source)
 
         let folder = source.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true)
         let files = FileManager.default
@@ -46,7 +47,7 @@ enum MediaArchive {
         return try MediaMove.archive(source, subtitles: subtitles, into: folder, expected: selection, validate: validate)
     }
 
-    private static func unambiguousSubtitles(for source: URL) throws -> [URL] {
+    static func unambiguousSubtitles(for source: URL) throws -> [URL] {
         let tracks = SubtitleTrack.alongside(source)
         guard !tracks.isEmpty else { return [] }
         let files = try FileManager.default.contentsOfDirectory(at: source.deletingLastPathComponent(),

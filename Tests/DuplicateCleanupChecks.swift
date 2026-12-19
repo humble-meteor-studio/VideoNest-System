@@ -32,6 +32,13 @@ import AppKit
             await DuplicateCleanup.perform(items, archiveFolder: "Done", isKept: { _ in false }, progress: { _ in })
         }
         func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
+        let late = try file("Late/Copy.mp4")
+        var pick = item(late)
+        pick.file.expectsNoSubtitles = true
+        let track = try file("Late/Copy.sv.srt")
+        let stopped = await run([pick])
+        precondition(stopped.moves.isEmpty && stopped.results.first?.skipped == true && exists(late) && exists(track))
+        print("PASS new language-tagged subtitle blocks staged removal")
         let conflict = await run([item(a, keep: b), item(b, keep: a), item(keeper), item(other), item(subtitle)])
         precondition(conflict.results.count == 5 && conflict.results.allSatisfy(\.skipped))
         precondition(exists(a) && exists(b) && exists(keeper) && exists(other) && exists(subtitle))

@@ -129,7 +129,9 @@ struct DuplicateDecisions {
             for file in group.files where choice.remove.contains(file.url) {
                 guard !keepers.contains(file.url), lock(file, exact: exact) == nil,
                       used.insert(file.url).inserted else { continue }
-                items.append((file, keeper, exact))
+                var checked = file
+                checked.expectsNoSubtitles = choice.reason != nil || facts[file.url]?.sidecars.isEmpty == true
+                items.append((checked, keeper, exact))
             }
         }
         return items

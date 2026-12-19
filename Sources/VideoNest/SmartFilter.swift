@@ -173,7 +173,8 @@ struct SmartFilterView: View {
                 .textFieldStyle(.roundedBorder)
                 .padding(3)
             }
-            .frame(height: 365)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(515, max(220, (NSScreen.main?.visibleFrame.height ?? 750) - 245)))
             if !draft.valid { Text("Enter nonnegative values and check the range order.").foregroundStyle(.red).font(.caption) }
             let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
             HStack {
@@ -186,7 +187,7 @@ struct SmartFilterView: View {
                 Button("Clear All Filters") { apply(SmartFilter()); dismiss() }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Apply") { apply(draft); dismiss() }.keyboardShortcut(.defaultAction).disabled(!draft.valid)
+                Button("Apply") { apply(draft); dismiss() }.amberPrimary().keyboardShortcut(.defaultAction).disabled(!draft.valid)
             }
         }
         .padding(14).frame(width: 350)
@@ -234,6 +235,16 @@ extension SmartFilter {
             if index.isMultiple(of: 32) { await progress(Double(index) / Double(files.count)) }
             guard path.matches(url, metadata: nil) else { continue }
             if !needsProbe { result.insert(url); continue }
+            // Size and date belong to the file, even when AVFoundation cannot inspect its tracks.
+            if !MediaQueue.isCamera(url), videoCodec.isEmpty, audioCodec.isEmpty,
+               width.isEmpty, height.isEmpty, frameRate.isEmpty, duration.isEmpty,
+               orientation == .any, audio == .any, subtitles == .any {
+                guard let stamp = CacheStamp(url), size.accepts(Double(stamp.size) / 1_000_000) else { continue }
+                if let modifiedFrom, stamp.modified < Calendar.current.startOfDay(for: modifiedFrom) { continue }
+                if let modifiedThrough, Calendar.current.compare(stamp.modified, to: modifiedThrough, toGranularity: .day) == .orderedDescending { continue }
+                result.insert(url)
+                continue
+            }
             let metadata = await ArchiveIndex.shared.metadata(for: url, take: takes[url])
             if matches(url, metadata: metadata) { result.insert(url) }
         }

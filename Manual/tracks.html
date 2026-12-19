@@ -1,0 +1,40 @@
+<p>Build a sequence with separate tracks for the main picture, cutaways, dialogue and music. Track targets control where new material lands. Locks control which existing clips can change.</p>
+
+<h2>Add and arrange tracks</h2>
+<ol>
+  <li>Click the active sequence name and choose <strong>Tracks…</strong>. Click <strong>+ Video</strong> for a picture layer or <strong>+ Audio</strong> for sound.</li>
+  <li>Select a row, enter a track name such as “Cutaways” and click <strong>Rename</strong>. Use <strong>Move up</strong> and <strong>Move down</strong> to set the order. Video on V2 appears over V1 where the two overlap.</li>
+  <li>Click <strong>Done</strong>. For an overview, open the track height menu and choose <strong>Fit All Tracks</strong>. Right-click an individual track name to change its height.</li>
+  <li>To remove a row, return to <strong>Tracks…</strong> and select <strong>Remove…</strong>. Check the listed clips and marks before confirming. Recheck the destinations after removal.</li>
+</ol>
+
+<h2>Put a cutaway above dialogue</h2>
+<ol>
+  <li>Open <strong>Track Targets</strong> by clicking the destination summary, for example <strong>V1 · A1</strong>. Set <strong>Video</strong> to V2 and <strong>Audio</strong> to <strong>Off</strong>.</li>
+  <li>Use <a href="#sources">Source</a> to select a shot. Place the timeline playhead over the dialogue and choose <strong>Overwrite</strong> on an empty part of V2. Check the proposed changes before confirming.</li>
+  <li>Play through the cutaway. You should hear the uninterrupted dialogue underneath it.</li>
+  <li>For the next full shot, restore <strong>First · V1</strong> and <strong>Match Video</strong>. The latter uses the matching audio number or A1 for audio alone. To take just the sound, set Video to <strong>Off</strong> and pick an audio destination.</li>
+</ol>
+<p>An exclamation mark means the target is locked. A question mark means it is missing. Choose an available destination explicitly.</p>
+
+<h2>Move clips together or change layers</h2>
+<ol>
+  <li>Click one clip. Command-click or Shift-click more clips to add or remove them from the selection.</li>
+  <li>Drag the selected clips horizontally by their bodies to preserve spacing. Hold <kbd>Control</kbd> to bypass nearby snap targets while keeping frame alignment.</li>
+  <li>To change layers without changing time, select a single clip and choose <strong>Edit Tools → Move to Track</strong> in Precision Edit. Pick an unlocked track of the same kind with space at that time.</li>
+</ol>
+
+<h2>Group clips and manage sync</h2>
+<ol>
+  <li>Select related shots and choose <strong>Edit Tools → Group Clips</strong> to move them together. Use <strong>Ungroup Clips</strong> to release the group.</li>
+  <li>For a picture and sound pair, align two unlinked clips with the same start and duration. Select both and choose <strong>Link Audio and Video</strong>.</li>
+  <li>To move sound independently, choose <strong>Unlink Audio and Video</strong>. If a formerly linked clip drifts, select it alone and check the offset beside <strong>Restore Sync</strong>. Use the command when the destination is free, then listen again.</li>
+</ol>
+
+<h2>Protect timing and check playback</h2>
+<ol>
+  <li>Open <strong>Tracks…</strong>. Enable <strong>Sync Lock</strong> for rows that should follow inserts and ripple edits. An edit may stop if a clip spans the intended shift.</li>
+  <li>Enable <strong>Locked</strong> to protect a row from edits. A lock on a linked track can also block changes to the picture on another row.</li>
+  <li>Use <strong>Hide picture</strong> to compare layers while leaving linked audio audible. Use <strong>Solo</strong> to isolate sound. <strong>Mute</strong> takes priority over Solo.</li>
+  <li>Restore the intended picture and sound before <a href="#deliver">exporting</a>.</li>
+</ol>

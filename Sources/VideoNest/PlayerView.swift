@@ -11,6 +11,8 @@ struct PlayerView: View {
     @ObservedObject private var subtitles: SubtitlePlayback
     let playerView: AVPlayerView
     @ObservedObject var fullScreenFooter: FullScreenFooter
+    let home: GraphiteModel
+    let homeAction: (HomeAction) -> Void
     let chooseFiles: () -> Void
     let chooseFolder: () -> Void
     let rotateVideo: (Int) -> Void
@@ -18,6 +20,7 @@ struct PlayerView: View {
     @AppStorage("sidebarPinned") private var pinned = false
     @State private var controlPosition: UnitPoint?
     @State private var dropTargeted = false
+    @State private var dropPreview = ""
     @AppStorage(PlayerPreferences.keepBottomBarVisible) private var keepBottomBarVisible = false
     @State private var showTrackOptions = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,7 +29,10 @@ struct PlayerView: View {
     init(playback: Playback, playerView: AVPlayerView, fullScreenFooter: FullScreenFooter,
          chooseFiles: @escaping () -> Void, chooseFolder: @escaping () -> Void,
          rotateVideo: @escaping (Int) -> Void,
-         saveRepairedCopy: @escaping () -> Void = {}) {
+         saveRepairedCopy: @escaping () -> Void = {},
+         home: GraphiteModel = GraphiteModel(), homeAction: @escaping (HomeAction) -> Void = { _ in }) {
+        self.home = home
+        self.homeAction = homeAction
         self.playback = playback
         audioTracks = playback.audioTracks
         subtitles = playback.subtitles
@@ -54,8 +60,34 @@ struct PlayerView: View {
         return content
     }
 
+    private var showingHome: Bool {
+        playback.workspace == .player && !playback.showsDuplicates && playback.isHome
+    }
+
     var body: some View {
-        playerPane
+        // Keep the drop target and sheets mounted. An empty Home has no
+        // player to display, but Home over an open queue keeps its live surface.
+        ZStack {
+            if showingHome, playback.queue == nil, playback.browser.root == nil, playback.phase == .empty {
+                Color.black
+            } else {
+                playerPane
+            }
+        }
+        .allowsHitTesting(!showingHome)
+        .accessibilityHidden(showingHome)
+        .disabled(showingHome)
+        .overlay {
+            if showingHome {
+                HomePresentation(model: home, playback: playback, targeted: dropTargeted) { action in
+                    switch action {
+                    case .files: chooseFiles()
+                    case .folder: chooseFolder()
+                    default: homeAction(action)
+                    }
+                }
+            }
+        }
         .disabled(playback.fileOperation)
         .overlay {
             if playback.fileOperation {
@@ -63,16 +95,23 @@ struct PlayerView: View {
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            let files = urls.filter(\.isFileURL)
-            guard !files.isEmpty else { return false }
-            playback.open(files)
-            return true
-        } isTargeted: { dropTargeted = $0 }
+            guard playback.workspace == .player else { return false }
+            return playback.receiveFiles(urls, droppedIn: playback.isHome ? home.section : nil)
+        } isTargeted: { dragging in
+            dropTargeted = dragging
+            if dragging { dropPreview = HomeDropPlan.dragPreview(in: playback.isHome ? home.section : nil) }
+        }
         .overlay {
             if dropTargeted {
-                Rectangle().strokeBorder(.tint, lineWidth: 3).allowsHitTesting(false)
+                Rectangle().strokeBorder(.black.opacity(0.78), lineWidth: 5)
+                    .overlay { Rectangle().strokeBorder(EditSurfaceStyle.overlayAccent, lineWidth: 3) }
+                    .overlay {
+                        Text(dropPreview).font(.headline).multilineTextAlignment(.center)
+                            .padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    }.allowsHitTesting(false)
             }
         }
+        .modifier(HomeDropChoice(playback: playback))
         .alert("VideoNest", isPresented: Binding(
             get: { playback.openError != nil },
             set: { if !$0 { playback.openError = nil } }
@@ -94,6 +133,22 @@ struct PlayerView: View {
                 DuplicateView(playback: playback)
             }
         }
+        .allowsHitTesting(playback.workspace == .player)
+        .accessibilityHidden(playback.workspace != .player)
+        .overlay {
+            if playback.workspace != .player {
+                workspace.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: .windowBackgroundColor))
+            }
+        }
+        .modifier(KeptConfirmation(playback: playback))
+        .sheet(item: $playback.projectSetup) { setup in
+            ProjectSetupView(model: setup).interactiveDismissDisabled()
+        }
+        .sheet(isPresented: $playback.showsSceneShelf) {
+            SceneShelf(playback: playback)
+        }
+        .sheet(isPresented: $playback.showsExportQueue) { NLEExportQueueView() }
         .sheet(isPresented: $playback.showsLibrary) {
             ArchiveLibraryView { playback.open($0, expandSingle: false) }
         }
@@ -122,6 +177,30 @@ struct PlayerView: View {
         }
     }
 
+    @ViewBuilder private var workspace: some View {
+        switch playback.workspace {
+        case .visual:
+            VisualReviewView(playback: playback, close: {
+                playback.visualReturnID = nil
+                playback.workspace = .player
+            }, openVideo: playback.inspectVisual, cleanup: { playback.enterWorkspace(.cleanup) })
+        case .cleanup:
+            ReviewCleanupView(playback: playback) {
+                if !playback.fileOperation { playback.workspace = playback.cleanupOrigin }
+            }
+        case .editor:
+            if let editor = playback.clipEditor {
+                ClipEditorView(editor: editor, close: playback.endEditing)
+                    .id(ObjectIdentifier(editor))
+            }
+        case .studio:
+            if let camera = playback.studioPlayer {
+                StudioView(camera: camera, close: playback.endEditing)
+            }
+        case .player: EmptyView()
+        }
+    }
+
     private var floatingSidebarWidth: CGFloat {
         (fullScreenFooter.isSidebarVisible || playback.queue == nil) && playback.hasSidebar ? ThumbnailList.floatingWidth : 0
     }
@@ -139,7 +218,7 @@ struct PlayerView: View {
                     HEVCView(session: direct)
                         .id(ObjectIdentifier(direct))
                 } else if let camera = playback.camera, camera.current != nil {
-                    IntegratedCameraView(player: camera, controlsVisible: fullScreenFooter.isVisible)
+                    IntegratedCameraView(player: camera, controlsVisible: playback.workspace == .player && fullScreenFooter.isVisible)
                 } else {
                 switch playback.phase {
                 case .empty:
@@ -244,7 +323,7 @@ struct PlayerView: View {
                 }
             }
             .overlay {
-                if playback.phase == .ready {
+                if playback.workspace == .player && playback.phase == .ready {
                     let transport = PlayerTransport(playback: playback)
                     PlayerControls(transport: transport, playerView: playerView, footer: fullScreenFooter,
                                    sidebarWidth: floatingSidebarWidth, subtitles: subtitles.text,
@@ -255,7 +334,7 @@ struct PlayerView: View {
             .environment(\.colorScheme, .dark)
             .clipped()
             .overlay(alignment: .topLeading) {
-                if playback.hasSidebar {
+                if playback.workspace == .player && playback.hasSidebar {
                     let visible = fullScreenFooter.isSidebarVisible || playback.queue == nil
                     GeometryReader { geometry in
                         let bottomClearance: CGFloat = playback.queue == nil ? 0 : 52
@@ -280,7 +359,7 @@ struct PlayerView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if let queue = playback.queue {
+                if playback.workspace == .player, let queue = playback.queue {
                     let visible = fullScreenFooter.isBottomBarVisible
                     footer(for: queue)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
@@ -301,18 +380,23 @@ struct PlayerView: View {
     }
 
     private func footer(for queue: MediaQueue) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
+            Button(action: playback.presentHome) {
+                Label("Home", systemImage: "house").labelStyle(.iconOnly)
+            }.disabled(!playback.canPresentHome).help("Home (⇧⌘H)")
             Button(action: chooseFiles) {
                 Label("Open…", systemImage: "folder").labelStyle(.iconOnly)
             }.help("Open a file or folder")
             Button(action: fullScreenFooter.toggleSidebar) {
-                Image(systemName: "sidebar.left")
+                Image(systemName: fullScreenFooter.isSidebarVisible ? "sidebar.left.fill" : "sidebar.left")
+                    .foregroundStyle(fullScreenFooter.isSidebarVisible ? EditSurfaceStyle.overlayAccent : EditSurfaceStyle.icon)
             }
             .accessibilityLabel(fullScreenFooter.isSidebarVisible ? "Hide Thumbnails" : "Show Thumbnails")
             .help(fullScreenFooter.isSidebarVisible ? "Hide Thumbnails" : "Show Thumbnails")
             if let camera = playback.camera, camera.current != nil {
                 Menu { CameraViewMenu(player: camera) } label: {
-                    Label("360°", systemImage: "location.north.circle")
+                    Label("360°", systemImage: "location.north.circle.fill")
+                        .foregroundStyle(EditSurfaceStyle.overlayAccent)
                 }
                 .menuStyle(.borderlessButton).fixedSize()
                 .accessibilityLabel("360° View and Bookmarks")
@@ -321,6 +405,7 @@ struct PlayerView: View {
             if audioTracks.options.count > 1 || hasSubtitleOptions || showTrackOptions {
                 Button { showTrackOptions.toggle() } label: {
                     Image(systemName: hasSubtitleOptions ? "captions.bubble" : "speaker.wave.2")
+                        .foregroundStyle(showTrackOptions ? EditSurfaceStyle.overlayAccent : EditSurfaceStyle.icon)
                 }
                 .accessibilityLabel("Audio and Subtitles")
                 .help("Choose audio and subtitle tracks")
@@ -427,28 +512,21 @@ struct PlayerView: View {
                     ReviewGroups(playback: playback, releaseFocus: {})
                 }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 215)
             }
-            Button("Done", action: playback.endReview).buttonStyle(.glassProminent)
+            Button("Done", action: playback.endReview).amberPrimary()
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 240).padding(.horizontal, 12).padding(.bottom, 50)
     }
 
     @ViewBuilder private var emptyState: some View {
-        if playback.browser.root == nil {
-            LiquidFrames(targeted: dropTargeted, chooseFiles: chooseFiles, chooseFolder: chooseFolder)
-                .overlay(alignment: .bottom) {
-                    if playback.canUndoTrash {
-                        Button(playback.undoTitle, action: playback.undoTrash)
-                            .buttonStyle(.borderless).padding(.bottom, 8)
-                    }
-                }
-        } else {
+        if playback.browser.root != nil {
             VStack(spacing: 14) {
                 Image(systemName: "play.rectangle").font(.system(size: 44, weight: .light)).accessibilityHidden(true)
                 Text("Choose a file or subfolder").font(.title2.weight(.semibold))
                 Text("Use ⌘↑ to go up one level.").foregroundStyle(.secondary)
                 HStack(spacing: 12) {
-                    Button("Open Files…", action: chooseFiles).buttonStyle(.glassProminent)
+                    Button("Home", action: playback.presentHome).buttonStyle(.glass)
+                    Button("Open Files…", action: chooseFiles).amberPrimary()
                     Button("Open Folder…", action: chooseFolder).buttonStyle(.glass)
                 }
                 .padding(.top, 5)

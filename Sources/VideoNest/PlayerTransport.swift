@@ -83,9 +83,13 @@ struct PlayerTransport {
     }
 
     // Scrub the actual picture while dragging. Only the final seek restarts audio.
-    func previewSeek(to seconds: Double) {
-        guard canSeek, seconds.isFinite else { return }
-        let target = min(duration, max(0, seconds))
+    // Resolve the current item's bounds once per event. Return the clamped
+    // target so a trackpad reversal starts at the edge, without another read.
+    @discardableResult
+    func previewSeek(to seconds: Double) -> Double? {
+        let length = duration
+        guard length > 0, seconds.isFinite else { return nil }
+        let target = min(length, max(0, seconds))
         if let camera {
             camera.scrub(Int((target * frameRate).rounded()), final: false)
             playback.quickReview.cancel()
@@ -93,11 +97,13 @@ struct PlayerTransport {
             playback.quickReview.cancel()
             playback.engine.previewSeek(to: target)
         }
+        return target
     }
 
     func seek(to seconds: Double) {
-        guard canSeek, seconds.isFinite else { return }
-        let target = min(duration, max(0, seconds))
+        let length = duration
+        guard length > 0, seconds.isFinite else { return }
+        let target = min(length, max(0, seconds))
         if let camera {
             // End the tour through the camera first to keep its resume state.
             camera.scrub(Int((target * frameRate).rounded()), final: true)
@@ -210,13 +216,12 @@ final class TrackpadScrubber {
             suppressMomentum = true
             footer.setInteraction(.trackpad, active: true)
         }
-        guard let transport, transport.isReady else {
+        // Twenty points per second, independent of the movie's duration.
+        guard let position = transport?.previewSeek(to: target + dx / 20) else {
             finish()
             return true
         }
-        // Twenty points per second, independent of the movie's duration.
-        target = min(transport.duration, max(0, target + dx / 20))
-        transport.previewSeek(to: target)
+        target = position
         // Some precise scroll devices report deltas without a lift-off event.
         timeout?.cancel()
         if phase.isEmpty {

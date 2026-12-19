@@ -1,0 +1,32 @@
+<p>Use <strong>Color</strong> to correct individual shots and match them across a scene. The Program scopes show the combined picture. The comparison window isolates one clip.</p>
+
+<h2>Balance a shot</h2>
+<ol>
+  <li>Select a video clip and pause on a frame with both dark and bright areas.</li>
+  <li>Check <strong>Waveform</strong> for brightness across the picture, <strong>RGB Parade</strong> for differences between color channels and <strong>Vectorscope</strong> for color direction and strength.</li>
+  <li>Adjust <strong>Exposure</strong> and <strong>Contrast</strong>, then refine <strong>Shadows</strong>, <strong>Midtones</strong> and <strong>Highlights</strong>. Watch for lost detail in the brightest and darkest areas.</li>
+  <li>Correct a color cast with <strong>Temperature</strong> and <strong>Tint</strong>. Set <strong>Saturation</strong> last. Play through the shot to check changes in lighting.</li>
+</ol>
+
+<h2>Compare the same frame before and after correction</h2>
+<ol>
+  <li>Open <strong>Compare, Curves &amp; LUT…</strong> and check the clip selector. Use <strong>Split</strong> and drag the divider, or choose <strong>Side by Side</strong>. Click <strong>50%</strong> to center the divider.</li>
+  <li>Try <strong>Auto Exposure and Contrast</strong> as a starting point. Check the adjusted RGB histogram and refine the controls under <strong>Correction</strong>. This histogram excludes other tracks and titles.</li>
+  <li>Under <strong>RGB Curves</strong>, select a channel and adjust its input points. For example, raise red near the middle to warm the midtones. Choose <strong>Reset Channel</strong> to start that channel again.</li>
+  <li>Click <strong>Play Comparison</strong>. Choose <strong>Apply Changes</strong> to keep the correction or <strong>Cancel</strong> to leave the clip unchanged.</li>
+</ol>
+
+<h2>Use a preset or a custom LUT</h2>
+<ol>
+  <li>For a preset, open <strong>Cinematic Looks</strong> and choose a look. It replaces the existing grade and lookup table (LUT). Reduce <strong>Intensity</strong> for a subtler result.</li>
+  <li>For a custom table, open <strong>Compare, Curves &amp; LUT…</strong> and choose <strong>Load .cube…</strong> under <strong>3D LUT</strong>. Use a normalized 3D RGB table with a grid size from 2 to 33.</li>
+  <li>The local project stores the table. Use a LUT you may embed. Enable <strong>Include in portable copies</strong> only if redistribution is permitted. If a portable project reports a missing table, choose <strong>Locate Matching LUT…</strong> and supply the original.</li>
+  <li>Check the preview and click <strong>Apply Changes</strong>. The preview is 8-bit Rec.709 SDR. For 10-bit SDR output, check the sequence format and choose HEVC Main 10 or ProRes in <a href="#deliver">Deliver</a>.</li>
+</ol>
+
+<h2>Match a group of shots</h2>
+<ol>
+  <li>Select a corrected clip and click <strong>Copy Grade</strong>.</li>
+  <li>Select the destination clips and click <strong>Paste Grade</strong>. This replaces color settings on every selected video clip.</li>
+  <li>Play across each cut. Select individual clips to fine-tune their exposure, or choose <strong>Reset Grade</strong> to clear the selected grade.</li>
+</ol>

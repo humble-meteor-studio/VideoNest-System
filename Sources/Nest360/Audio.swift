@@ -6,7 +6,8 @@ import Foundation
 
 /// One audio-only item owns the timeline. No extra video decoder is started.
 @MainActor public final class AudioClock {
-  private let player: AVPlayer
+  private var player: AVPlayer?
+  private var closed = false
   let timeline: AVComposition
   private let end: Double
   private let audioEnd: Double
@@ -14,6 +15,7 @@ import Foundation
   private var ticket: UInt64 = 0
   private var seekResult: Bool?
   private var active = false
+  private var starting = false
   private var position = 0.0
   private var silentOrigin: (media: Double, host: Double)?
   private static let unavailable = PreviewError("Cannot play the recording’s audio.")
@@ -45,26 +47,34 @@ import Foundation
     self.count = count
     self.end = pts(count).seconds
     self.audioEnd = audioEnd
-    let item = AVPlayerItem(asset: asset)
+  }
+
+  // Browsing paused recordings needs accurate timestamps and audio availability,
+  // but no device-backed player. Keep playback settings through the first start.
+  private func playbackPlayer() -> AVPlayer {
+    if let player { return player }
+    let item = AVPlayerItem(asset: timeline)
     item.forwardPlaybackEndTime = pts(count)
-    player = AVPlayer(playerItem: item)
+    let player = AVPlayer(playerItem: item)
+    player.volume = volume
+    player.isMuted = muted
     player.automaticallyWaitsToMinimizeStalling = false
     player.actionAtItemEnd = .pause
+    self.player = player
+    return player
   }
 
-  public var volume: Float {
-    get { player.volume }
-    set { player.volume = newValue }
+  public var volume: Float = 1 {
+    didSet { player?.volume = volume }
   }
 
-  public var muted: Bool {
-    get { player.isMuted }
-    set { player.isMuted = newValue }
+  public var muted = false {
+    didSet { player?.isMuted = muted }
   }
 
   public var isRunning: Bool { active && seconds < end }
   public var seconds: Double {
-    guard active else { return position }
+    guard active, let player else { return position }
     let now = ProcessInfo.processInfo.systemUptime
     if let tail = silentOrigin {
       position = min(end, tail.media + now - tail.host)
@@ -79,24 +89,34 @@ import Foundation
   }
 
   public func pause() {
+    // close() may immediately follow pause(). Avoid issuing the same commands
+    // twice, but still invalidate any in-flight seek or audio startup.
+    guard starting || active else { return }
+    starting = false
     if active { position = seconds }
     active = false
     ticket &+= 1
     silentOrigin = nil
-    player.pause()
-    player.currentItem?.cancelPendingSeeks()
+    player?.pause()
+    player?.currentItem?.cancelPendingSeeks()
   }
 
   public func close() {
     pause()
-    player.replaceCurrentItem(with: nil)
+    closed = true
+    player?.replaceCurrentItem(with: nil)
+    player = nil
   }
 
   public func start(at frame: Int) async throws {
     try Task.checkCancellation()
-    guard (0..<count).contains(frame), let item = player.currentItem else { throw Self.unavailable }
+    guard !closed, (0..<count).contains(frame) else { throw Self.unavailable }
+    let player = playbackPlayer()
+    guard let item = player.currentItem else { throw Self.unavailable }
     pause()
     let id = ticket
+    starting = true
+    defer { if ticket == id { starting = false } }
     let target = pts(frame)
     position = target.seconds
     if position >= audioEnd - 1.0 / 48000 {

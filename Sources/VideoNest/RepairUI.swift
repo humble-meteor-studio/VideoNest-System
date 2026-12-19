@@ -95,7 +95,7 @@ final class RepairUI: NSObject, NSOpenSavePanelDelegate {
     }
 }
 
-private struct RepairDetails: View {
+struct RepairDetails: View {
     let summary: RepairSummary
 
     private var percentage: String {
@@ -107,7 +107,7 @@ private struct RepairDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(summary.source.lastPathComponent, systemImage: "film")
-                .font(.headline).lineLimit(2).truncationMode(.middle)
+                .foregroundStyle(EditSurfaceStyle.text).font(.headline).lineLimit(2).truncationMode(.middle)
                 .help(summary.source.path)
             Divider()
             LabeledContent("Original duration", value: Duration.seconds(summary.duration).formatted(.time(pattern: .hourMinuteSecond)))
@@ -143,6 +143,7 @@ private struct RepairProgressView: View {
             } currentValueLabel: {
                 Text(progress.fraction, format: .percent.precision(.fractionLength(0))).monospacedDigit()
             }
+            .amberControl()
             Button("Cancel", action: cancel)
                 .keyboardShortcut(.cancelAction)
                 .disabled(progress.cancelling)

@@ -37,11 +37,179 @@ final class Playback: ObservableObject {
         var cleanup: CleanupUndo?
     }
 
+    enum Workspace: Equatable { case player, visual, cleanup, editor, studio }
+    @Published var workspace = Workspace.player
+    @Published var showsSceneShelf = false
+    @Published var sceneCollection = SceneCollection()
+    var sceneInput: (url: URL, seconds: Double)?
+    var sceneEnd: Double?
+    private var editOrigin = Workspace.player
+    @Published var keptProposal: KeptProposal?
+    @Published var pendingDrop: HomeDropPlan?
+    @Published var projectSetup: ProjectSetupModel?
+    @Published private(set) var homePresented = false
+    @Published private(set) var openingFromHome = false
+    private(set) var homeDuplicateFolder: FolderListing?
+
+    func addToEdit(url: URL, seconds: Double) {
+        guard EditMedia.accepts(url), seconds.isFinite else { return }
+        showSceneShelf(input: (url, max(0, seconds)))
+    }
+
+    func showSceneShelf(input: (url: URL, seconds: Double)? = nil) {
+        guard workspace == .player || workspace == .visual,
+              !showsDuplicates, !fileOperation, !showsSceneShelf else { return }
+        do {
+            sceneCollection = try SceneCollection.load(directory: ReviewStore.storageDirectory)
+            sceneInput = input
+            sceneEnd = nil
+            quickReview.stop()
+            if !isPaused { togglePlaying() }
+            showsSceneShelf = true
+        } catch { openError = error.localizedDescription }
+    }
+
+    func resumeSceneSource() {
+        guard showsSceneShelf, workspace == .player, !fileOperation,
+              let file = sceneCollection.lastSource, let seconds = sceneCollection.lastSeconds else { return }
+        showsSceneShelf = false
+        guard let item = sceneCollection.scenes.last(where: { $0.url == file }), item.available else {
+            openError = "The original scene source is missing or has changed."
+            return
+        }
+        if activeFile == file, phase == .ready {
+            PlayerTransport(playback: self).seek(to: seconds)
+        } else if visibleFiles.contains(file) {
+            pendingResume = (file, seconds)
+            activate(file)
+        } else {
+            open([file], expandSingle: true, picked: nil, scene: (item, seconds))
+        }
+    }
+
+    func openCollectedProject(_ project: NLEProject) {
+        guard showsSceneShelf, !fileOperation, !editingVideo else { return }
+        let editor = ClipEditor()
+        do {
+            editor.sequenceEditor = try SequenceEditor(project, store: editor.sequenceStore)
+            installEditor(editor)
+            showsSceneShelf = false
+        } catch {
+            showsSceneShelf = false
+            openError = error.localizedDescription
+        }
+    }
+    let visualState = VisualReviewState()
+    var visualReturnID: UUID?
+    var cleanupOrigin = Workspace.player
+    var editingVideo: Bool { workspace == .editor || workspace == .studio }
+
+    private(set) var clipEditor: ClipEditor?
+    private(set) var studioPlayer: Player?
+    var canEditVideo: Bool {
+        guard workspace == .player, !fileOperation, !showsDuplicates, hasVideo,
+              !browser.loading, let url = activeFile else { return false }
+        if cameraActive { return camera?.canExport == true && camera?.visibleFrame != nil }
+        return EditMedia.accepts(url) && repairSummary == nil
+    }
+
+    func beginEditing() {
+        guard canEditVideo, let url = activeFile else { return }
+        quickReview.stop()
+        if !isPaused { togglePlaying() }
+        if !cameraActive {
+            let editor = ClipEditor()
+            clipEditor = editor
+            editor.load(url, at: PlayerTransport(playback: self).currentTime)
+        }
+        studioPlayer = camera
+        workspace = cameraActive ? .studio : .editor
+    }
+
+    var canStartProject: Bool {
+        (workspace == .player || workspace == .visual) && !fileOperation && !showsDuplicates &&
+            !browser.loading && !showsSceneShelf && !showsHealth && !openingFromHome && projectSetup == nil
+    }
+
+    func installEditor(_ editor: ClipEditor) {
+        cancelOpen()
+        quickReview.stop()
+        if !isPaused { togglePlaying() }
+        editOrigin = workspace
+        editor.returnsHome = workspace == .player && isHome
+        clipEditor = editor
+        workspace = .editor
+    }
+
+    func beginProject(_ file: URL) {
+        guard workspace == .player, canStartProject else { return }
+        let editor = ClipEditor()
+        installEditor(editor)
+        editor.loadProject(file)
+    }
+
+    func beginProjectLaunch(_ launch: ProjectLaunch) {
+        guard canStartProject else { return }
+        let editor = ClipEditor()
+        installEditor(editor)
+        // A replacement may have the same URL while a folder event is pending.
+        // Check the identity that earned Keep before importing any media.
+        if case .kept = launch {
+            editor.startProject(launch, expectedIDs: reviews.cachedIdentities)
+        } else {
+            editor.startProject(launch)
+        }
+    }
+
+    func endEditing(_ copy: URL?) {
+        guard editingVideo else { return }
+        workspace = copy == nil ? editOrigin : .player
+        editOrigin = .player
+        clipEditor?.shutdown()
+        clipEditor = nil
+        studioPlayer = nil
+        if let copy { open([copy]) }
+    }
+
+    func enterWorkspace(_ mode: Workspace) {
+        guard !fileOperation, !showsDuplicates, !editingVideo else { return }
+        if mode == .cleanup { cleanupOrigin = workspace }
+        quickReview.stop()
+        if !isPaused { togglePlaying() }
+        workspace = mode
+        if mode == .visual && (!reviewing || browser.preview != nil) { startReview(reviewFilter) }
+    }
+
+    func inspectVisual(_ url: URL, seconds: Double?) {
+        guard !fileOperation, visibleFiles.contains(url) else { return }
+        visualReturnID = queueID
+        workspace = .player
+        if activeFile == url, phase == .ready {
+            if let seconds { PlayerTransport(playback: self).seek(to: seconds) }
+        } else {
+            pendingResume = (url, seconds ?? 0)
+            activate(url)
+        }
+    }
+
+    func beginReviewCleanup() -> Bool {
+        guard !fileOperation, !preparingReviews, !browser.loading, filterProgress == nil else { return false }
+        beginOperation()
+        return true
+    }
+
+    func finishReviewCleanup(removing files: Set<URL>) {
+        finishCleanup(removing: files)
+        if sessionFolder != nil || queue != nil { retryCameraScan() }
+    }
+
     let quickReview = QuickReview()
     let health = HealthScan()
     @Published var showsHealth = false
     let duplicates = DuplicateReview()
-    @Published var showsDuplicates = false
+    @Published var showsDuplicates = false {
+        didSet { if !showsDuplicates { homeDuplicateFolder = nil } }
+    }
     let engine = PlaybackCoordinator()
     private var engineChanges: AnyCancellable?
     var player: AVPlayer { engine.player }
@@ -96,11 +264,11 @@ final class Playback: ObservableObject {
             if cameraPlayer == nil {
                 guard let shader = Bundle.main.url(forResource: "Sphere", withExtension: "metal")
                 else { throw PreviewError("Cannot locate the 360° renderer. Reinstall VideoNest System.") }
-                let renderer = try Renderer(shader: shader)
+                let renderer = try Renderer(shader: shader, prepareInBackground: true)
                 let views = ViewStore(directory: ReviewStore.storageDirectory, imported: { try ReviewStore.importedView(for: $0) })
                 let player = Player(gpu: renderer, viewStore: views)
                 player.onPlaySamples = { [weak self] style in
-                    guard let self, self.cameraActive else { return }
+                    guard let self, self.cameraActive, !self.homePresented else { return }
                     self.quickReview.startTour(self, style: style)
                 }
                 player.onRecordingChanged = { [weak self] in self?.retryCameraScan() }
@@ -126,7 +294,8 @@ final class Playback: ObservableObject {
             let frame = min(Double(max(0, take.count - 1)), max(0, (resume ?? 0) * frameRate))
             cameraPlayer?.volume = player.volume
             cameraPlayer?.muted = quickReview.mutePreference ?? player.isMuted
-            let autoplay = resume == nil && !(reviewing && reviewSamples) && !quickReview.isRunning
+            let autoplay = resume == nil && !homePresented && workspace == .player &&
+                !(reviewing && reviewSamples) && !quickReview.isRunning
                 && !UserDefaults.standard.bool(forKey: PlayerPreferences.startPaused)
             cameraPlayer?.openIntegrated(take, at: Int(frame.rounded()), autoplay: autoplay)
         } catch { cameraFailure = error.localizedDescription }
@@ -157,6 +326,7 @@ final class Playback: ObservableObject {
     @Published private(set) var noMoreMatches = false
     @Published private(set) var undoMessage: String?
     @Published var showsLibrary = false
+    @Published var showsExportQueue = false
     @Published private(set) var filter = SmartFilter()
     @Published private(set) var filterProgress: Double?
     private var filterTask: Task<Void, Never>?
@@ -227,7 +397,7 @@ final class Playback: ObservableObject {
         legacy: ProcessInfo.processInfo.environment["VIDEONEST_REGRESSION_DIR"] == nil
             ? URL.applicationSupportDirectory.appending(path: "app.humblemeteor.videonest.preview360") : nil)
     private var canMoveSelection: Bool {
-        guard !fileOperation else { return false }
+        guard !fileOperation, !homePresented else { return false }
         guard browser.preview == nil, !browser.loading, filterProgress == nil,
               visiblePosition != nil, activeFile != nil, openError == nil else { return false }
         if cameraActive {
@@ -257,7 +427,8 @@ final class Playback: ObservableObject {
     init() {
         engineChanges = engine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         engine.shouldAutoplay = { [weak self] in
-            return self?.quickReview.isRunning == false
+            guard let self else { return false }
+            return self.workspace == .player && !self.homePresented && !self.showsDuplicates && !self.quickReview.isRunning
         }
         engine.onError = { [weak self] in self?.openError = $0 }
         reviews.onRollback = { [weak self] in
@@ -332,6 +503,8 @@ final class Playback: ObservableObject {
             let criteria = filter
             let trackIDs = !preview && reviewing
             let filteredIDs = trackIDs && !criteria.isEmpty ? reviews.cachedIdentities : nil
+            let checkMetadata = !preview && criteria.needsMetadata
+            let previousMatches = allowed
             let oldTakes = (preview ? browser.preview?.media : queue)?.takes ?? [:]
             let work = Task.detached(priority: .utility) {
                 let listing = try await FolderListing.load(root, options: options, order: order, audioOnly: audioOnly, reusing: oldTakes)
@@ -341,6 +514,9 @@ final class Playback: ObservableObject {
                 let changed = files != previous || !changedTakes.isEmpty || oldTakes.count != newTakes.count
                 // Directory notifications do not include a changed path. Revalidate
                 // identity off the main actor even when the filenames are identical.
+                var currentReplaced = false
+                if let selected, let identity, newTakes[selected] == nil, files.contains(selected),
+                   let now = try? MediaSelection(selected) { currentReplaced = now != identity }
                 let ids = trackIDs ? ReviewStore.scanIdentities(files, takes: listing.media?.takes ?? [:]) : nil
                 var renamed: URL?
                 var additions = Set<URL>()
@@ -357,26 +533,30 @@ final class Playback: ObservableObject {
                             }
                         }
                     }
-                    if !criteria.isEmpty && !trackIDs {
+                    if !criteria.isEmpty && !trackIDs && !checkMetadata {
                         additions = await criteria.select(from: added, takes: listing.media?.takes ?? [:]) { _ in } ?? []
                     }
                 }
                 // A new file can replace a filtered video without changing the listing.
                 // Recheck only new identities, off the main actor.
-                if let filteredIDs, let ids {
+                if checkMetadata {
+                    // Same-path replacement and in-place changes may not change a review ID.
+                    // ArchiveIndex reuses only metadata with a matching fresh stat.
+                    additions = await criteria.select(from: files, takes: newTakes) { _ in } ?? []
+                } else if let filteredIDs, let ids {
                     let candidates = files.filter { ids[$0] != filteredIDs[$0] || changedTakes.contains($0) }
                     if !candidates.isEmpty {
                         additions = await criteria.select(from: candidates, takes: listing.media?.takes ?? [:]) { _ in } ?? []
                     }
                 }
-                return (listing, changed, renamed, additions, ids, changedTakes)
+                return (listing, changed, renamed, additions, ids, changedTakes, currentReplaced)
             }
             let result = await withTaskCancellationHandler {
                 try? await work.value
             } onCancel: { work.cancel() }
             guard !Task.isCancelled, !fileOperation, queueID == session,
                   root == (preview ? browser.preview?.root : sessionFolder),
-                  let (listing, changed, renamed, additions, ids, changedTakes) = result else { return }
+                  let (listing, changed, renamed, additions, ids, changedTakes, currentReplaced) = result else { return }
             if snapshot != (preview ? browser.preview?.media : queue)?.revision { continue }
             if order != fileSort { continue }
             health.revalidate()
@@ -391,8 +571,9 @@ final class Playback: ObservableObject {
             }
             if !preview {
                 let updates = ids.map { reviews.updateIdentities($0) } ?? []
-                let replaced = renamed == nil && selected.map { updates.contains($0) && ids?[$0] != nil } == true
-                if changed || !updates.isEmpty {
+                let replaced = renamed == nil && (currentReplaced || selected.map { updates.contains($0) && ids?[$0] != nil } == true)
+                if changed || replaced || !updates.isEmpty || (checkMetadata && additions != previousMatches) {
+                    if checkMetadata { allowed = [] }
                     if allowed != nil { allowed?.subtract(updates); allowed?.subtract(changedTakes) }
                     reconcileQueue(listing, renamed: renamed, additions: additions, replaced: replaced)
                 }
@@ -444,7 +625,7 @@ final class Playback: ObservableObject {
         } else if replaced, let current, visiblePosition != nil {
             pendingResume = (current, 0)
             activate(current)
-            hint("The original was replaced. Check this video before rating.")
+            hint(reviewing ? "The original was replaced. Check this video before rating." : "The file was replaced. Playback paused at the start.")
         } else if let renamed {
             browser.updateSelection(in: sessionFolder, file: renamed)
             engine.followRename(to: renamed)
@@ -495,7 +676,7 @@ final class Playback: ObservableObject {
         let options = direction == .playing ? activeOptions : FolderOptions.current
         let order = fileSort
         retryTask?.cancel()
-        openTask?.cancel()
+        cancelOpen()
         browser.loading = true
         openTask = Task {
             defer { if !Task.isCancelled { browser.loading = false } }
@@ -543,15 +724,20 @@ final class Playback: ObservableObject {
         case resume(ReviewSession)
     }
 
-    private func open(_ urls: [URL], expandSingle: Bool, picked: (FolderListing, MediaQueue)?, request: ReviewRequest? = nil) {
-        guard !fileOperation else { return }
+    private func open(_ urls: [URL], expandSingle: Bool, picked: (FolderListing, MediaQueue)?,
+                      request: ReviewRequest? = nil, scene: (SceneCollection.Item, Double)? = nil) {
+        guard !fileOperation, !editingVideo, projectSetup == nil else { return }
+        let fromHome = isHome
         health.revalidate()
         quickReview.cancel()
         retryTask?.cancel()
-        openTask?.cancel()
+        cancelOpen()
+        if fromHome { openingFromHome = true }
         browser.loading = false
         openTask = Task {
+            defer { if fromHome && !Task.isCancelled { openingFromHome = false } }
             do {
+                try Task.checkCancellation()
                 let root = expandSingle && urls.count == 1 ? urls[0].standardizedFileURL : nil
                 let folder = root.flatMap { $0.hasDirectoryPath ? $0 : $0.deletingLastPathComponent() }
                 var session: ReviewSession?
@@ -577,7 +763,8 @@ final class Playback: ObservableObject {
                     scope.showArchive = saved.includeArchive ?? scope.showArchive
                 }
                 let options = scope
-                let fastStart = session == nil && request == nil && !(reviewing && queue == nil)
+                let pendingReview = reviewing && queue == nil && !homePresented
+                let fastStart = session == nil && request == nil && !pendingReview
                 let order = session.flatMap { MediaQueue.SortOrder(rawValue: $0.sort) } ?? fileSort
                 let listing: FolderListing?
                 let selection: MediaQueue
@@ -605,8 +792,13 @@ final class Playback: ObservableObject {
                     try Task.checkCancellation()
                     listing = result.0
                     guard let media = result.1 else {
+                        if request != nil && fromHome {
+                            openError = "No reviewable videos in this folder."
+                            return
+                        }
                         if request != nil { hint("No videos in this folder.") }
                         if let listing {
+                            homePresented = false
                             rememberFolder()
                             browser.display(listing, direction: .visit, linked: false)
                             sidebarOffset = browser.restored.offset
@@ -615,12 +807,17 @@ final class Playback: ObservableObject {
                     }
                     selection = media
                 }
+                if let (item, _) = scene, !item.available || selection.current != item.url {
+                    openError = "The original scene source is missing or has changed."
+                    return
+                }
                 reviewTask?.cancel()
                 preparingReviews = false
-                let wantsReview = request != nil || (session?.reviewEnabled ?? (reviewing && queue == nil))
+                let wantsReview = request != nil || (session?.reviewEnabled ?? pendingReview)
                 let hasVideo = selection.files.contains { selection.canReview($0) }
                 if wantsReview && !hasVideo && request != nil {
-                    hint("No videos in this folder.")
+                    if fromHome { openError = "No reviewable videos in this folder." }
+                    else { hint("No videos in this folder.") }
                     return
                 }
                 if wantsReview || session != nil {
@@ -630,6 +827,7 @@ final class Playback: ObservableObject {
                     try Task.checkCancellation()
                     reviews.updateIdentities(ids)
                 }
+                if homePresented { homePresented = false }
                 reviewing = wantsReview && hasVideo
                 progress = ReviewProgress()
                 heldDecision = nil
@@ -638,14 +836,14 @@ final class Playback: ObservableObject {
                 cancelFilter()
                 filter = SmartFilter()
                 allowed = nil
-                if picked == nil && request == nil { browser = FolderBrowser() }
-                let query = request != nil && browser.preview == nil ? fileQuery : browser.query
+                if picked == nil && (request == nil || fromHome) { browser = FolderBrowser() }
+                let query = !fromHome && request != nil && browser.preview == nil ? fileQuery : browser.query
                 activeOptions = listing?.options ?? options
                 sessionFolder = folder
                 siblingAudioOnly = listing?.audioOnly ?? root.flatMap { $0.hasDirectoryPath ? nil : MediaQueue.isAudio($0) }
                 scanningRecordings = listing?.deferredRecordings == true
                 browser.link(to: folder, folders: listing?.folders ?? [], skipped: listing?.skipped ?? 0)
-                pendingResume = nil
+                pendingResume = scene.map { ($0.0.url, $0.1) }
                 sortTask?.cancel()
                 queueID = UUID()
                 noMoreMatches = false
@@ -725,6 +923,7 @@ final class Playback: ObservableObject {
 
     func select(_ url: URL) {
         guard !fileOperation else { return }
+        if homePresented, visibleFiles.contains(url) { dismissHome() }
         quickReview.cancel()
         guard activeFile != url, visibleFiles.contains(url) else { return }
         activate(url)
@@ -758,15 +957,27 @@ final class Playback: ObservableObject {
             let session = queueID
             retryTask = Task {
                 do {
-                    let fresh = try await MediaQueue.grouped(snapshot.files, order: nil, reusing: snapshot.takes)
+                    let available = await Task.detached {
+                        snapshot.files.filter { CacheStamp($0) != nil }
+                    }.value
+                    let fresh = try await MediaQueue.grouped(available, order: nil, reusing: snapshot.takes)
                     guard !Task.isCancelled, session == queueID, queue?.revision == snapshot.revision,
-                          !fileOperation, let fresh else { return }
+                          !fileOperation else { return }
+                    guard let fresh else {
+                        if available.isEmpty { closePlayback(); queue = nil; selectedIdentity = nil }
+                        return
+                    }
                     if reviewing {
                         await reviews.prepare(fresh.files, takes: fresh.takes)
                         guard !Task.isCancelled, session == queueID, queue?.revision == snapshot.revision else { return }
                     }
                     let listing = FolderListing(root: snapshot.current.deletingLastPathComponent(), folders: [],
                                                 media: fresh, options: activeOptions, audioOnly: nil, skipped: 0)
+                    let changes = self.filter
+                    let matching = await changes.select(from: fresh.files, takes: fresh.takes) { _ in }
+                    guard !Task.isCancelled, session == queueID, queue?.revision == snapshot.revision,
+                          changes == filter, !fileOperation else { return }
+                    allowed = matching
                     reconcileQueue(listing, renamed: nil, additions: [], replaced: false)
                 } catch { if !Task.isCancelled { openError = error.localizedDescription } }
             }
@@ -804,16 +1015,18 @@ final class Playback: ObservableObject {
         browser.updateSelection(in: sessionFolder, file: url)
         heldDecision = nil
         selectedIdentity = try? MediaSelection(url)
-        let resume = pendingResume?.file == url ? pendingResume?.seconds : nil
+        let resume = pendingResume?.file == url ? pendingResume?.seconds : (workspace == .player && !homePresented ? nil : 0)
         pendingResume = nil
         if cameraActive {
             playRecording(queue?.currentTake, resume: resume)
         } else {
-            cameraPlayer?.closeIntegrated()
+            // Start the selected file's asynchronous probe before releasing the
+            // lenses. Item installation returns to this actor after close.
             cameraFailure = nil
             engine.open(url, resume: resume)
+            if let cameraPlayer, cameraPlayer.current != nil { cameraPlayer.closeIntegrated() }
         }
-        if reviewing && reviewSamples && resume == nil { quickReview.startSamples(self) }
+        if workspace == .player && reviewing && reviewSamples && resume == nil { quickReview.startSamples(self) }
         checkpointReview()
     }
 
@@ -864,7 +1077,7 @@ final class Playback: ObservableObject {
         willRemoveCurrentItem?()
         var selection = original
         retryTask?.cancel()
-        openTask?.cancel()
+        cancelOpen()
         browser.loading = false
         let next = neighbor(1) ?? neighbor(-1)
         let hasFiles = selection.removeCurrent()
@@ -970,6 +1183,7 @@ final class Playback: ObservableObject {
 
     func close() {
         guard !fileOperation else { return }
+        homePresented = false
         saveSession()
         checkpointTask?.cancel()
         hintTask?.cancel()
@@ -991,7 +1205,7 @@ final class Playback: ObservableObject {
         noMoreMatches = false
         sortTask?.cancel()
         retryTask?.cancel()
-        openTask?.cancel()
+        cancelOpen()
         quickReview.cancel()
         scanningRecordings = false
         closePlayback()
@@ -1067,6 +1281,10 @@ extension Playback {
                                   sidebarVisible: UserDefaults.standard.bool(forKey: "sidebarPinned"), reviewEnabled: reviewing && !ending)
         saved.cameraFrame = camera?.frame
         if reviewing {
+            saved.reviewFolder = folder
+            saved.reviewDate = Date()
+            saved.ratedVideos = reviewed
+            saved.totalVideos = totalVideoCount
             saved.scope = showingSkipped ? "skipped" : reviewFilter?.rawValue ?? "all"
             saved.recursive = activeOptions.recursive
             saved.includeArchive = activeOptions.showArchive
@@ -1074,7 +1292,10 @@ extension Playback {
             saved.samples = reviewSamples
             saved.skippedIDs = progress.skipped
             saved.passIDs = progress.visited
-            saved.remaining = reviewCount(.unreviewed)
+            saved.remaining = reviewPassEnded ? 0 : visibleFiles.count { url in
+                guard let id = reviews.cachedID(for: url) else { return false }
+                return !progress.visited.contains(id) && (showingSkipped || !progress.skipped.contains(id))
+            }
             saved.lastRatedID = progress.lastRatedID
             saved.knownIDs = reviews.currentIDs
         }
@@ -1144,7 +1365,9 @@ extension Playback {
         objectWillChange.send()
         progress.samples = enabled
         quickReview.cancel()
-        if enabled && !reviewPassEnded && browser.preview == nil { quickReview.startSamples(self) }
+        if enabled && !homePresented && workspace == .player && !reviewPassEnded && browser.preview == nil {
+            quickReview.startSamples(self)
+        }
         checkpointReview()
     }
 
@@ -1170,7 +1393,7 @@ extension Playback {
         if visiblePosition == nil || noMoreMatches {
             if let first = visibleFiles.first { activate(first) }
             else { endSelection() }
-        } else if reviewSamples && browser.preview == nil {
+        } else if workspace == .player && !homePresented && reviewSamples && browser.preview == nil {
             quickReview.startSamples(self)
         }
         checkpointReview()
@@ -1184,7 +1407,7 @@ extension Playback {
     }
 
     var canSkipReview: Bool {
-        guard reviewing, !fileOperation, !preparingReviews, !browser.loading, browser.preview == nil,
+        guard reviewing, !homePresented, !fileOperation, !preparingReviews, !browser.loading, browser.preview == nil,
               !reviewPassEnded, filterProgress == nil, openError == nil, let file = activeFile,
               !MediaQueue.isAudio(file) else { return false }
         if cameraActive { return phase == .ready || cameraFailure != nil || camera?.message != nil }
@@ -1257,12 +1480,32 @@ extension Playback {
 
     func rate(_ status: ReviewStatus) {
         guard let (file, id, identity) = checkedReviewTarget() else { return }
+        _ = recordRating(status, file: file, id: id, identity: identity, visual: false)
+    }
+
+    func visualRate(_ status: ReviewStatus?, file: URL, expectedID id: String) -> Bool {
+        guard reviewing, !preparingReviews, !fileOperation, !browser.loading, filterProgress == nil,
+              browser.preview == nil, visibleFiles.contains(file), reviews.cachedID(for: file) == id,
+              let identity = try? MediaSelection(file), reviews.liveID(for: file) == id else {
+            hint("The file changed. Check the selection again.")
+            return false
+        }
+        guard let status else {
+            progress.skipped.insert(id)
+            progress.visited.insert(id)
+            checkpointReview()
+            return true
+        }
+        return recordRating(status, file: file, id: id, identity: identity, visual: true)
+    }
+
+    private func recordRating(_ status: ReviewStatus, file: URL, id: String, identity: MediaSelection, visual: Bool) -> Bool {
         let old = reviews.status(for: file)
         let wasSkipped = progress.skipped.contains(id)
-        if old == status && status == .unreviewed { return }
+        if old == status && status == .unreviewed { return true }
         quickReview.stop()
         if old != status {
-            guard reviews.setStatus(status, for: file, expectedID: id) else { return }
+            guard reviews.setStatus(status, for: file, expectedID: id) else { return false }
             registerUndo(isReview: true, title: "Undo " + status.rawValue + " · " + file.lastPathComponent,
                          message: file.lastPathComponent + " · " + status.rawValue) { [session = queueID] playback in
                 guard let target = playback.reviews.resolve(id, preferred: file, in: playback.queue?.files ?? []),
@@ -1272,7 +1515,7 @@ extension Playback {
                 playback.progress.visited.remove(id)
                 playback.recountReviews()
                 playback.refreshVisibleFiles()
-                if session == playback.queueID, playback.visibleFiles.contains(target) {
+                if !visual, session == playback.queueID, playback.visibleFiles.contains(target) {
                     playback.pendingResume = (target, 0)
                     playback.activate(target)
                 }
@@ -1282,18 +1525,21 @@ extension Playback {
         let count = progress.record(id, from: old, to: status)
         reviewed = totalVideoCount - reviewCount(.unreviewed)
         if count > 1 { refreshVisibleFiles() }
-        else if let index = queue?.index {
+        else if let index = visual ? progress.indices[file] : queue?.index {
             visible.updateVideo(file, index: index, included: matchesFilters(file) && queue?.matches(file, query: searchTerm) == true)
-        }
+        } else { refreshVisibleFiles() }
         if status == .unreviewed {
             progress.visited.remove(id)
             heldDecision = file
         } else {
             progress.visited.insert(id)
-            if UserDefaults.standard.bool(forKey: "reviewAdvance") { advanceReview(after: file) }
-            else { heldDecision = file }
+            if !visual {
+                if UserDefaults.standard.bool(forKey: "reviewAdvance") { advanceReview(after: file) }
+                else { heldDecision = file }
+            }
         }
         checkpointReview()
+        return true
     }
 
     func clearRatings() {
@@ -1373,7 +1619,7 @@ extension Playback {
         quickReview.cancel()
         cancelFilter()
         retryTask?.cancel()
-        openTask?.cancel()
+        cancelOpen()
         sortTask?.cancel()
         queueWatch = nil
         previewWatch = nil
@@ -1669,5 +1915,142 @@ extension Playback {
         watchQueue()
         if sessionFolder != nil || sortTask != nil { scheduleSort() }
         checkpointReview()
+    }
+}
+
+// Home is a presentation of Player. Showing it doesn't close the current media,
+// replace the queue, or change which review the user has in progress.
+extension Playback {
+    enum HomeIntent { case review, resume, quickEdit, duplicates }
+
+    var isHome: Bool {
+        homePresented || (phase == .empty && browser.root == nil && queue == nil)
+    }
+
+    var canPresentHome: Bool {
+        workspace == .player && !isHome && !fileOperation && !showsDuplicates && !showsHealth &&
+            !showsLibrary && !showsExportQueue && !showsSceneShelf && !browser.loading &&
+            !preparingReviews && filterProgress == nil && openError == nil &&
+            phase != .loading && phase != .converting
+    }
+
+    func presentHome() {
+        guard canPresentHome else { return }
+        cancelOpen()
+        quickReview.stop()
+        if !isPaused { togglePlaying() }
+        checkpointTask?.cancel()
+        saveSession()
+        homePresented = true
+    }
+
+    func dismissHome() {
+        guard homePresented, workspace == .player, !showsDuplicates, !fileOperation else { return }
+        cancelHomeOpen()
+        homePresented = false
+    }
+
+    private func cancelOpen() {
+        openTask?.cancel()
+        openTask = nil
+        if openingFromHome { openingFromHome = false }
+    }
+
+    func cancelHomeOpen() {
+        if openingFromHome { cancelOpen() }
+    }
+
+    var homeReview: (folder: URL, file: URL, reviewed: Int, total: Int, finished: Bool, identity: String?)? {
+        if reviewing, let folder = sessionFolder, let file = queue?.current, !preparingReviews {
+            return (folder, file, reviewed, totalVideoCount, reviewPassEnded, reviews.cachedID(for: file))
+        }
+        guard let session = reviews.lastHomeReview, let folder = session.reviewFolder,
+              let done = session.ratedVideos, let total = session.totalVideos,
+              total > 0, (0...total).contains(done) else { return nil }
+        return (folder, session.file, done, total, session.finished == true, session.fileIdentity)
+    }
+
+    /// Keep the full folder's sort order, independent of temporary search filters.
+    var homeKeptVideos: [URL] {
+        guard reviewing, !preparingReviews else { return [] }
+        return queue?.files.filter {
+            !MediaQueue.isCamera($0) && !MediaQueue.isAudio($0) && reviews.status(for: $0) == .keep
+        } ?? []
+    }
+
+    var homeKeptCameraCount: Int {
+        guard reviewing, !preparingReviews else { return 0 }
+        return queue?.takes.keys.count { reviews.status(for: $0) == .keep } ?? 0
+    }
+
+    func openFromHome(_ url: URL, action: HomeIntent) {
+        guard workspace == .player, isHome, !fileOperation, !showsDuplicates,
+              !showsHealth, !showsSceneShelf, url.isFileURL else { return }
+        cancelHomeOpen()
+        let source = url.standardizedFileURL
+        switch action {
+        case .quickEdit:
+            guard canStartProject, EditMedia.accepts(source) else {
+                openError = "Quick Edit needs a supported video. Open this file in Watch to check playback."
+                return
+            }
+            // No intermediate player open: avoid autoplay and two competing decoders.
+            let editor = ClipEditor()
+            installEditor(editor)
+            editor.load(source, at: 0)
+        case .review:
+            let folder = URL(fileURLWithPath: source.path, isDirectory: true)
+            open([folder], expandSingle: true, picked: nil, request: .start(nil, FolderOptions.current.recursive))
+        case .resume:
+            let folder = URL(fileURLWithPath: source.path, isDirectory: true)
+            if reviewing, folder == sessionFolder, queue != nil {
+                dismissHome()
+                if browser.preview != nil { showPlayingFolder() }
+                return
+            }
+            guard UserDefaults.standard.bool(forKey: "resumeFolder"),
+                  var saved = reviews.session(for: folder), saved.scope != nil else {
+                openError = "The saved review is unavailable. Reconnect the drive or choose a review folder."
+                return
+            }
+            saved.reviewEnabled = true
+            open([folder], expandSingle: true, picked: nil, request: .resume(saved))
+        case .duplicates:
+            prepareDuplicateFolder(URL(fileURLWithPath: source.path, isDirectory: true))
+        }
+    }
+
+    // Only list this level. The existing Duplicate Review setup owns the
+    // Include Subfolders choice and explicitly starts the scan.
+    private func prepareDuplicateFolder(_ folder: URL) {
+        guard duplicates.work == nil, !duplicates.moving else {
+            openError = "Wait for the current duplicate scan to finish."
+            return
+        }
+        var options = FolderOptions.current
+        options.recursive = false
+        let scope = options
+        let order = fileSort
+        cancelOpen()
+        openingFromHome = true
+        openTask = Task {
+            defer { if !Task.isCancelled { openingFromHome = false } }
+            do {
+                try Task.checkCancellation()
+                let work = Task.detached(priority: .userInitiated) {
+                    try FolderListing.read(folder, options: scope, order: order)
+                }
+                let listing = try await withTaskCancellationHandler {
+                    try await work.value
+                } onCancel: { work.cancel() }
+                try Task.checkCancellation()
+                guard workspace == .player, isHome, !fileOperation else { return }
+                homeDuplicateFolder = listing
+                duplicates.page = .setup
+                showsDuplicates = true
+            } catch {
+                if !Task.isCancelled { openError = error.localizedDescription }
+            }
+        }
     }
 }

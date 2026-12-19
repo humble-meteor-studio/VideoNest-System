@@ -60,7 +60,7 @@ final class SubtitlePlayback: ObservableObject {
         discovery = Task {
             let tracks = await SubtitleDirectory.shared.tracks(for: url)
             guard !Task.isCancelled else { return }
-            externalTracks = tracks
+            if !tracks.isEmpty || !externalTracks.isEmpty { externalTracks = tracks }
             updateAutomaticSelection()
         }
     }
@@ -129,8 +129,14 @@ final class SubtitlePlayback: ObservableObject {
     var externalTime: (() -> Double?)?
 
     func refresh() {
+        // Reading the AVPlayer clock may wait on the media pipeline during
+        // every switch and time jump. Only external cues need that clock.
+        guard let cues else {
+            if !text.isEmpty { text = "" }
+            return
+        }
         let time = (externalTime?() ?? player.currentTime().seconds) - delay
-        let currentText = cues?.text(at: time) ?? ""
+        let currentText = cues.text(at: time)
         if text != currentText { text = currentText }
     }
 
@@ -148,12 +154,13 @@ final class SubtitlePlayback: ObservableObject {
         let legible = try? await item.asset.loadMediaSelectionGroup(for: .legible)
         guard player.currentItem === item else { return }
         legibleGroup = legible
-        nativeOptions = legible?.options.enumerated().compactMap { index, track in
+        let options: [Option] = legible?.options.enumerated().compactMap { index, track in
             // The remuxer emits only full text tracks. Keep original group indices
             // when skipping the empty forced-only alternatives created by macOS.
             if repackaged && track.hasMediaCharacteristic(.containsOnlyForcedSubtitles) { return nil }
             return Option(id: .native(index), title: track.displayName(with: Locale(identifier: "en")))
         } ?? []
+        if !options.isEmpty || !nativeOptions.isEmpty { nativeOptions = options }
         updateAutomaticSelection()
         applyNativeSelection()
     }
@@ -162,17 +169,17 @@ final class SubtitlePlayback: ObservableObject {
         externalTime = nil
         timeJumpObserver = nil
         legibleGroup = nil
-        nativeOptions = []
+        if !nativeOptions.isEmpty { nativeOptions = [] }
     }
 
     func reset() {
         discovery?.cancel()
         discovery = nil
         cancelLoad()
-        externalTracks = []
+        if !externalTracks.isEmpty { externalTracks = [] }
         automatic = true
-        selection = .automatic
-        delay = 0
+        if selection != .automatic { selection = .automatic }
+        if delay != 0 { delay = 0 }
         cues = nil
         refresh()
     }

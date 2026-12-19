@@ -13,11 +13,24 @@ codesign --verify --deep --strict --verbose=2 "$app"
 cd "$app/Contents"
 [[ -z "$(find .. ! -type d ! -type f -print)" ]]
 actual=$(find .. -type f | LC_ALL=C sort)
-expected=$(printf '%s\n' ../Contents/{Info.plist,MacOS/VideoNest,Helpers/AVIDecoder,Resources/Licenses/FFmpeg-LGPL-2.1.txt,Resources/AppIcon.icns,Resources/Sphere.metal,Resources/Licenses/VideoNest-GPL.txt,Resources/Licenses/Notices.md,_CodeSignature/CodeResources} | LC_ALL=C sort)
+topics=(index settings media queue sources health duplicates library review panorama quick inspector cut edit effects color audio deliver player first-trim first-movie)
+for topic in "$topics[@]"; do
+    page="Resources/UserGuide/$topic.html"
+    if [[ $topic == index ]]; then
+        cmp "$root/Manual/index.html" "$page"
+    else
+        LC_ALL=C grep -Fq "id=\"$topic\"" Resources/UserGuide/index.html
+        printf '<!doctype html><html lang="en"><meta charset="utf-8"><title>VideoNest User Guide</title><meta http-equiv="refresh" content="0;url=index.html#%s"><a href="index.html#%s">Open guide</a></html>' "$topic" "$topic" | cmp - "$page"
+    fi
+done
+guideFiles=()
+for topic in "$topics[@]"; do guideFiles+=("../Contents/Resources/UserGuide/$topic.html"); done
+expected=$(printf '%s\n' ../Contents/{Info.plist,MacOS/VideoNest,Helpers/AVIDecoder,Resources/Licenses/FFmpeg-LGPL-2.1.txt,Resources/AppIcon.icns,Resources/Sphere.metal,Resources/Licenses/VideoNest-GPL.txt,Resources/Licenses/Notices.md,_CodeSignature/CodeResources} "$guideFiles[@]" | LC_ALL=C sort)
 [[ "$actual" == "$expected" ]] || { print -u2 "Unexpected inventory $actual"; exit 1; }
+[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 60 ]] || { print -u2 "Expected build 60"; exit 1; }
 identity=app.humblemeteor.videonest.system
 if (( candidate )); then
-    identity=app.humblemeteor.videonest.system.rc3
+    identity=app.humblemeteor.videonest.system.dev81
     python3 - "$root/Info.plist" "$identity" <<'PYPLIST'
 import plistlib,sys
 expected=plistlib.load(open(sys.argv[1],"rb"))
@@ -36,8 +49,7 @@ fi
 cmp Resources/AppIcon.icns "$root/Brand/AppIcon.icns"
 cmp Resources/Licenses/VideoNest-GPL.txt "$root/LICENSE"
 [[ "$(plutil -extract CFBundleIdentifier raw Info.plist)" == "$identity" ]]
-[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 3.3.0 ]]
-[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 31 ]]
+[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 8.1.0 ]]
 [[ "$(plutil -extract CFBundleDisplayName raw Info.plist)" == "VideoNest System" ]]
 cmp Resources/Licenses/Notices.md "$root/THIRD_PARTY_NOTICES.md"
 cmp Resources/Sphere.metal "$root/Sources/Nest360/Sphere.metal"
@@ -49,18 +61,20 @@ with open("Info.plist", "rb") as file:
     documents = plistlib.load(file)["CFBundleDocumentTypes"]
 expected = {
     "Video": "mp4 m4v mov qt avi asf wmv mkv webm mpg mpeg ts mts m2ts mpegts 3gp 3g2 insv",
+    "VideoNest Project": "vnedit",
     "Audio": "m4a mp3 wav aif aiff caf flac aac",
 }
 for document in documents:
     name = document["CFBundleTypeName"]
     extensions = document["CFBundleTypeExtensions"]
-    if (name not in expected or document["CFBundleTypeRole"] != "Viewer"
-            or document["LSHandlerRank"] != "Alternate"
+    role, rank = ("Editor", "Owner") if name == "VideoNest Project" else ("Viewer", "Alternate")
+    if (name not in expected or document["CFBundleTypeRole"] != role
+            or document["LSHandlerRank"] != rank
             or sorted(extensions) != sorted(expected.pop(name).split())):
         raise SystemExit("Unexpected Finder association for " + name)
 if expected:
     raise SystemExit("Missing Finder associations")
-print("PASS alternate viewer for 18 video and 8 audio extensions")
+print("PASS alternate viewer for 18 video and 8 audio extensions, editor for vnedit")
 PYPLIST
 fi
 cmp Resources/Licenses/FFmpeg-LGPL-2.1.txt "$root/Decoder/FFmpeg-LGPL-2.1.txt"

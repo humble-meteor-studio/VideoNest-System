@@ -22,7 +22,7 @@ final class VideoNestAboutWindow: NSWindowController {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-private struct VideoNestAboutView: View {
+struct VideoNestAboutView: View {
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
     private let channel = Bundle.main.object(forInfoDictionaryKey: "VideoNestReleaseChannel") as? String
     private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
@@ -43,7 +43,7 @@ private struct VideoNestAboutView: View {
                     .resizable()
                     .frame(width: 96, height: 96)
                     .accessibilityHidden(true)
-                Text("VideoNest System")
+                Text("VideoNest System").foregroundStyle(EditSurfaceStyle.text)
                     .font(.system(size: 30, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Text("Video playback, 360° viewing & Quick Review").font(.callout)
@@ -51,8 +51,8 @@ private struct VideoNestAboutView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Text(versionLabel)
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(EditSurfaceStyle.clock)
+                    .foregroundStyle(EditSurfaceStyle.secondary)
                     .textSelection(.enabled)
             }
 
@@ -93,6 +93,7 @@ private struct VideoNestAboutView: View {
             }
         }
         .padding(24)
+        .background(EditSurfaceStyle.panel)
         .frame(width: 392)
         .fixedSize(horizontal: false, vertical: true)
     }

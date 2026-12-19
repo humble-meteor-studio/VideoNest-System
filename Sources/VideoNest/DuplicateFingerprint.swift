@@ -63,7 +63,7 @@ actor DuplicateFingerprintCache {
     }
 }
 
-struct DuplicateFingerprint: Sendable {
+struct DuplicateFingerprint: Codable, Sendable {
     let duration: Double
     let step: Int
     let frames: [Frame]
@@ -102,7 +102,7 @@ struct DuplicateFingerprint: Sendable {
         return Self(duration: duration, step: step, frames: frames, audio: audio)
     }
 
-    struct Frame: Sendable {
+    struct Frame: Codable, Sendable {
         let tick: Int
         let pixels: [UInt8]
         let hash: UInt64
@@ -133,6 +133,24 @@ struct DuplicateFingerprint: Sendable {
                 }
             }
             hash = bits
+        }
+
+        // The temporary index reads many candidates per orientation. Encoding
+        // one blob per frame avoids 256 separate NSNumber objects per read.
+        func encode(to encoder: Encoder) throws {
+            var values = encoder.unkeyedContainer()
+            try values.encode(tick)
+            try values.encode(hash)
+            try values.encode(Data(pixels))
+        }
+
+        init(from decoder: Decoder) throws {
+            var values = try decoder.unkeyedContainer()
+            tick = try values.decode(Int.self)
+            hash = try values.decode(UInt64.self)
+            let data = try values.decode(Data.self)
+            guard data.count == 256 else { throw CocoaError(.fileReadCorruptFile) }
+            pixels = Array(data)
         }
 
         func distance(to other: Frame) -> Double {

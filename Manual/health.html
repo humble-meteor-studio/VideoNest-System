@@ -1,0 +1,26 @@
+<p>Check a recording that stalls, skips frames or loses sound. Keep the original and a backup while you inspect any recovered copy.</p>
+<h2>Check the format first</h2>
+<ol>
+<li>Select the video and choose <strong>View → Show File Information…</strong> (<kbd>⌘I</kbd>). Check the video and audio codecs as well as the filename extension. Two MP4 files can contain different kinds of tracks.</li>
+<li>Test the file in Player and then in the editor you plan to use. Some MKV, AVI and WebM files play through a compatibility decoder but cannot be imported into Studio. If you have a choice of source formats, try MP4 with H.264 video and AAC audio.</li>
+<li>If <strong>Review Without Audio</strong> appears, use it to inspect the picture while investigating the soundtrack. For missing camera files, see <a href="#panorama">360° recordings</a>.</li>
+</ol>
+<h2>Run a health check</h2>
+<ol>
+<li>Choose <strong>File → Video Health Check…</strong>. Click <strong>Check Current</strong> for the active video or <strong>Check File…</strong> to pick a file when no regular video is active.</li>
+<li>For a batch, choose <strong>Check List</strong> to scan regular videos in the visible list, or <strong>Check Folder…</strong> to select a directory. Set the subfolder option before checking a folder.</li>
+<li>Select a result to read its details. <strong>Healthy</strong> means the scan found no problem. <strong>Unchecked</strong> and <strong>Unsupported</strong> leave the condition unknown. The scan excludes 360° camera recordings and audio-only files.</li>
+<li>For <strong>Damaged</strong> footage, read the reported problem. For <strong>Recoverable</strong> or <strong>Partially recoverable</strong> results, check the skipped frame count and audio timing. Where available, click <strong>Jump</strong> under <strong>Affected times</strong> to inspect a problem area.</li>
+</ol>
+<h2>Save one recovered video</h2>
+<ol>
+<li>With a recovered video playing, choose <strong>File → Save Repaired Copy…</strong>. This command is available when Player has a recovery report for the active file.</li>
+<li>Review the summary, click <strong>Save Repaired Copy…</strong> and select a new filename or folder. Existing files cannot be replaced.</li>
+<li>After verification, choose <strong>Show in Finder</strong>. Open the copy and check motion and sound around each affected time. Missing footage and sound cannot be recreated.</li>
+</ol>
+<h2>Repair several recordings</h2>
+<ol>
+<li>In the completed health scan, Command-click individual rows or click <strong>Select Repairable</strong>.</li>
+<li>Click <strong>Repair Selected</strong>, choose a destination, check the count and click <strong>Save Copies</strong>. VideoNest numbers conflicting names. Canceling keeps completed copies.</li>
+<li>Use <strong>Show Copy</strong> to find a saved result. Check each copy before using it in a project. Choose <strong>Clear Results</strong> when you no longer need the scan list.</li>
+</ol>

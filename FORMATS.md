@@ -2,6 +2,96 @@
 
 For the most predictable playback, choose **MP4 with H.264 video and AAC audio**. VideoNest plays local files on Apple silicon with macOS 27 or later. It uses macOS playback first and includes a limited compatibility decoder. A file extension identifies a container, and the tracks inside determine whether it plays.
 
+This guide covers 8.1.0 build 60 and earlier samples. The playback tables include results from earlier versions. A file can play through a compatibility path even when macOS cannot generate previews or edit its original tracks.
+
+## Studio compatibility copies
+
+In an existing project, [append media](STUDIO-8.1.md) to prepare persistent MOV or MP4 files. A single mixed project was tested with MKV H.264 and AAC, AVI Motion JPEG and PCM, WebM VP9 and Opus, and ASF Motion JPEG and PCM. This test included linked audio, undo, redo and movie export. The table below describes the original files. The multitrack editor uses the prepared copies.
+
+The original filename extension alone cannot establish compatibility. HEVC in MKV and VP8 do not have this editing route. Unsupported tracks, including embedded subtitles that cannot be retained, can prevent preparation. Local captions were tested with 22.05 kHz mono AIFF and 48 kHz stereo WAV in build 60. Review wording and timing before applying a draft.
+
+## Format matrix
+
+Read each row as a limited combination. **Native** means the installed macOS frameworks must be able to read, index and decode the actual tracks. **Original editor** means the single-timeline workflow described under [Edit Video](#edit-video-and-audio-export). Its temporary compatibility routes do not automatically carry over to multitrack projects. **Earlier sample** refers to development fixtures described below. An unverified cell provides no assurance for other files.
+
+| Container | Picture | Sound | Player | Edit preview | Editing | Stream copy | Re-encode |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MOV | H.264, SDR | PCM or silent | Native | Native and generated proxy | Both editors, compatible sources | Restricted multitrack copy when eligible | Multitrack H.264 with PCM or AAC |
+| MP4, M4V or MOV | H.264 | AAC | Native | Native | Both editors, compatible sources | Original editor may copy. Multitrack renders | Multitrack MOV uses PCM, MP4 uses AAC |
+| MP4 or MOV | HEVC | AAC or silent | Native where supported | Native, HDR converted in multitrack | Native import subject to decode | Original editor may copy. Multitrack renders | SDR in multitrack |
+| QT or MOV | ProRes | PCM | Earlier sample | Depends on native import | Check source and output individually | No multitrack packet copy | Test before use |
+| MKV | H.264 | AAC, FLAC or silent | Compatibility | Original editor, earlier samples | Original editor on compatible tracks | Earlier silent sample only | Earlier audio samples |
+| MKV | HEVC Main or Main 10, 4:2:0 | AAC-LC or silent | Restricted hardware playback | No Edit route | Unsupported | No | No |
+| AVI | Baseline H.264 or Motion JPEG | PCM 16-bit | Check playback path | Original editor, earlier samples | Original editor, selected sources | Unverified | Earlier samples |
+| AVI | Xvid or DivX | Supported audio or silent | Limited helper | No general Edit route | Unverified | Unverified | Unverified |
+| ASF | Motion JPEG | PCM 16-bit | Check playback path | Original editor, earlier sample | Original editor, selected sources | Unverified | Earlier sample |
+| WebM | VP9 | Opus | Compatibility | Original editor, earlier sample | Original editor, selected sources | Unverified | Earlier sample |
+| WebM or MKV | VP8 | Supported audio or silent | Limited helper | No Edit route | Unsupported | No | No |
+| MPG or MPEG | MPEG-1 or MPEG-2 | MP2 | Earlier system sample | No Edit route | Unsupported | No | No |
+| TS, MTS or M2TS | H.264 | AC-3 or supported AAC | Earlier system samples | No Edit route | Unsupported | No | No |
+| WAV | None | PCM | Native | Audio timeline | Multitrack, including narration | No | Mix to PCM |
+| PNG | Single still | None | Outside movie matrix | Image I/O | Multitrack layer | No | Composite into H.264 |
+| Paired ONE R INSV | Two lens streams | Camera sound | Camera viewer | 360° Studio | Studio framing | No multitrack copy | Flat Studio export |
+
+### New project timelines
+
+Automatic uses the first decodable Studio video, including its display orientation. Supported timeline rates are 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 100, 119.88 and 120 fps. The 119.88 setting uses 120000/1001 fps. 5K and 8K are timeline sizes. Check codec availability and playback performance on your Mac before committing large projects. For other rates, choose a preset or a custom timeline. Variable-rate material is placed on a fixed-rate timeline. Even dimensions from 16 to 8192 pixels per side are accepted for setup. Delivery remains subject to the selected encoder and hardware. Project setup does not extend player-only formats to Studio.
+
+### Multitrack output
+
+The project records presentation times on a 35,280,000-tick clock. Cuts use an exclusive end. The importer accepts at most four million picture timestamps per source. A VFR preview proxy must retain all presentation times and the total duration. The final render samples the selected sequence frame rate. A fixed-rate export can repeat or omit source pictures.
+
+- **MOV HEVC** uses the macOS HEVC encoder, with Main 10 for 10-bit sequences. **MOV ProRes 422** and **422 HQ** accept half-float render buffers and produce 10-bit 4:2:2 movies. These outputs include floating-point PCM when there is sound. All use Rec.709 SDR. Check encoder support, disk space and the final movie on the intended Mac.
+
+- **Render** writes a QuickTime MOV with H.264 video and, where included, 32-bit floating-point PCM. **Share MP4** renders H.264 with AAC when sound is present. **Audio Only** writes PCM in MOV. The mixer supports mono or stereo at 44.1 or 48 kHz. Alternate soundtracks must be chosen or mixed explicitly. Rendered video is 8-bit Rec.709 SDR. HDR, higher bit depth, original metadata and extra tracks are not preserved. Untagged material can differ in color.
+- **Copy Video** requires one unchanged, unrotated H.264 MOV picture spanning the interval. Its original dimensions and constant frame grid must match the sequence. Reordering, effects, picture keys, in-picture titles and unsafe boundaries rule out this path. Use full sync samples for both boundaries or the source end for Out. **Snap to Keyframe** is an explicit choice. Changed audio can be remixed to PCM when the picture is eligible.
+- **Original Quality** also requires either no audio or one unchanged, aligned linear PCM track from the same source with matching rate and channel count. It copies eligible media packets into a new container. It does not duplicate the original file or promise to retain metadata. Partial re-encoding within compressed picture groups remains outside the delivery choices.
+- **Text** can be rendered into the picture or exported as separate SRT or WebVTT cues. Project styling does not travel in a plain sidecar. Burned captions and titles require rendering. Embedded input subtitles are not automatically transferred.
+- **Verification** decodes the staged multitrack output through the end, checks expected tracks, duration and timestamp continuity, and checks source identity before publication to the chosen local folder. Visual match, intelligibility and perceived sync still need review. The original editor uses separate checks described below.
+
+## Visual Review and Storyboard
+
+The grid uses local thumbnails and silent samples. Storyboard requests a picture at each displayed time. It can try a compatible local video track when native timing is unavailable. If a picture cannot be decoded, select its timestamp. If duration is unknown, open the file in the player or enter a time in seconds. A jump still requires a playable, seekable file.
+
+A synthetic two-second sample request decoded H.264 in MP4, MOV, MKV and TS, plus MPEG video in a program stream. The tested H.264 AVI, WebM and WMV samples had no preview at that position. These checks cover a single timestamp per fixture. They do not establish format-wide support. Camera groups use their existing 360° preview and bookmarks.
+
+## Edit Video and audio export
+
+This section describes the original editor. For multitrack projects use the [multitrack output rules](#multitrack-output).
+
+The editor opens unprotected local MP4, M4V and MOV files with tracks macOS can read and combine. For a recovered recording, first save and inspect a repaired copy.
+
+With **Allow Compatibility Playback** enabled, the editor can repackage selected other inputs as private temporary MP4 or MOV files. Allow space for a full working copy of each original plus the output. The original paths stay in the timeline and project. The editor checks the files again before export.
+
+### Compatibility samples
+
+The following synthetic inputs passed muted preview and a two-second export. Independent decoding checked the first and last pictures and the test tone where present. The silent MKV selection copied streams. The other six selections required re-encoding. Different tracks, timing or cut points can change the result.
+
+| Container | Tested video | Tested sound |
+| --- | --- | --- |
+| MKV | H.264 | AAC, FLAC or no audio |
+| AVI | Baseline H.264 or Motion JPEG | 16-bit PCM |
+| ASF | Motion JPEG | 16-bit PCM |
+| WebM | VP9 | Opus |
+
+**Playback support is broader than editing support.** The editor rejects HEVC in MKV, VP8 and inputs that need a silent playback fallback. It also rejects MKV or WebM inputs with embedded subtitles, attachments, chapters or unsupported alternate audio, even when another soundtrack plays. Tests confirmed rejection of DTS alongside AAC, VP9 with Vorbis, ASF with WMA and a WMV2 sample. The editor can inspect WMV containers, but the successful ASF sample used Motion JPEG. MPEG program and transport streams remain outside Edit Video.
+
+### Output choices
+
+| Setting | Effect |
+| --- | --- |
+| Container | **Automatic** chooses MOV when the first exported clip comes from MOV and MP4 otherwise. Select **MP4** or **MOV** to request a specific container. |
+| Resolution | Keep **Source** or limit the frame to 4K UHD, 1080p, 720p or 480p. The limit preserves aspect ratio, follows portrait orientation and avoids enlarging a smaller source. |
+| Encoding quality | **High** uses the macOS high-quality preset for a single source. For multiple sources it encodes 8-bit H.264 with stereo AAC when sound is present. **Balanced** and **Compact** use the same video and audio formats at lower target bitrates. Check the export summary for changes to HDR, bit depth and channel count. Quality applies only during re-encoding. Size estimates are approximate. |
+| Copy streams | Requires compatible tracks, timing, orientation and verified boundaries. Candidates include matching H.264 or HEVC video in supported containers and optional AAC audio. macOS must support the requested destination. |
+| Re-encode | May be required for a cut between keyframes or audio packets, a picture change, resizing, silent gaps or different clip formats. **Always re-encode** also requests it for an otherwise copyable movie. Quality may change. |
+| Sound with video | Choose one track index for the sequence or mute it. The default first track permits silent gaps. A higher index must be available in every clip. |
+| Audio only | **Save audio only** creates M4A. The selected range needs usable sound throughout. Remove silent clips or export a movie instead. |
+
+Cropping uses the displayed orientation before rotation. Later clips fit the first output canvas. The editor uses the first video track and omits extra tracks, embedded subtitles and separate subtitle files from exports. Metadata can change. Check portrait footage, variable frame rates and every join in the saved movie.
+
+VideoNest verifies a temporary output in the destination folder before saving it under an unused name. Checks cover playability, track counts, timing, available audio and pictures near segment boundaries. They cannot establish visual quality or audible sync.
+
 ## Insta360 ONE R originals
 
 | Input | Result |
@@ -13,7 +103,13 @@ For the most predictable playback, choose **MP4 with H.264 video and AAC audio**
 
 A standalone JPEG or exported MP4 with the same base name stays separate. An incomplete transfer or an ambiguous extra camera file can block group actions. Keep the originals together. The player checks lens timing and matching audio samples. Some pairs with silent audio or unfamiliar track lengths may fail verification.
 
-Motion smoothing is experimental, off by default and limited to the validated 500 Hz sensor profile on firmware `v1.2.64_build1`. It reduces some short movements. It does not provide horizon lock. Stitching is approximate, especially for subjects close to a seam. This release has no general spherical MP4 detection, automatic chapter chaining, standalone LRV support or 360° movie export. Other camera models, capture modes and frame rates remain unverified.
+Motion smoothing is experimental, off by default and limited to the validated 500 Hz sensor profile on firmware `v1.2.64_build1`. It reduces some short movements. It does not provide horizon lock. Stitching is approximate, especially for subjects close to a seam. General spherical MP4 detection, automatic chapter chaining, standalone LRV input and spherical movie output are unsupported. Other camera models, capture modes and frame rates remain unverified.
+
+### 360° Studio
+
+Studio uses the supported original lens pair and the recording soundtrack. Wait for the full-quality view and resolve group warnings before editing. The optional preview cannot replace a missing original. Studio interpolates pan along the shorter arc between points, including across the ±180° seam. It also interpolates tilt and field of view.
+
+The output is a flat **1280 × 720 MOV at 30000/1001 fps**. Studio renders the chosen view and re-encodes H.264 video and AAC audio. The remaining sphere, camera metadata and motion data are omitted. Check the framing, seams, first and last frames and sound. A saved movie cannot be panned like the original pair. Stereoscopic 3D is outside this workflow.
 
 ## Compatibility playback
 

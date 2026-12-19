@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
+import SQLite3
 
 /// A representative is always the first file. Every candidate must match
 /// that file directly, never just a different excerpt in the same group.
@@ -9,7 +10,7 @@ struct DuplicateFingerprintIndex {
     private typealias Frame = DuplicateFingerprint.Frame
 
     private struct Entry {
-        let sample: DuplicateFingerprint
+        let sample: DuplicateFingerprint?
         var files: [DuplicateFile]
         var evidence: [URL: DuplicateEvidence] = [:]
     }
@@ -18,6 +19,23 @@ struct DuplicateFingerprintIndex {
     private var postings: [Int: [Int]] = [:]
     private var completed: [DuplicateGroup] = []
     private var next = 0
+    private var archive: Archive?
+
+    mutating func enableDeepScan() throws {
+        precondition(next == 0)
+        archive = try Archive()
+    }
+
+    private func candidates(_ bands: Set<Int>) throws -> [Int] {
+        if let archive { return try archive.candidates(bands) }
+        var votes: [Int: Int] = [:]
+        for key in bands {
+            guard let hits = postings[key] else { continue }
+            for id in hits { votes[id, default: 0] += 1 }
+        }
+        let ranked = votes.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+        return ranked.prefix(12).map(\.key)
+    }
 
     // A hit in one hash band only nominates candidates for pixel comparison.
     private func keys(_ frames: [Frame]) -> Set<Int> {
@@ -52,15 +70,10 @@ struct DuplicateFingerprintIndex {
             let frames = transform == "Original" ? sample.frames : sample.frames.map { frame in
                 Frame(frame.tick, permutation.map { frame.pixels[$0] })
             }
-            var votes: [Int: Int] = [:]
-            for key in keys(frames) {
-                guard let hits = postings[key] else { continue }
-                for id in hits { votes[id, default: 0] += 1 }
-            }
-            let ranked = votes.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
-            for (id, _) in ranked.prefix(12) {
+            for id in try candidates(keys(frames)) {
                 try Task.checkCancellation()
-                guard let reference = references[id]?.sample,
+                let sampleFromDisk = try archive?.read(id)
+                guard let reference = references[id]?.sample ?? sampleFromDisk,
                       let match = Self.compare(reference, sample, frames: frames, transform: transform) else { continue }
                 if best == nil || match.similarity > best!.match.similarity { best = (id, match) }
             }
@@ -72,18 +85,23 @@ struct DuplicateFingerprintIndex {
         }
 
         // Bound both the lookback and the cost of very common patterns.
-        if let old = references.removeValue(forKey: next - 4096) {
+        if archive == nil, let old = references.removeValue(forKey: next - 4096), let original = old.sample {
             if old.files.count > 1 { completed.append(DuplicateGroup(files: old.files, evidence: old.evidence)) }
-            for key in keys(old.sample.frames) {
+            for key in keys(original.frames) {
                 if postings[key]?.first == next - 4096 { postings[key]?.removeFirst() }
                 if postings[key]?.isEmpty == true { postings[key] = nil }
             }
         }
-        references[next] = Entry(sample: sample, files: [file])
-        for key in keys(sample.frames) {
-            if postings[key]?.count == 48 { postings[key]?.removeFirst() }
-            postings[key, default: []].append(next)
+        let bands = keys(sample.frames)
+        if let archive {
+            try archive.add(sample, id: next, bands: bands)
+        } else {
+            for key in bands {
+                if postings[key]?.count == 48 { postings[key]?.removeFirst() }
+                postings[key, default: []].append(next)
+            }
         }
+        references[next] = Entry(sample: archive == nil ? sample : nil, files: [file])
         next += 1
     }
 
@@ -171,5 +189,98 @@ struct DuplicateFingerprintIndex {
                                      partial: max(a.duration, b.duration) - overlap > 0.25 || abs(offset) > 0.25)
         }
         return best
+    }
+}
+
+extension DuplicateFingerprintIndex {
+    /// An empty SQLite filename creates a private temporary database. It is
+    /// deleted on close, including when a scan throws or is cancelled. Only
+    /// integer IDs, sample pixels and audio fingerprints enter this database.
+    private final class Archive {
+        private let db: OpaquePointer
+        private let encoder = PropertyListEncoder()
+        private let decoder = PropertyListDecoder()
+
+        init() throws {
+            var handle: OpaquePointer?
+            guard sqlite3_open("", &handle) == SQLITE_OK, let handle else {
+                sqlite3_close(handle)
+                throw CocoaError(.fileWriteUnknown)
+            }
+            db = handle
+            encoder.outputFormat = .binary
+            sqlite3_progress_handler(db, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
+            try execute("""
+                PRAGMA cache_size=-4096;
+                PRAGMA journal_mode=OFF;
+                PRAGMA synchronous=OFF;
+                CREATE TABLE samples(id INTEGER PRIMARY KEY, payload BLOB);
+                CREATE TABLE hits(band INTEGER, ref INTEGER, PRIMARY KEY(band,ref)) WITHOUT ROWID;
+                BEGIN;
+                """)
+        }
+
+        deinit { sqlite3_close(db) }
+
+        private func execute(_ sql: String) throws {
+            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+                try Task.checkCancellation()
+                throw CocoaError(sqlite3_errcode(db) == SQLITE_FULL ? .fileWriteOutOfSpace : .fileWriteUnknown)
+            }
+        }
+
+        private func prepare(_ sql: String) throws -> OpaquePointer {
+            var result: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &result, nil) == SQLITE_OK, let result else {
+                try Task.checkCancellation()
+                throw CocoaError(.fileReadUnknown)
+            }
+            return result
+        }
+
+        func add(_ sample: DuplicateFingerprint, id: Int, bands: Set<Int>) throws {
+            let bytes = try encoder.encode(sample)
+            let query = try prepare("INSERT INTO samples VALUES(\(id), ?)")
+            try bytes.withUnsafeBytes { data in
+                defer { sqlite3_finalize(query) }
+                guard sqlite3_bind_blob(query, 1, data.baseAddress, Int32(data.count), nil) == SQLITE_OK,
+                      sqlite3_step(query) == SQLITE_DONE else {
+                    try Task.checkCancellation()
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+            let values = bands.map { "(\($0),\(id))" }.joined(separator: ",")
+            try execute("INSERT INTO hits VALUES " + values)
+        }
+
+        func read(_ id: Int) throws -> DuplicateFingerprint {
+            let query = try prepare("SELECT payload FROM samples WHERE id=\(id)")
+            defer { sqlite3_finalize(query) }
+            guard sqlite3_step(query) == SQLITE_ROW, let bytes = sqlite3_column_blob(query, 0) else {
+                try Task.checkCancellation()
+                throw CocoaError(.fileReadUnknown)
+            }
+            return try decoder.decode(DuplicateFingerprint.self,
+                from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 0))))
+        }
+
+        func candidates(_ bands: Set<Int>) throws -> [Int] {
+            let values = bands.map(String.init).joined(separator: ",")
+            let query = try prepare("""
+                SELECT ref FROM hits WHERE band IN (\(values))
+                GROUP BY ref ORDER BY COUNT(*) DESC, ref LIMIT 24
+                """)
+            defer { sqlite3_finalize(query) }
+            var result = [Int]()
+            while true {
+                switch sqlite3_step(query) {
+                case SQLITE_ROW: result.append(Int(sqlite3_column_int64(query, 0)))
+                case SQLITE_DONE: return result
+                default:
+                    try Task.checkCancellation()
+                    throw CocoaError(.fileReadUnknown)
+                }
+            }
+        }
     }
 }
