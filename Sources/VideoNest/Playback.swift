@@ -263,7 +263,7 @@ final class Playback: ObservableObject {
         do {
             if cameraPlayer == nil {
                 guard let shader = Bundle.main.url(forResource: "Sphere", withExtension: "metal")
-                else { throw PreviewError("Cannot locate the 360° renderer. Reinstall VideoNest System.") }
+                else { throw PreviewError("Cannot locate the 360° renderer. Reinstall VideoNest.") }
                 let renderer = try Renderer(shader: shader, prepareInBackground: true)
                 let views = ViewStore(directory: ReviewStore.storageDirectory, imported: { try ReviewStore.importedView(for: $0) })
                 let player = Player(gpu: renderer, viewStore: views)

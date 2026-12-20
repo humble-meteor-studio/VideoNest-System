@@ -1,4 +1,4 @@
-# VideoNest System and your data
+# VideoNest and your data
 
 VideoNest plays local media without an account. It includes no advertising, analytics, crash uploader, cloud library or automatic update service. It does not send viewing history to Humble Meteor Studio.
 
@@ -69,9 +69,9 @@ Home can show recent project names and the current review. To resume a review af
 
 Project Manager keeps favorite and archived document URLs in local preferences. Removing or clearing a recent item does not clear a favorite, archived entry or named version. Unfavorite and unarchive it separately. The manager lists saved projects when explicitly opened. Hiding Home previews suppresses poster images there as well. Named versions store edits and source paths under the local profile in `NLE Projects/Versions`. They reference media in place and persist separately from recovery drafts. Verify Originals reads media locally.
 
-**8.1.0 Local Test** uses its own VideoNest System 8.1 Development profile in Application Support and Caches. It does not import the 8.0 test queue.
+**8.1.1 Local Test** uses its own VideoNest System 8.1 Development profile in Application Support and Caches. It does not import the 8.0 test queue.
 
-Production 8.1.0 build 60 uses the production paths above. Developers who explicitly build **8.0.0 Local Test** use `~/Library/Application Support/VideoNest System 8.0 Development` and `~/Library/Caches/VideoNest System 8.0 Development/Library`. The preview proxy cache uses the sibling Preview Proxies folder next to Library. Local 8.0 test builds share that separate development profile. The 7.1 profile remains separate.
+Production 8.1.1 build 61 uses the production paths above. Developers who explicitly build **8.0.0 Local Test** use `~/Library/Application Support/VideoNest System 8.0 Development` and `~/Library/Caches/VideoNest System 8.0 Development/Library`. The preview proxy cache uses the sibling Preview Proxies folder next to Library. Local 8.0 test builds share that separate development profile. The 7.1 profile remains separate.
 
 If you turn on **Check earlier VideoNest project indexes**, the app can read earlier local reference indexes and queue journals including the 8.0 and 8.1 test profiles. The check does not migrate those records or move queue jobs. Added project folder paths persist in preferences until removed. VideoNest examines project documents directly inside each selected folder, including Quick Edit, Studio and portable documents. It can read references in the previous Studio revision to protect recoverable files. Missing or unregistered documents outside the checked locations may be missed. Check the profile before clearing anything.
 
@@ -87,4 +87,4 @@ Where available, a volume UUID helps identify the same originals after a disk re
 
 While moving a group, a local recovery journal records source and destination paths. Verify any interrupted move before acknowledging the notice. The app never replays an interrupted move automatically.
 
-When upgrading from 2.2.0 for the first time, VideoNest copies the previous review database into the separate `VideoNest System 3` profile. If you return to 2.2.0 it reads its original database. Production versions 3.0.0 through 3.3.0, 8.0.0 and 8.1.0 share the same review database. New decisions stay in that profile. Production preferences use the existing app identifier. All 3.0 release candidates share their test profile. Quit one before opening the other. The 8.0 and 8.1 Local Test builds use separate preferences. Choosing a source file in a test profile still grants access to the actual file.
+When upgrading from 2.2.0 for the first time, VideoNest copies the previous review database into the separate `VideoNest System 3` profile. If you return to 2.2.0 it reads its original database. Production versions 3.0.0 through 3.3.0, 8.0.0, 8.1.0 and 8.1.1 share the same review database. New decisions stay in that profile. Production preferences use the existing app identifier. All 3.0 release candidates share their test profile. Quit one before opening the other. The 8.0 and 8.1 Local Test builds use separate preferences. Choosing a source file in a test profile still grants access to the actual file.

@@ -12,7 +12,6 @@ export MACOSX_DEPLOYMENT_TARGET=27.0
     print -u2 "VideoNest requires native Apple silicon, macOS 27 or later and the macOS 27 SDK or later."
     exit 1
 }
-version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$project/Info.plist")
 profile=release
 candidate=0
 if [[ "${1:-}" == --candidate ]]; then candidate=1; shift; fi
@@ -21,7 +20,7 @@ if (( !candidate )) && [[ "${1:-}" == --format-preview ]]; then profile=preview;
 suffix=""
 if (( candidate )); then suffix=" Local Test"; fi
 if [[ $profile == preview ]]; then suffix=" preview"; fi
-output="${1:-$project/outputs/VideoNest System $version$suffix.app}"
+output="${1:-$project/outputs/VideoNest$suffix.app}"
 output="${output:a}"
 scratch="${VIDEONEST_BUILD_PATH:-$project/.build}"
 if [[ -e "$output" || -L "$output" ]]; then
@@ -35,7 +34,7 @@ export SWIFTPM_MODULECACHE_OVERRIDE="${SWIFTPM_MODULECACHE_OVERRIDE:-$scratch/ma
 swift build --arch arm64 --manifest-cache local -debug-info-format none --package-path "$project" --scratch-path "$scratch" -c release
 bin=$(swift build --arch arm64 --manifest-cache local --package-path "$project" --scratch-path "$scratch" -c release --show-bin-path)
 
-staging=$(mktemp -d "${TMPDIR:-/tmp}/videonest-system.XXXXXX")
+staging=$(mktemp -d "${TMPDIR:-/tmp}/videonest.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 app="$staging/VideoNest.app"
 contents="$app/Contents"

@@ -1,4 +1,4 @@
-# Editing in VideoNest System 8.1
+# Editing in VideoNest 8.1
 
 Start with [the creative editing walkthrough](STUDIO-8.1.md).
 

@@ -1,4 +1,4 @@
-# Creative editing in VideoNest System 8.1
+# Creative editing in VideoNest 8.1
 
 Keep your earlier project, original media and export queue separate. In a previous local test version, finish active exports before switching to the production app. Use **Save As** before experimenting.
 

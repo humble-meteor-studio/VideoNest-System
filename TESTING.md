@@ -1,6 +1,10 @@
-# VideoNest System 8.1 testing
+# VideoNest 8.1 testing
 
-**Production · 8.1.0 build 60 · Apple silicon · macOS 27 or later**
+**Production · 8.1.1 build 61 · Apple silicon · macOS 27 or later**
+
+## Build 61 checks
+
+Audit the production bundle with `zsh Tests/Audit.sh outputs/VideoNest.app`. Compare its Info.plist with build 60. Only CFBundleName, CFBundleDisplayName, CFBundleShortVersionString and CFBundleVersion may differ. Check the Finder name, menu, About, Settings and offline help. Use a disposable profile for upgrade tests. Create synthetic Studio and Quick Edit projects, review decisions and preferences in build 60. Read them in 61, verify original files are unchanged, save a new copy, then reopen in 60. Keep the two versions closed between launches.
 
 ## Build 60 checks
 
@@ -119,7 +123,7 @@ Use disposable material and an isolated profile. Start with the [local build and
 ./Tests/NLEExportQueue.sh "$FFMPEG"
 ```
 
-For the isolated public upgrade check, use a separate, trusted source copy of [3.3.0 build 31](https://github.com/humble-meteor-studio/VideoNest-System/tree/videonest-system-v3.3.0). Run the following in the extracted 8.0 source directory.
+For the isolated public upgrade check, use a separate, trusted source copy of [3.3.0 build 31](https://github.com/humble-meteor-studio/VideoNest-macOS/tree/videonest-system-v3.3.0). Run the following in the extracted 8.1.1 source directory.
 
 ```sh
 ./Tests/ProductionUpgrade.sh --profiles /path/to/VideoNest-System-3.3.0

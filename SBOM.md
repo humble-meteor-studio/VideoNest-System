@@ -1,12 +1,12 @@
 # Software bill of materials
 
-**VideoNest System 8.1.0 · Build 60 · Production profile**
+**VideoNest 8.1.1 · Build 61 · Production profile**
 
 This source inventory describes the inputs selected by `./build.sh`. Verify an actual application separately with [the audit procedure](README.md#build-and-test).
 
 | Component | Origin and version | Use | License or terms |
 | --- | --- | --- | --- |
-| VideoNest, Nest360, Sphere shader, AVIDecoder wrapper | This source tree, 8.1.0 | Main executable, 360° support, separate helper | [GPL-3.0-or-later](LICENSE) |
+| VideoNest, Nest360, Sphere shader, AVIDecoder wrapper | This source tree, 8.1.1 | Main executable, 360° support, separate helper | [GPL-3.0-or-later](LICENSE) |
 | Offline guide | [Manual](Manual) | Local HTML, styles, scripts and synthetic test images from the studio | [GPL-3.0-or-later](LICENSE) |
 | App icon | [Brand](Brand) | Copied by the build script | Studio asset. Confirm redistribution rights with the package review. |
 | FFmpeg | 8.0.4, local helper build `8.0.4-videonest-local` | Static subsets of libavformat, libavcodec, libswresample and libavutil in AVIDecoder | [LGPL-2.1-or-later](Decoder/FFmpeg-LGPL-2.1.txt) and [notices](THIRD_PARTY_NOTICES.md) |

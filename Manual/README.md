@@ -12,7 +12,7 @@ Open [index.html](index.html) directly in a browser. Share that one file. It inc
 
 ## Coverage and images
 
-Instructions follow VideoNest System 8.1.0 build 60. The starting points are the app menus, Home tasks, Studio project and sequence menus, workspace strip and Settings. Check new commands against these areas before publishing. The guide has been checked in a browser. Full end-to-end testing in the installed app is still pending.
+Instructions follow VideoNest 8.1.1 build 61. The starting points are the app menus, Home tasks, Studio project and sequence menus, workspace strip and Settings. Check new commands against these areas before publishing. The guide has been checked in a browser. Full end-to-end testing in the installed app is still pending.
 
 - Build 59 Studio workspaces and Guided Edit come from local test captures. SetupLayout, Review80 and Projects80 images come from the build 59 regression run. Watch.png is the Home-watch capture.
 - Additional build 59 panels were rendered from the testable PlayerCore module in an isolated profile using synthetic footage. The camera controls are shown in a separate test panel. Some controls are disabled when a camera, source or input is absent.

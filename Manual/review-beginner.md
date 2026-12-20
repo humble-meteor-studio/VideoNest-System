@@ -1,6 +1,6 @@
 # Beginner review
 
-I walked through the English manual against the VideoNest System 8.1 source. This was a desk review. No first-time user has tested the steps in the running app yet.
+I walked through the English manual against the VideoNest 8.1 source. This was a desk review. No first-time user has tested the steps in the running app yet.
 
 | Where a beginner could get stuck | Change |
 | --- | --- |

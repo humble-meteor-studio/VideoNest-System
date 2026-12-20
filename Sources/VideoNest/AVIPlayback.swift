@@ -11,7 +11,7 @@ final class DecoderPlayback: MovieBytes {
         case missing, unsupported, limit, io
         var errorDescription: String? {
             switch self {
-            case .missing: "The built-in decoder is missing. Reinstall VideoNest System."
+            case .missing: "The built-in decoder is missing. Reinstall VideoNest."
             case .unsupported: "The built-in decoder does not support this combination of tracks or timing. Try a constant-frame-rate copy with stereo audio."
             case .limit: "This file exceeds the built-in decoder’s size, duration or resolution limits."
             case .io: "VideoNest could not decode this file. Check that the file is complete."

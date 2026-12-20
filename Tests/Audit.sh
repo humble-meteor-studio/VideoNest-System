@@ -27,7 +27,7 @@ guideFiles=()
 for topic in "$topics[@]"; do guideFiles+=("../Contents/Resources/UserGuide/$topic.html"); done
 expected=$(printf '%s\n' ../Contents/{Info.plist,MacOS/VideoNest,Helpers/AVIDecoder,Resources/Licenses/FFmpeg-LGPL-2.1.txt,Resources/AppIcon.icns,Resources/Sphere.metal,Resources/Licenses/VideoNest-GPL.txt,Resources/Licenses/Notices.md,_CodeSignature/CodeResources} "$guideFiles[@]" | LC_ALL=C sort)
 [[ "$actual" == "$expected" ]] || { print -u2 "Unexpected inventory $actual"; exit 1; }
-[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 60 ]] || { print -u2 "Expected build 60"; exit 1; }
+[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 61 ]] || { print -u2 "Expected build 61"; exit 1; }
 identity=app.humblemeteor.videonest.system
 if (( candidate )); then
     identity=app.humblemeteor.videonest.system.dev81
@@ -49,8 +49,9 @@ fi
 cmp Resources/AppIcon.icns "$root/Brand/AppIcon.icns"
 cmp Resources/Licenses/VideoNest-GPL.txt "$root/LICENSE"
 [[ "$(plutil -extract CFBundleIdentifier raw Info.plist)" == "$identity" ]]
-[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 8.1.0 ]]
-[[ "$(plutil -extract CFBundleDisplayName raw Info.plist)" == "VideoNest System" ]]
+[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 8.1.1 ]]
+[[ "$(plutil -extract CFBundleDisplayName raw Info.plist)" == "VideoNest" ]]
+[[ "$(plutil -extract CFBundleName raw Info.plist)" == "VideoNest" ]]
 cmp Resources/Licenses/Notices.md "$root/THIRD_PARTY_NOTICES.md"
 cmp Resources/Sphere.metal "$root/Sources/Nest360/Sphere.metal"
 if (( !candidate )); then

@@ -1,4 +1,4 @@
-# Speed & Ramping · VideoNest System 8.0.0 build 58
+# Speed & Ramping · VideoNest 8.0.0 build 58
 
 ## Edit a clip
 

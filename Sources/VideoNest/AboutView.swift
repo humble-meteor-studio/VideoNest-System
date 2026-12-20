@@ -9,7 +9,7 @@ final class VideoNestAboutWindow: NSWindowController {
     init() {
         let content = NSHostingController(rootView: VideoNestAboutView())
         let window = NSWindow(contentViewController: content)
-        window.title = "About VideoNest System"
+        window.title = "About VideoNest"
         window.styleMask = [.titled, .closable]
         window.tabbingMode = .disallowed
         window.isRestorable = false
@@ -43,7 +43,7 @@ struct VideoNestAboutView: View {
                     .resizable()
                     .frame(width: 96, height: 96)
                     .accessibilityHidden(true)
-                Text("VideoNest System").foregroundStyle(EditSurfaceStyle.text)
+                Text("VideoNest").foregroundStyle(EditSurfaceStyle.text)
                     .font(.system(size: 30, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Text("Video playback, 360° viewing & Quick Review").font(.callout)
@@ -60,7 +60,7 @@ struct VideoNestAboutView: View {
                 Text("Open Source Software")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                Text("You may share and modify VideoNest System under GNU GPL version 3 or later. No warranty.")
+                Text("You may share and modify VideoNest under GNU GPL version 3 or later. No warranty.")
                     .foregroundStyle(.secondary)
                 Button("Read the VideoNest License") {
                     if let licenses {

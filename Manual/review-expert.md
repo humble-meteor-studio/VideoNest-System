@@ -8,6 +8,6 @@
 
 ## Verification and remaining user test
 
-Checked the two articles against VideoNest System 8.1.0 source, including EditMedia, StudioCopies, NLEImport, NLEModel, SequenceDeliveryPlan, SequenceDelivery and NLEWriter. Checked fragment structure and local article destinations. This was a source review.
+Checked the two articles against VideoNest 8.1.0 source, including EditMedia, StudioCopies, NLEImport, NLEModel, SequenceDeliveryPlan, SequenceDelivery and NLEWriter. Checked fragment structure and local article destinations. This was a source review.
 
 Ask an experienced editor to use only the offline manual to export a 10-bit SDR master and an MP4 review copy. Then try a simple H.264 MOV trim with aligned PCM, change the mix and add a title. Have the editor predict which copy options remain available after each change. Inspect the files for codec, depth, timing, audio and title placement on the receiving system.

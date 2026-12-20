@@ -1,4 +1,4 @@
-# VideoNest System notices
+# VideoNest notices
 
 Copyright © 2026 Humble Meteor Studio. The player and compatibility helper source are licensed under GPL-3.0-or-later. They come without warranty to the extent permitted by law. See VideoNest-GPL.txt in Contents/Resources/Licenses.
 
@@ -14,4 +14,4 @@ VideoNest uses macOS frameworks and system libraries including AVFoundation, AVK
 
 ## 360° playback
 
-The ONE R reader, projection code and Metal shader are part of VideoNest System. The app uses Apple system frameworks for this playback path and distributes no camera vendor SDK. Insta360 and ONE R identify the tested camera. This project is independent of the camera manufacturer.
+The ONE R reader, projection code and Metal shader are part of VideoNest. The app uses Apple system frameworks for this playback path and distributes no camera vendor SDK. Insta360 and ONE R identify the tested camera. This project is independent of the camera manufacturer.

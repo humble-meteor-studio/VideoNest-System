@@ -1,8 +1,8 @@
-# VideoNest System media support
+# VideoNest media support
 
 For the most predictable playback, choose **MP4 with H.264 video and AAC audio**. VideoNest plays local files on Apple silicon with macOS 27 or later. It uses macOS playback first and includes a limited compatibility decoder. A file extension identifies a container, and the tracks inside determine whether it plays.
 
-This guide covers 8.1.0 build 60 and earlier samples. The playback tables include results from earlier versions. A file can play through a compatibility path even when macOS cannot generate previews or edit its original tracks.
+This guide covers 8.1.1 build 61 and earlier samples. The playback tables include results from earlier versions. A file can play through a compatibility path even when macOS cannot generate previews or edit its original tracks.
 
 ## Studio compatibility copies
 
@@ -203,7 +203,7 @@ Choose among available audio tracks and compatible embedded text subtitles. For 
 
 ## Unsupported formats and features
 
-VideoNest System does not offer general support for WMV3, VC-1, WMA Pro, WMA Lossless, RealMedia, FLV, Theora, MXF, raw DV or raw MPEG-2 video. DTS and Dolby TrueHD audio are unsupported. Some MKV, WebM, ASF and WMV files offer **Review Without Audio** when the video is compatible but the soundtrack cannot play. This choice applies only to the current file and never removes audio from the original. The player does not provide Dolby Atmos rendering or HDMI bitstream passthrough.
+VideoNest does not offer general support for WMV3, VC-1, WMA Pro, WMA Lossless, RealMedia, FLV, Theora, MXF, raw DV or raw MPEG-2 video. DTS and Dolby TrueHD audio are unsupported. Some MKV, WebM, ASF and WMV files offer **Review Without Audio** when the video is compatible but the soundtrack cannot play. This choice applies only to the current file and never removes audio from the original. The player does not provide Dolby Atmos rendering or HDMI bitstream passthrough.
 
 ## Test scope
 

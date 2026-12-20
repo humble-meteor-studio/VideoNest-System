@@ -1,4 +1,4 @@
-# Projects and delivery in VideoNest System 8.0.0
+# Projects and delivery in VideoNest 8.0.0
 
 ## Before you reorganize your media
 

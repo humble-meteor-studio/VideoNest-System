@@ -76,7 +76,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "VideoNest System"
+        window.title = "VideoNest"
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.collectionBehavior = .fullScreenPrimary
@@ -204,7 +204,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                 if presented && !self.playback.isPaused { self.playback.togglePlaying() }
                 self.stopFrameRepeat()
                 self.restoreCursor()
-                self.window.title = presented ? "VideoNest System" : self.playback.activeFile?.lastPathComponent ?? "VideoNest System"
+                self.window.title = presented ? "VideoNest" : self.playback.activeFile?.lastPathComponent ?? "VideoNest"
                 if presented {
                     self.window.makeFirstResponder(nil)
                     if self.playback.reviewing { self.home.section = .review }
@@ -217,7 +217,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             self?.stopFrameRepeat()
             self?.cameraMenuItem?.isHidden = file.map(MediaQueue.isCamera) != true
             if file != nil { self?.fullScreenFooter.show() }
-            self?.window.title = self?.playback.homePresented == true ? "VideoNest System" : file?.lastPathComponent ?? "VideoNest System"
+            self?.window.title = self?.playback.homePresented == true ? "VideoNest" : file?.lastPathComponent ?? "VideoNest"
             self?.playerView.magnification = 1
             self?.playerView.resetOrientation()
         }
@@ -433,7 +433,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                 let alert = NSAlert()
                 alert.messageText = "Some review changes could not be saved"
                 alert.informativeText = error
-                alert.addButton(withTitle: "Quit VideoNest System")
+                alert.addButton(withTitle: "Quit VideoNest")
                 alert.runModal()
             }
             sender.reply(toApplicationShouldTerminate: true)
@@ -698,7 +698,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             if save { camera.exportPNG(.capture) } else { camera.copyFrame() }
             return
         }
-        let filename = playback.queue?.current.deletingPathExtension().lastPathComponent ?? "VideoNest System"
+        let filename = playback.queue?.current.deletingPathExtension().lastPathComponent ?? "VideoNest"
         let orientation = playerView.pictureOrientation
         frameExportTask = Task { [weak self] in
             guard let self else { return }
@@ -1034,18 +1034,18 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     private func installMenu() {
         let main = NSMenu()
-        let app = addMenu("VideoNest System", to: main)
-        addItem("About VideoNest System", #selector(showAbout), "", to: app)
+        let app = addMenu("VideoNest", to: main)
+        addItem("About VideoNest", #selector(showAbout), "", to: app)
         app.addItem(.separator())
         addItem("Settings…", #selector(showSettings), ",", to: app)
         app.addItem(.separator())
-        app.addItem(withTitle: "Hide VideoNest System", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Hide VideoNest", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)),
                                      keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         app.addItem(.separator())
-        app.addItem(withTitle: "Quit VideoNest System", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Quit VideoNest", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = addMenu("File", to: main)
         addItem("Home", #selector(toggleHome), "h", modifiers: [.command, .shift], to: file)
@@ -1248,7 +1248,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     private func makeSettingsWindow() -> NSWindowController {
         let window = NSWindow(contentViewController: NSHostingController(rootView: PlayerSettings(playback: playback)))
-        window.title = "VideoNest System Settings"
+        window.title = "VideoNest Settings"
         window.styleMask = [.titled, .closable]
         window.tabbingMode = .disallowed
         window.isRestorable = false

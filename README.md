@@ -1,6 +1,8 @@
-# VideoNest System
+# VideoNest
 
-**8.1.0 · Build 60** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
+**8.1.1 · Build 61** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
+
+VideoNest System is now **VideoNest**. The app is named `VideoNest.app`. Version 8.1.1 keeps the same project formats, settings, review history and export queue as the production 8.1.0 release. No conversion or profile migration is needed. See the [upgrade instructions](INSTALLATION.md#upgrading-from-an-earlier-version) if you have an earlier copy.
 
 Find a recording in a local archive, inspect scenes, save a selected sequence and review flagged files before moving them. The player, Visual Review, editor and 360° Studio share one window. Processing stays on your Mac.
 
@@ -28,7 +30,7 @@ In **Settings → Studio → Protect Original Media**, enable **Check earlier Vi
 
 ## Graphite Home
 
-Use ↑ and ↓ to choose a task and Return to start it. The four controls at the bottom stay in place. **New Project…** (⌘N) opens [project setup](EDIT-GUIDE.md#start-in-studio). Start empty or add media, choose a timeline format and create a project in Studio. **Open Project…** (⇧⌘O) opens an existing edit. Drop a single `.vnedit` separately from media. In Finder, use **Open With → VideoNest System** for supported movies, audio and .vnedit projects.
+Use ↑ and ↓ to choose a task and Return to start it. The four controls at the bottom stay in place. **New Project…** (⌘N) opens [project setup](EDIT-GUIDE.md#start-in-studio). Start empty or add media, choose a timeline format and create a project in Studio. **Open Project…** (⇧⌘O) opens an existing edit. Drop a single `.vnedit` separately from media. In Finder, use **Open With → VideoNest** for supported movies, audio and .vnedit projects.
 
 | Task | Start here | What happens next |
 | --- | --- | --- |
@@ -325,10 +327,10 @@ Use an Apple silicon Mac with macOS 27 or newer, Swift 6 and the macOS 27 SDK or
 ```sh
 ./Tests/run.sh
 ./build.sh
-./Tests/Audit.sh "outputs/VideoNest System 8.1.0.app"
+./Tests/Audit.sh "outputs/VideoNest.app"
 ```
 
-This builds the production profile, which uses the existing review data. To isolate a local test build, run `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest System 8.1.0 Local Test.app"` instead. This uses a separate test profile and omits document handlers. Its [decoder inventory](Decoder/release.txt) is checked during the build and audit. The optional developer profile has a separate inventory. Its results do not describe the release download.
+This builds the production profile, which uses the existing review data. To isolate a local test build, run `./build.sh --candidate` and `./Tests/Audit.sh --candidate "outputs/VideoNest Local Test.app"` instead. This uses a separate test profile and omits document handlers. Its [decoder inventory](Decoder/release.txt) is checked during the build and audit. The optional developer profile has a separate inventory. Its results do not describe the release download.
 
 The build compiles a limited FFmpeg helper from the included source archive without downloads. Swift Package Manager compiles the executable, then the script adds the icon, notices and license and applies a local signature. It stops if the destination exists. To use a different destination, pass an unused path ending in .app to build.sh and audit that same path. The Swift source for the icon is included in Brand.
 

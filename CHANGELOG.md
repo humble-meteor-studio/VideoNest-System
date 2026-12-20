@@ -1,4 +1,8 @@
-# VideoNest System changes
+# VideoNest changes
+
+## 8.1.1 · Build 61
+
+VideoNest System is now **VideoNest**. The app is named `VideoNest.app`. Version 8.1.1 keeps the same project formats, settings, review history and export queue as the production 8.1.0 release. No conversion or profile migration is needed.
 
 ## 8.1.0 · Build 60
 

@@ -1,8 +1,10 @@
-# VideoNest System 8.1.0 · Build 60
+# VideoNest 8.1.1 · Build 61
+
+VideoNest System is now **VideoNest**. The app is named `VideoNest.app`. Version 8.1.1 keeps the same project formats, settings, review history and export queue as the production 8.1.0 release. No conversion or profile migration is needed. Quit the old app and open VideoNest from Applications. Verify the build in **VideoNest → About VideoNest**. The older app has a different filename and can remain installed. Use one version at a time.
 
 VideoNest brings folder playback, review and multitrack editing together on Apple silicon Macs running macOS 27 or later. No account, external player or codec pack is required.
 
-## Changes in build 60
+## Included from build 60
 
 - Open the offline guide from Help. Choose the current workspace or browse the full guide.
 - Read big-endian AIFF samples correctly for mixing, caption drafts, waveform previews, scene analysis and audio comparison.
