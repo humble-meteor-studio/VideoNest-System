@@ -1,6 +1,6 @@
 # Software bill of materials
 
-**VideoNest 10.2.0 · Build 84 · Production profile**
+**VideoNest 10.2.0 · Build 86 · Production profile**
 
 This source inventory describes the inputs selected by `./build.sh`. Verify an actual application separately with [the audit procedure](README.md#build-and-test).
 
@@ -10,7 +10,7 @@ This source inventory describes the inputs selected by `./build.sh`. Verify an a
 | Offline guide | [Manual](Manual) | Local HTML with embedded styles, scripts and screenshots from isolated app views and test media | [GPL-3.0-or-later](LICENSE) |
 | App icon | [AppIcon.icns](Brand/AppIcon.icns) and [drawing source](Brand/GenerateIcon.swift) | Bundled icon | Studio artwork. Generator under GPL-3.0-or-later. |
 | About window | [cinema-skargard.jpg](Brand/cinema-skargard.jpg) | Local copy of the generated archipelago illustration from the approved Cinema design | Project artwork |
-| Home examples | [Brand/Home](Brand/Home) | 13 JPEGs from the five start screen designs. Watch, cabin, three road images, seven surf images and Studio. | Project artwork |
+| Home examples | [Brand/Home](Brand/Home) | 14 JPEGs from the five start screen designs. Watch, cabin, three road images, seven surf images, Studio and the generated lighthouse scene. | Project artwork |
 | FFmpeg | 8.0.4, local helper build `8.0.4-videonest-local` | Static subsets of libavformat, libavcodec, libswresample and libavutil in AVIDecoder | [LGPL-2.1-or-later](Decoder/FFmpeg-LGPL-2.1.txt) and [notices](THIRD_PARTY_NOTICES.md) |
 | Apple frameworks, system libraries and runtime | Provided by the target Mac | Includes SwiftUI, AppKit, AVFoundation, AVKit, Core Media, Core Video, Core Image, Core Text, Image I/O, VideoToolbox, Speech, Vision, AudioToolbox, Core Audio, Metal, Accelerate, CryptoKit, SQLite and Swift runtime services | Platform terms. No separate installer in this project. |
 

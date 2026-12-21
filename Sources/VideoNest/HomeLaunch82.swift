@@ -41,7 +41,7 @@ struct StudioDemo82: View {
     let motionAllowed: Bool
     let perform: (HomeAction) -> Void
 
-    private static let shots = ["studio", "road2", "watch", "studio"]
+    static let shots = ["studio", "road2", "watch", "lighthouse"]
     private static let frames = 144
     @State private var frame = 0
     @State private var playing = true

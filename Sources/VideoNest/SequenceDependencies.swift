@@ -141,7 +141,7 @@ final class SequenceDependencies: Sendable {
         // known profiles, never discover arbitrary directories by prefix.
         let studio = "VideoNest 9.0 Development"
         let current = directory.lastPathComponent
-        let ten = ["VideoNest 10.0 Development 77", "VideoNest 10.1 Development 78", "VideoNest 10.2 Development 79", "VideoNest 10.2 Development 80", "VideoNest 10.2 Development 81", "VideoNest 10.2 Development 82", "VideoNest 10.2 Development 83", "VideoNest 10.2 Development 84"]
+        let ten = ["VideoNest 10.0 Development 77", "VideoNest 10.1 Development 78", "VideoNest 10.2 Development 79", "VideoNest 10.2 Development 80", "VideoNest 10.2 Development 81", "VideoNest 10.2 Development 82", "VideoNest 10.2 Development 83", "VideoNest 10.2 Development 84", "VideoNest 10.2 Development 85", "VideoNest 10.2 Development 86"]
         var priorTests = [String]()
         if current == "VideoNest System 3" || ten.contains(current) {
             priorTests = [studio] + (64...76).map { studio + " " + String($0) }
@@ -174,7 +174,7 @@ final class SequenceDependencies: Sendable {
     // Only check for the existence of an index or queue. Do not enumerate
     // documents, read media or start a queue while opening the player.
     var needsProtectionChoice: Bool {
-        guard preferences, ["VideoNest System 3", "VideoNest 10.1 Development 78", "VideoNest 10.2 Development 79", "VideoNest 10.2 Development 80", "VideoNest 10.2 Development 81", "VideoNest 10.2 Development 82", "VideoNest 10.2 Development 83", "VideoNest 10.2 Development 84"].contains(directory.lastPathComponent),
+        guard preferences, ["VideoNest System 3", "VideoNest 10.1 Development 78", "VideoNest 10.2 Development 79", "VideoNest 10.2 Development 80", "VideoNest 10.2 Development 81", "VideoNest 10.2 Development 82", "VideoNest 10.2 Development 83", "VideoNest 10.2 Development 84", "VideoNest 10.2 Development 85", "VideoNest 10.2 Development 86"].contains(directory.lastPathComponent),
               UserDefaults.standard.object(forKey: Self.legacyKey) == nil else { return false }
         return earlierProfiles().contains { profile in
             guard (try? localProfile(profile)) == true else { return false }

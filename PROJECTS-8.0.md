@@ -1,4 +1,4 @@
-# Projects and delivery in VideoNest 10.2.0 · Build 84
+# Projects and delivery in VideoNest 10.2.0 · Build 86
 
 ## Before you reorganize your media
 
@@ -39,4 +39,4 @@ Before upgrading, finish queued work, quit every version, and back up the comple
 
 Use **Export**, **Project → Export**, ⌘E, ⇧⌘E or **Deliver → Review Export** to review the same plan. Select the destination, confirm the range and check unapplied audio changes before **Add to Queue**. Each job keeps a snapshot of the project. Later changes require a new job. Preview proxies assist editing. Export checks the original clips. For offline projects, choose a verified range that has all its sources, including transitions and referenced tracks.
 
-Build 84 reads queue journal versions 1 through 7. The required version depends on saved jobs and delivery records. Keep test profiles separate. See [Testing](TESTING.md), [Speed & Ramping](SPEED-RAMPING.md) and [Privacy](PRIVACY.md).
+Build 86 reads queue journal versions 1 through 7. The required version depends on saved jobs and delivery records. Keep test profiles separate. See [Testing](TESTING.md), [Speed & Ramping](SPEED-RAMPING.md) and [Privacy](PRIVACY.md).

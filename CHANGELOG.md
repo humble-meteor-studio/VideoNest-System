@@ -1,5 +1,13 @@
 # VideoNest changes
 
+## 10.2.0 · Build 86
+
+- About VideoNest now describes playback, media management and multitrack editing.
+
+## 10.2.0 · Build 85
+
+- The Studio sample opens on the cabin and ends at a lighthouse under the northern lights. The title appears only in the opening. The timeline shows four different scenes with Effects on or off.
+
 ## 10.2.0 · Build 84
 
 - Use the production identity and profile. Declare VOB and DIVX as additional Finder alternatives. Playback depends on the tracks.

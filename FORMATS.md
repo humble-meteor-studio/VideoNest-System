@@ -2,7 +2,7 @@
 
 For the most predictable playback, choose **MP4 with H.264 video and AAC audio**. VideoNest plays local files on Apple silicon with macOS 27 or later. It uses macOS playback first and includes a limited compatibility decoder. A file extension identifies a container, and the tracks inside determine whether it plays.
 
-This guide covers VideoNest 10.2.0 build 84. The playback tables include results from earlier versions. A file can play through a compatibility path even when macOS cannot generate previews or edit its original tracks.
+This guide covers VideoNest 10.2.0 build 86. The playback tables include results from earlier versions. A file can play through a compatibility path even when macOS cannot generate previews or edit its original tracks.
 
 **Finder file types.** The production app offers alternate handlers for 20 video extensions, including VOB and DIVX, plus eight audio extensions and VNEDIT projects. Choosing VideoNest under **Settings → Playback → Default video player** affects the selected macOS file type. A file association promises neither decoding nor editing. Test the actual picture, sound, seeking and intended output.
 

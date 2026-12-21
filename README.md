@@ -1,10 +1,12 @@
-# VideoNest 10.2.0 · Build 84
+# VideoNest 10.2.0 · Build 86
+
+**Video playback, media management & multitrack editing**
+
+Play videos and 360° footage, find duplicates and rate your takes. Trim a single clip in Quick Edit or bring your favorite takes into Studio to edit video, mix audio and add titles and captions on a multitrack timeline. Export a finished movie or share a cut for review.
 
 Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE) · [Release notes](RELEASE-NOTES.md) · [User guide](Manual/index.html)
 
 **Before upgrading from build 61**, finish exports and back up your complete production profile, preferences, projects and media. New delivery receipts and projects can require a newer reader. Follow the [upgrade and rollback instructions](INSTALLATION.md#upgrading-from-an-earlier-version). This candidate uses the production identity and a local ad hoc signature without Apple notarization.
-
-Find a recording in a local archive, inspect scenes, save a selected sequence and review flagged files before moving them. The player, Visual Review, editor and 360° Studio share one window. Processing stays on your Mac.
 
 See the [shared design guidelines](DESIGN.md) and [Amber Gold checks](TESTING.md#amber-gold).
 

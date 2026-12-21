@@ -1,6 +1,6 @@
 # VideoNest and your data
 
-**VideoNest 10.2.0 · Build 84 · Production profile**
+**VideoNest 10.2.0 · Build 86 · Production profile**
 
 VideoNest plays local media without an account. It includes no advertising, analytics, crash uploader, cloud library or automatic update service. It does not send viewing history to Humble Meteor Studio.
 
@@ -75,9 +75,9 @@ Home can show recent project names and the current review. To resume a review af
 
 Project Manager keeps favorite and archived document URLs in local preferences. Removing or clearing a recent item does not clear a favorite, archived entry or named version. Unfavorite and unarchive it separately. The manager lists saved projects when explicitly opened. Hiding Home previews suppresses poster images there as well. Named versions store edits and source paths under the local profile in `NLE Projects/Versions`. They reference media in place and persist separately from recovery drafts. Verify Originals reads media locally.
 
-Production 10.2.0 build 84 uses the existing `VideoNest System 3` profile and preferences. Back up the entire profile, preferences, media and projects before switching versions. Build 61 cannot read a queue journal updated with a new delivery receipt. Follow the [rollback instructions](INSTALLATION.md) before returning to an older version. Finish pending exports in the app that queued them. Quit all versions before switching. Keep the existing folder name. The preview proxy cache uses the sibling Preview Proxies folder next to Library.
+Production 10.2.0 build 86 uses the existing `VideoNest System 3` profile and preferences. Back up the entire profile, preferences, media and projects before switching versions. Build 61 cannot read a queue journal updated with a new delivery receipt. Follow the [rollback instructions](INSTALLATION.md) before returning to an older version. Finish pending exports in the app that queued them. Quit all versions before switching. Keep the existing folder name. The preview proxy cache uses the sibling Preview Proxies folder next to Library.
 
-The optional **Local Test** build uses `VideoNest 10.2 Development 84` under Application Support and Caches, with separate preferences. It does not import the export queue or review database from build 83. Opening a file from a test profile still grants access to that file.
+The optional **Local Test** build uses `VideoNest 10.2 Development 86` under Application Support and Caches, with separate preferences. It does not import the export queue or review database from build 83. Opening a file from a test profile still grants access to that file.
 
 On startup the app can check whether earlier reference folders or queue journals exist so it can offer protection for originals. If you turn on **Settings → Media Protection → Protect media used in older projects**, the app can read reference indexes and queue journals from known earlier profiles, including 8.0, 8.1, 9.0 and 10.x test profiles. The check does not migrate those records or move queue jobs. Added project folder paths persist in preferences until removed. VideoNest examines project documents directly inside each selected folder, including Quick Edit, Studio and portable documents. It can read references in the previous Studio revision to protect recoverable files. Missing or unregistered documents outside the checked locations may be missed. Check the profile before clearing anything.
 

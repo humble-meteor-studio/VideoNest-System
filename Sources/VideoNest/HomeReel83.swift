@@ -33,16 +33,16 @@ struct StudioReel83: View {
             if !effects {
                 photo(min(frame / 36, shots.count - 1))
             } else if frame < 36 {
-                night
+                opening
                 if frame > 28 { road.opacity(ease(28, 36)) }
             } else if frame < 84 {
                 road
                 if frame > 60 { sunset.opacity(ease(60, 84)) }
             } else if frame < 116 {
                 sunset
-                if frame > 100 { night.opacity(ease(100, 116)) }
+                if frame > 100 { finale.opacity(ease(100, 116)) }
             } else {
-                night
+                finale
             }
         }
         .clipped()
@@ -89,22 +89,13 @@ struct StudioReel83: View {
         }
     }
 
-    private var night: some View {
-        let intro = frame < 36
-        let strength = intro ? 0.59 * (1 - ease(12, 34)) : ease(104, 135)
-        let reveal = intro ? 0.55 + 0.45 * ease(0, 14) : ease(112, 132)
+    private var opening: some View {
+        let reveal = 0.55 + 0.45 * ease(0, 14)
         return photo(0).saturation(1.18).contrast(1.06)
             .overlay(alignment: .top) {
                 GeometryReader { geo in
                     let size = geo.size
                     let font = min(44, size.width * 0.049, size.height * 0.115)
-                    Aurora83(phase: Double(frame) / 24)
-                        .frame(height: size.height * 0.44)
-                        .mask(LinearGradient(stops: [
-                            .init(color: .white, location: 0.54),
-                            .init(color: .clear, location: 0.79)
-                        ], startPoint: .leading, endPoint: .trailing))
-                        .opacity(strength)
                     if size.height > 154 {
                         VStack(spacing: font * 0.25) {
                             Text("NORDIC COAST")
@@ -113,7 +104,6 @@ struct StudioReel83: View {
                                 .lineLimit(1)
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.85), radius: 4, y: 1)
-                                .mask { Rectangle().scaleEffect(x: intro ? 1 : reveal, y: 1) }
                             HStack(spacing: 9) {
                                 Rectangle().frame(width: font * 2.4 * reveal, height: 1)
                                 Rectangle().frame(width: 5, height: 5).rotationEffect(.degrees(45))
@@ -122,8 +112,24 @@ struct StudioReel83: View {
                         }
                         .frame(width: size.width)
                         .offset(y: size.height * 0.13 + (1 - reveal) * 8)
-                        .opacity(reveal * (intro ? 1 - ease(20, 32) : 1))
+                        .opacity(reveal * (1 - ease(20, 32)))
                     }
+                }
+            }
+            .compositingGroup()
+    }
+
+    private var finale: some View {
+        photo(3)
+            .overlay(alignment: .top) {
+                GeometryReader { geo in
+                    Aurora83(phase: Double(frame) / 24)
+                        .frame(height: geo.size.height * 0.55)
+                        .mask(LinearGradient(stops: [
+                            .init(color: .white, location: 0.48),
+                            .init(color: .clear, location: 0.70)
+                        ], startPoint: .leading, endPoint: .trailing))
+                        .opacity(ease(105, 130))
                 }
             }
             .compositingGroup()

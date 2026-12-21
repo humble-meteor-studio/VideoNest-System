@@ -1,4 +1,4 @@
-# VideoNest 10.2.0 · Build 84 · Notices
+# VideoNest 10.2.0 · Build 86 · Notices
 
 Copyright © 2026 Humble Meteor Studio. The VideoNest application and compatibility helper source are licensed under GPL-3.0-or-later. They come without warranty to the extent permitted by law. See VideoNest-GPL.txt in Contents/Resources/Licenses.
 

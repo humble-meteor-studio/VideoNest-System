@@ -73,7 +73,9 @@ for group, topics in groups.items():
             width, height = dimensions(assets[name])
             build = 58 if name.startswith(('AG','Quick','Shelf')) else 59
             credit = f'Build {build}'
-            if name in {'Watch', 'Home-review', 'home-cleanUp', 'home-quickEdit', 'home-studio'}:
+            if name == 'home-studio':
+                credit = 'VideoNest 10.2 · Build 85'
+            elif name in {'Watch', 'Home-review', 'home-cleanUp', 'home-quickEdit'}:
                 credit = 'VideoNest 10.2 · Build 83'
             elif name.startswith('v9-'):
                 credit = 'VideoNest 9.0 · Build 64'

@@ -115,6 +115,11 @@ import SwiftUI
     }
 
     static func sampleControls() async throws {
+        let shots = StudioDemo82.shots
+        guard shots.count == StudioReel83.cues.count, Set(shots).count == shots.count,
+              shots.allSatisfy({ HomeArtwork.image($0) != nil }) else {
+            throw Failure(message: "Sample needs a distinct image for every clip")
+        }
         let bounds = CGRect(x: 0, y: 0, width: 650, height: 416)
         let panel = NSPanel(contentRect: bounds, styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)

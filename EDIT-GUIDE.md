@@ -1,4 +1,4 @@
-# Editing in VideoNest 10.2.0 · Build 84
+# Editing in VideoNest 10.2.0 · Build 86
 
 Start with [your first Studio movie](Manual/index.html#first-movie).
 

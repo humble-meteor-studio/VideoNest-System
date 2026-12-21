@@ -1,6 +1,6 @@
 # VideoNest 10.2.0 testing
 
-**Production profile · release candidate build 84 · Apple silicon · macOS 27 or later**
+**Production profile · release candidate build 86 · Apple silicon · macOS 27 or later**
 
 ## Test strategy for all future development
 
@@ -20,12 +20,12 @@ Reuse valid results when the relevant code, dependencies and conditions are unch
 
 After a fix, repeat the original user task or test on the corrected development build with the same relevant conditions and all reported failure variants. Use isolated profiles and disposable copies. Record the build, prior failure, expected behavior and actual outcome. A build check or a narrower new test alone is insufficient. If the retest fails, fix and repeat the affected checks locally. If blocked, record the gap and hold installation. Keep the existing installation until the original workflow passes and Daniel requests installation.
 
-## Build 84 release checks
+## Build 86 release checks
 
 The following procedures describe what to verify. Retain the logs from the exact candidate and identify any historical evidence separately. A local signature audit does not establish notarization.
 
-1. Build on Apple silicon with macOS 27 and its SDK or newer. From a clean source copy, run `python3 -B Manual/build.py --check`, `./build.sh` and `zsh Tests/Audit.sh outputs/VideoNest.app`. Repeat the audit on the ZIP and mounted disk image. Check the production identifier, 10.2.0 (84), roles, dependencies, licenses, embedded guide and local signature.
-2. Use disposable profiles and media throughout. Compare against 8.1.1 build 61. Open existing ratings, projects and queued jobs under 84. Preserve source hashes. Add a new project requiring VNEDIT 10 and a completed receipt. Check that the old reader refuses incompatible documents and journals. Test full rollback using the earlier profile and settings backup. Verify output destinations before resuming.
+1. Build on Apple silicon with macOS 27 and its SDK or newer. From a clean source copy, run `python3 -B Manual/build.py --check`, `./build.sh` and `zsh Tests/Audit.sh outputs/VideoNest.app`. Repeat the audit on the ZIP and mounted disk image. Check the production identifier, 10.2.0 (86), roles, dependencies, licenses, embedded guide and local signature.
+2. Use disposable profiles and media throughout. Compare against 8.1.1 build 61. Open existing ratings, projects and queued jobs under 86. Preserve source hashes. Add a new project requiring VNEDIT 10 and a completed receipt. Check that the old reader refuses incompatible documents and journals. Test full rollback using the earlier profile and settings backup. Verify output destinations before resuming.
 3. Check all five Home tasks, a small window, keyboard focus, Watch switching and pause after a route change. Exercise Quick Edit trim and replay. Review actual files only on test copies, including duplicate groups changed during comparison, ambiguous subtitles and undo.
 4. Exercise each Studio stage, advanced audio routing, mask review, multicam sync, HDR settings, a sample export, cancellation and verification. Include client comments, both exchange formats and the beta AAF reference. Compare independently decoded outputs and confirm original hashes. Report external editor imports and physical display or sound checks separately.
 5. With Chrome and Node’s playwright-core available, run `node Manual/test-guide.cjs outputs/VideoNest.app`. Check the 20 Help entry pages, 13 Settings links, search, images, annotations and compact layout. Also open Help from the native app in an isolated account. Do not change the default player on a working profile.

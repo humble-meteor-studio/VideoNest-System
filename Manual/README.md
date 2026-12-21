@@ -12,9 +12,9 @@ Open [index.html](index.html) directly in a browser. Share that one file. It inc
 
 ## Coverage and images
 
-Instructions follow VideoNest 10.2.0 build 84. Use StudioGuide.swift to check the stage and tool names. Check the actual SwiftUI views for individual actions, including Project, Home and the Player menus.
+Instructions follow VideoNest 10.2.0 build 86. Use StudioGuide.swift to check the stage and tool names. Check the actual SwiftUI views for individual actions, including Project, Home and the Player menus.
 
-- The five Home sections use the build 83 test captures from the 900 × 560 layout. Build 84 retains these views.
+- The Studio capture uses build 85. The other four Home sections retain the build 83 captures. All use the 900 × 560 layout.
 - Images prefixed v9 come from the build 64 PlayerCore module in disposable profiles. The park and harbor examples use synthetic footage. Selected disclosure groups were opened and previews cued in the test harness. The queue and receipts show a real export of disposable practice clips.
 - Remaining build 58 and 59 images document older controls. Some have illustrative film frames composited into the original interface and are marked as simulated. The park-cut pair illustrates the change at six seconds at 25 fps.
 - Use only synthetic media and inspected test captures. Keep private recordings, home folders and desktop captures out of the guide.

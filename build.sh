@@ -45,7 +45,7 @@ cp -X "$project/Decoder/FFmpeg-LGPL-2.1.txt" "$contents/Resources/Licenses/"
 install -m 755 "$bin/VideoNest" "$contents/MacOS/VideoNest"
 cp -X "$project/Info.plist" "$contents/Info.plist"
 if (( candidate )); then
-    plutil -replace CFBundleIdentifier -string app.humblemeteor.videonest.system.dev102.b84 "$contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string app.humblemeteor.videonest.system.dev102.b86 "$contents/Info.plist"
     plutil -insert VideoNestReleaseChannel -string "Local Test" "$contents/Info.plist"
     plutil -remove CFBundleDocumentTypes "$contents/Info.plist"
 fi

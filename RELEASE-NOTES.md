@@ -1,4 +1,6 @@
-# VideoNest 10.2.0 · Build 84
+# VideoNest 10.2.0 · Build 86
+
+**Video playback, media management & multitrack editing**
 
 For Apple silicon Macs running macOS 27 or later. This release candidate uses the production profile and an ad hoc local signature. It has no Apple notarization. [Read the upgrade and rollback instructions](INSTALLATION.md) before opening it.
 

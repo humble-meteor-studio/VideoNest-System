@@ -238,7 +238,7 @@ struct VideoNestAboutView: View {
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 6)
             metadata.padding(.top, 7)
-            Text("Video playback, 360° viewing & Quick Review")
+            Text("Video playback, media management & multitrack editing")
                 .font(.system(size: 13)).foregroundStyle(EditSurfaceStyle.aboutSubtitle)
                 .padding(.horizontal, 16).padding(.top, 14)
             licenses.padding(.top, 21)

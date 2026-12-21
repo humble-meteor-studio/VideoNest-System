@@ -1,4 +1,4 @@
-# Install VideoNest 10.2.0 · Build 84
+# Install VideoNest 10.2.0 · Build 86
 
 You need a Mac with Apple silicon and macOS 27 or later. This production-profile candidate is signed locally (ad hoc) and has no Apple notarization. Only use a trusted copy. No account, additional player or codec pack is required.
 
@@ -6,8 +6,8 @@ You need a Mac with Apple silicon and macOS 27 or later. This production-profile
 
 1. **Finish exports in the version that queued them.** Check their output paths and save your work. Quit all versions. Keep the earlier app or its installer. Do not run two versions together.
 2. **Make a complete backup before first launch.** Include `~/Library/Application Support/VideoNest System 3` and the preferences for `app.humblemeteor.videonest.system`. A full Mac backup can preserve both. Keep the folder name and contents together, including databases, adjacent files, queues and project backups. Also back up projects, linked originals, Studio media copies, recordings and exported files wherever you saved them.
-3. **Plan for a shared profile.** Production 8.1.1 build 61 and 10.2.0 build 84 use the same local profile. Build 61 cannot read newer queue journals, including version 4 written for a delivery receipt, or VNEDIT 10 projects. Test builds have separate preferences and queues. Opening a production copy does not merge them. See [project compatibility](PROJECTS-8.0.md).
-4. **Try copies first.** After launch, check **VideoNest → About VideoNest** for 10.2.0 (Build 84). Open a duplicate project, use Save As under a new name, then reopen it. Check media, ratings, export destinations and a short rendered sample. Keep the earlier documents unchanged.
+3. **Plan for a shared profile.** Production 8.1.1 build 61 and 10.2.0 build 86 use the same local profile. Build 61 cannot read newer queue journals, including version 4 written for a delivery receipt, or VNEDIT 10 projects. Test builds have separate preferences and queues. Opening a production copy does not merge them. See [project compatibility](PROJECTS-8.0.md).
+4. **Try copies first.** After launch, check **VideoNest → About VideoNest** for 10.2.0 (Build 86). Open a duplicate project, use Save As under a new name, then reopen it. Check media, ratings, export destinations and a short rendered sample. Keep the earlier documents unchanged.
 5. Before moving recordings, open **Settings → Media Protection**. Enable **Protect media used in older projects** if appropriate and choose **Add Project Folders…** for each folder containing unregistered documents. Add nested folders separately. Reconnect offline drives before checking.
 
 ## Check the download

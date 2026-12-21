@@ -25,14 +25,14 @@ for topic in "$topics[@]"; do
 done
 guideFiles=()
 for topic in "$topics[@]"; do guideFiles+=("../Contents/Resources/UserGuide/$topic.html"); done
-homeFiles=(../Contents/Resources/Home/{watch,studio,cabin,road{1..3},surf{1..7}}.jpg)
+homeFiles=(../Contents/Resources/Home/{watch,studio,lighthouse,cabin,road{1..3},surf{1..7}}.jpg)
 for photo in "${homeFiles[@]}"; do cmp "$photo" "$root/Brand/Home/${photo:t}"; done
 expected=$(printf '%s\n' ../Contents/{Info.plist,MacOS/VideoNest,Helpers/AVIDecoder,Resources/Licenses/FFmpeg-LGPL-2.1.txt,Resources/AppIcon.icns,Resources/cinema-skargard.jpg,Resources/Sphere.metal,Resources/Licenses/VideoNest-GPL.txt,Resources/Licenses/Notices.md,_CodeSignature/CodeResources} "$guideFiles[@]" "$homeFiles[@]" | LC_ALL=C sort)
 [[ "$actual" == "$expected" ]] || { print -u2 "Unexpected inventory $actual"; exit 1; }
-[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 84 ]] || { print -u2 "Expected build 84"; exit 1; }
+[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 86 ]] || { print -u2 "Expected build 86"; exit 1; }
 identity=app.humblemeteor.videonest.system
 if (( candidate )); then
-    identity=app.humblemeteor.videonest.system.dev102.b84
+    identity=app.humblemeteor.videonest.system.dev102.b86
     python3 - "$root/Info.plist" "$identity" <<'PYPLIST'
 import plistlib,sys
 expected=plistlib.load(open(sys.argv[1],"rb"))
