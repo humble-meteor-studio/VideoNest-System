@@ -8,7 +8,7 @@ ff=${1:A}
 cd "${0:A:h:h}"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-endian.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
-files=(Sources/VideoNest/{NLEModel,NLEImport,NLEAudioMixer,NLEWaveformCache,DuplicateFingerprintAudio,SceneAnalysis,ClipExport*,CacheStamp,Camera/ExportDestination}.swift Tests/AudioEndian60.swift)
+files=(Sources/VideoNest/{NLEModel,Analysis77,Ramp77,StudioMotion77,NLEImport,NLEAudioMixer,NLEWaveformCache,DuplicateFingerprintAudio,SceneAnalysis,ClipExport*,CacheStamp,Camera/ExportDestination}.swift Tests/AudioEndian60.swift)
 shasum -a256 "${files[@]}" Tests/AudioEndian60.sh
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" "${files[@]}" -o "$scratch/check"
 cd "$scratch"

@@ -5,6 +5,7 @@ import SwiftUI
 
 struct SceneAnalysisView: View {
     let urls: [URL]
+    var addToBoard: ((URL, Double, Double, String) -> Bool)? = nil
     let addToEdit: (URL, Double, Double, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session = SceneAnalysisSession()
@@ -190,6 +191,10 @@ struct SceneAnalysisView: View {
         return VStack(alignment: .leading, spacing: 8) {
             VideoPlayer(player: preview).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+                .previewScrub {
+                    guard value.valid(report) else { return nil }
+                    return PreviewScrub.movie(preview,span:value.start...value.end)
+                }
             Text(value.reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("Scene name", text: binding(\.name, value))
             HStack {
@@ -210,6 +215,13 @@ struct SceneAnalysisView: View {
                 Button(approved ? "Approved" : "Approve") { accepted[value.id] = value }
                     .disabled(approved || !value.valid(report))
                 Spacer()
+                if let addToBoard {
+                    Button("Add to Storyboard") {
+                        guard authorized(value) else { return }
+                        message = addToBoard(value.url, value.start, value.end, value.name)
+                            ? "Scene added to Storyboard." : "Check the source or remove the existing scene from Storyboard first."
+                    }.disabled(!approved)
+                }
                 Button("Add to Collection") { collect(value) }.disabled(!approved)
             }
             Button("Drag an approved scene here or click to add to Edit") { insert(value) }

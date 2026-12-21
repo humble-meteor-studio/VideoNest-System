@@ -8,7 +8,11 @@ struct SequenceAudioDrafts {
     struct Target: Hashable {
         let sequence: UUID
         let clip: UUID?
-        init(_ sequence: UUID, clip: UUID? = nil) {
+        let bus: AudioGroup?
+        let fxReturn: Bool
+        init(_ sequence: UUID, clip: UUID? = nil, bus: AudioGroup? = nil, fxReturn: Bool = false) {
+            self.fxReturn = fxReturn
+            self.bus = bus
             self.sequence = sequence
             self.clip = clip
         }
@@ -17,6 +21,8 @@ struct SequenceAudioDrafts {
     private enum Value {
         case clip(UUID, NLEAudioSettings)
         case master(NLEMastering)
+        case group(GroupMix)
+        case fxReturn(SharedAudioReturn)
     }
 
     private var values = [Target: Value]()
@@ -34,9 +40,27 @@ struct SequenceAudioDrafts {
         return clip.audio ?? NLEAudioSettings()
     }
 
+    func group(_ bus: AudioGroup, in sequence: NLESequence) -> GroupMix {
+        if case let .group(value) = values[Target(sequence.id,bus:bus)] { return value }
+        return sequence.audioGroups?[bus] ?? GroupMix()
+    }
+    mutating func set(_ value: GroupMix, bus: AudioGroup, in sequence: NLESequence) {
+        values[Target(sequence.id,bus:bus)] = value == (sequence.audioGroups?[bus] ?? GroupMix()) ? nil : .group(value)
+    }
+
     func settings(_ sequence: NLESequence) -> NLEMastering {
         if case let .master(value) = values[Target(sequence.id)] { return value }
         return sequence.mastering ?? NLEMastering()
+    }
+
+    func sharedReturn(in sequence: NLESequence) -> SharedAudioReturn {
+        if case let .fxReturn(config) = values[Target(sequence.id,fxReturn:true)] { return config }
+        return sequence.audioReturn ?? SharedAudioReturn()
+    }
+
+    mutating func set(_ config: SharedAudioReturn, in sequence: NLESequence) {
+        values[Target(sequence.id,fxReturn:true)] =
+            config == (sequence.audioReturn ?? SharedAudioReturn()) ? nil : .fxReturn(config)
     }
 
     mutating func set(_ value: NLEAudioSettings, for clip: NLEClip, in sequence: UUID) {
@@ -57,6 +81,13 @@ struct SequenceAudioDrafts {
             guard let i = next.sequences.firstIndex(where: { $0.id == target.sequence }),
                   let value = values[target] else { throw missing }
             switch value {
+            case let .fxReturn(config):
+                next.sequences[i].audioReturn = config == SharedAudioReturn() ? nil : config
+            case let .group(group):
+                guard let bus = target.bus else { throw missing }
+                var groups = next.sequences[i].audioGroups ?? [:]
+                groups[bus] = group
+                next.sequences[i].audioGroups = groups
             case let .master(master):
                 next.sequences[i].mastering = master == NLEMastering() ? nil : master
             case let .clip(source, settings):
@@ -81,6 +112,8 @@ extension SequenceEditor {
 
     func audioLabel(_ target: AudioTarget) -> String {
         guard let seq = project.sequences.first(where: { $0.id == target.sequence }) else { return "Removed sequence" }
+        if let bus = target.bus { return seq.name + " · " + bus.rawValue }
+        if target.fxReturn { return seq.name + " · FX Return" }
         guard let id = target.clip else { return seq.name + " · Master" }
         for track in seq.tracks where track.kind == .audio {
             if let clip = track.clips.first(where: { $0.id == id }) {

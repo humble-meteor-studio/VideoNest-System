@@ -5,6 +5,7 @@ import Combine
 
 struct SequenceMediaPanel: View {
     @ObservedObject var model: SequenceEditor
+    @State private var sourceSearch = false
     let player: NLEPlayback
     @State private var proxies = Set<UUID>()
     @State private var loaded: UUID?
@@ -15,6 +16,7 @@ struct SequenceMediaPanel: View {
                 Text("Media").font(EditSurfaceStyle.title)
                 Text("\(model.project.sources.count)").font(EditSurfaceStyle.metadata).foregroundStyle(.secondary)
                 Spacer()
+                Button("Source Search…", systemImage: "text.magnifyingglass") { player.pause(); sourceSearch = true }.help("Search transcripts and images")
                 Button("Media Library", systemImage: "square.grid.2x2") { player.pause(); model.showLibrary = true }
                     .help("Media Library")
                 Button("Append Media", systemImage: "plus") { model.chooseMedia() }
@@ -45,6 +47,7 @@ struct SequenceMediaPanel: View {
             }.font(EditSurfaceStyle.metadata).buttonStyle(.borderless).tint(EditSurfaceStyle.icon).padding(.horizontal, 12).frame(height: 34)
         }
         .background(EditSurfaceStyle.panel).disabled(model.busy != nil)
+        .sheet(isPresented: $sourceSearch) { StudioSourceSearch(model: model) }
         .onReceive(player.$activeProxyIDs) { proxies = $0 }
         .onReceive(model.viewer.$source.map { $0?.id }) { loaded = $0 }
     }

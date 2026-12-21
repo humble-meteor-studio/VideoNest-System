@@ -4,6 +4,13 @@
 import AppKit
 import Observation
 
+enum DuplicateText {
+    // The English count labels in Clean Up all use regular plurals.
+    static func count(_ n: Int, _ singular: String) -> String {
+        "\(n) \(singular)" + (n == 1 ? "" : "s")
+    }
+}
+
 /// An optional local checkpoint. Never persist an executable move plan, an
 /// in-progress operation, or undo receipts. Validate paths again on resume.
 private struct DuplicateCheckpoint: Codable, Sendable {
@@ -14,6 +21,8 @@ private struct DuplicateCheckpoint: Codable, Sendable {
     let index: Int
     let selected: URL?
     let partner: URL?
+    // Older v1 checkpoints have no recheck markers.
+    let recheck: Set<Int>?
 }
 
 private actor DuplicateStore {
@@ -49,6 +58,7 @@ final class DuplicateReview {
     private(set) var scope = ""
     private(set) var decisions = DuplicateDecisions()
     private(set) var choices = [Int: DuplicateDecision]()
+    private(set) var recheck = Set<Int>()
     private(set) var index = 0
     private(set) var selected: URL?
     private(set) var partner: URL?
@@ -74,6 +84,7 @@ final class DuplicateReview {
         var removal: Removal? = nil
         let index: Int
         let choices: [Int: DuplicateDecision]
+        let recheck: Set<Int>
     }
     private var history = [Undo]()
     @ObservationIgnored private var worker: Task<Void, Never>?
@@ -89,9 +100,12 @@ final class DuplicateReview {
     var exactCount: Int { scan?.verified.count ?? 0 }
     var exact: Bool { index < exactCount }
     var group: DuplicateGroup? { groups.indices.contains(index) ? groups[index] : nil }
+    var needsRescan: Bool { group.map { decisions.needsRescan($0) } ?? false }
+    static let rescanMessage = "A file changed or is unavailable. Scan again before moving files in this group."
     var choice: DuplicateDecision { choices[index] ?? .init() }
     var reviewed: Int { choices.values.count { $0.state == .reviewed } }
     var canUndo: Bool { !history.isEmpty }
+    var pendingTrashUndo: UUID? { history.last?.removal?.receipt }
     var available: Bool { scan != nil || hasCheckpoint }
     var plan: [DuplicateCleanup.Item] { decisions.plan(groups, exactCount: exactCount, choices: choices) }
 
@@ -158,15 +172,21 @@ final class DuplicateReview {
         restored.removeAll()
         report.removeAll()
         choices = saved?.choices.filter { list.indices.contains($0.key) } ?? [:]
+        recheck = (saved?.recheck ?? []).filter {
+            list.indices.contains($0) && list[$0].files.count > 1 && (choices[$0]?.state ?? .pending) == .pending
+        }
         for i in list.indices where list[i].files.count == 1 {
             choices[i] = .init(state: .reviewed, keep: [list[i].files[0].url])
         }
         if saved == nil && hasCheckpoint && !remembered { checkpoint(force: true) }
         remembered = saved != nil || remembered
+        page = .groups
         refreshRatings(reviews)
         let stale = facts.values.count { !$0.current }
-        if stale > 0 { notice = "\(stale) files changed or unavailable. Scan again before relying on these results." }
-        page = .groups
+        if stale > 0 {
+            notice = (stale == 1 ? "1 file changed or is unavailable." : "\(stale) files changed or are unavailable.")
+                + " Scan again for current results."
+        }
         returning = false
         show(saved?.index ?? 0)
         if let partner = saved?.partner { select(partner) }
@@ -183,17 +203,33 @@ final class DuplicateReview {
         invalidateUnsafeChoices()
     }
 
+    // Keep is a safety constraint even on a pending decision. A new
+    // representative must never inherit the old one's marks or approval.
+    private func resetForRecheck(_ i: Int) {
+        guard let previous = choices[i] else { return }
+        let kept = Set(groups[i].files.compactMap { file in
+            previous.keep.contains(file.url) && decisions.facts[file.url]?.current == true ? file.url : nil
+        })
+        choices[i] = kept.isEmpty ? nil : DuplicateDecision(keep: kept)
+        if page != .report && groups[i].files.count > 1 { recheck.insert(i) }
+    }
+
     private func invalidateUnsafeChoices() {
-        var reset = 0
+        var reset = false
         for (i, decision) in choices where !decision.remove.isEmpty {
             let files = groups[i].files
-            if !files.allSatisfy({ decisions.facts[$0.url]?.current == true }) ||
+            if decisions.needsRescan(groups[i]) ||
                 files.contains(where: { decision.remove.contains($0.url) && decisions.lock($0, exact: i < exactCount) != nil }) {
-                choices[i] = nil
-                reset += 1
+                resetForRecheck(i)
+                reset = true
             }
         }
-        if reset > 0 { history.removeAll { $0.removal == nil }; notice = "Cleared \(reset) changed or protected groups. Review them again." }
+        if reset { history.removeAll { $0.removal == nil } }
+    }
+
+    func nextRecheck() {
+        guard page == .groups, !moving, work == nil, !recheck.isEmpty else { return }
+        if let next = recheck.filter({ $0 > index }).min() ?? recheck.min() { show(next) }
     }
 
     func show(_ number: Int) {
@@ -231,7 +267,7 @@ final class DuplicateReview {
     }
 
     private func record(_ removal: Removal? = nil) {
-        history.append(Undo(removal: removal, index: index, choices: choices))
+        history.append(Undo(removal: removal, index: index, choices: choices, recheck: recheck))
         if history.count > 32 { history.removeFirst() }
         notice = nil
     }
@@ -248,6 +284,7 @@ final class DuplicateReview {
         }
         history.removeLast()
         choices = saved.choices
+        recheck = saved.recheck
         invalidateUnsafeChoices()
         show(saved.index)
         notice = "Last decision undone."
@@ -256,7 +293,7 @@ final class DuplicateReview {
     func choose(_ url: URL, keep: Bool) {
         guard let file = group?.files.first(where: { $0.url == url }) else { return }
         var decision = choice
-        if !keep, let reason = decisions.lock(file, exact: exact) { notice = reason; return }
+        if !keep, !decision.remove.contains(url), let reason = removalLock(file) { notice = reason; return }
         record()
         let clear = keep ? decision.keep.contains(url) : decision.remove.contains(url)
         decision.keep.remove(url)
@@ -277,6 +314,7 @@ final class DuplicateReview {
 
     func keepThis(advance: Bool) {
         guard exact, let selected, let files = group?.files else { return }
+        guard !needsRescan else { notice = Self.rescanMessage; return }
         guard var decision = decisions.suggestion(.redundant, files: files, preferred: choice.keep.union([selected])) else {
             notice = "No other eligible copies. Check protected files, subtitles and links."
             return
@@ -289,6 +327,7 @@ final class DuplicateReview {
 
     func confirm(advance: Bool) {
         guard let files = group?.files else { return }
+        guard !needsRescan else { notice = Self.rescanMessage; return }
         var decision = choice
         guard !decision.keep.isEmpty else { notice = "Choose at least one video to keep, or skip this group."; return }
         if !decision.remove.isEmpty, !files.contains(where: { decision.keep.contains($0.url) && decisions.eligibleKeeper($0) }) {
@@ -302,6 +341,7 @@ final class DuplicateReview {
     private func set(_ decision: DuplicateDecision, advance: Bool) {
         record()
         choices[index] = decision
+        recheck.remove(index)
         if advance { nextPending() }
         checkpoint()
     }
@@ -310,19 +350,25 @@ final class DuplicateReview {
         let directory = folder.map(DuplicateFact.canonical)
         record()
         var affected = 0
-        for i in 0..<exactCount where choices[i] == nil {
+        for i in 0..<exactCount where choices[i] == nil && !recheck.contains(i) {
             if let suggestion = decisions.suggestion(rule, files: groups[i].files, folder: directory) {
                 choices[i] = suggestion
                 affected += 1
             }
         }
         if affected == 0 { history.removeLast() }
-        notice = "\(affected) untouched exact groups marked. Review the selection before moving files."
+        notice = "\(DuplicateText.count(affected, "untouched exact group")) marked. Review the selection before moving files."
         checkpoint()
     }
 
     func reviewPlan(_ reviews: ReviewStore) {
+        let before = recheck
         refreshRatings(reviews)
+        if let reset = recheck.subtracting(before).min() {
+            show(reset)
+            notice = needsRescan ? Self.rescanMessage : "File protection changed. Review this group before continuing."
+            return
+        }
         guard !plan.isEmpty else { notice = "No confirmed moves. Check your Keep choices and protected files."; return }
         page = .confirm
     }
@@ -360,7 +406,7 @@ final class DuplicateReview {
         }
         guard receipt == batch else { return }
         restored.formUnion(moves.map(\.source))
-        notice = "Restored \(restored.count) of \(report.count(where: \.canUndo)) undoable moves. Scan again for current results."
+        notice = "Restored \(restored.count) of \(DuplicateText.count(report.count(where: \.canUndo), "video")). Scan again for current results."
     }
 
     var excludedMarks: Int {
@@ -378,6 +424,7 @@ final class DuplicateReview {
         hasCheckpoint = false
         returning = false
         choices = [:]
+        recheck.removeAll()
         groups = []
         scan = nil
         index = 0
@@ -406,7 +453,7 @@ final class DuplicateReview {
         writer?.cancel()
         let snapshot = remembered ? scan.map {
             DuplicateCheckpoint(scan: $0, scope: scope, choices: choices, protected: decisions.protected,
-                                index: index, selected: selected, partner: partner)
+                                index: index, selected: selected, partner: partner, recheck: recheck)
         } : nil
         let store = self.store
         writer = Task { [weak self] in
@@ -436,6 +483,7 @@ extension DuplicateReview {
     func removalLock(_ file: DuplicateFile) -> String? {
         guard let group, group.files.count > 1 else { return "Last remaining copy" }
         if let reason = decisions.lock(file, exact: exact) { return reason }
+        if needsRescan { return "Scan again before moving files" }
         if choice.keep.contains(file.url) { return "Uncheck Keep before removing" }
         if choices.values.contains(where: { $0.keep.contains(file.url) }) {
             return "Kept in another group"
@@ -501,7 +549,7 @@ extension DuplicateReview {
                 updated.relativeOffsets?[keeper.url] = offset
             }
             replaceGroup(updated, at: i)
-            choices[i] = nil
+            resetForRecheck(i)
         }
         let old = groups[current]
         let remaining = old.files.filter { $0.url != url }
@@ -520,7 +568,10 @@ extension DuplicateReview {
         decision.remove.remove(url)
         decision.reason = nil
         decision.state = remaining.count == 1 ? .reviewed : .pending
-        if remaining.count == 1 { decision.keep = [keeper.url] }
+        if remaining.count == 1 {
+            decision.keep = [keeper.url]
+            recheck.remove(current)
+        }
         choices[current] = decision
         show(current)
         if remaining.count == 1 {
@@ -552,6 +603,7 @@ extension DuplicateReview {
         }
         if saved.index < exactCount { decisions.exactMembers.insert(move.source) }
         choices = saved.choices
+        recheck = saved.recheck
         invalidateUnsafeChoices()
         page = .groups
         show(saved.index)

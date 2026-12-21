@@ -5,6 +5,41 @@ import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension NLEClip {
+    // First timeline tick at which a half-open source boundary is reached.
+    // Use the renderer's integer rounding, including reversed clips.
+    func markerBoundary77(_ tick: Int64) -> Int64 {
+        let back = reverse == true
+        if tick <= sourceIn { return back ? end : start }
+        if tick >= sourceOut { return back ? start : end }
+        if ramp == nil || ramp == 0 {
+            let amount = back ? sourceOut - tick : tick - sourceIn
+            let span = Int128(sourceOut - sourceIn)
+            return start + Int64((Int128(amount) * Int128(duration) + span - 1) / span)
+        }
+        var lo = start, hi = end
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            guard let source = sourceTime(at: mid) else { break }
+            if back ? source >= tick : source < tick { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+
+    func markerDelta77(from a: Int64, to b: Int64) -> Int64 {
+        if ramp != nil, ramp != 0 {
+            func boundary(_ tick: Int64) -> Int64 {
+                if tick >= end { return reverse == true ? sourceIn : sourceOut }
+                let time = sourceTime(at:max(start,tick)) ?? sourceIn
+                return reverse == true ? time + 1 : time
+            }
+            return boundary(b) - boundary(a)
+        }
+        let diff = Int128(b - a) * Int128(sourceOut - sourceIn) / Int128(duration)
+        return Int64(clamping: reverse == true ? -diff : diff)
+    }
+}
+
 /// A viewport, not a document-sized view. Even at frame zoom a two-hour
 /// sequence only asks for thumbnails and waveform columns on screen.
 private struct TimelineScale {
@@ -144,6 +179,9 @@ struct NLETimelineView: View {
                         if !sequence.marks.isEmpty { markers(scale) }
                         ScrollView(.vertical) {
                             LazyVStack(spacing: 2) {
+                                ForEach(sequence.pictureLayers ?? []) { layer in
+                                    LayerRow79(model:model,layer:layer,scale:scale,gutter:gutter,sequenceID:sequence.id)
+                                }
                                 ForEach(rows) { item in row(item, scale) }
                             }
                         }
@@ -204,14 +242,18 @@ struct NLETimelineView: View {
             }
             .onChange(of: sequence.id) { old, new in
                 model.studioViewports[old] = (zoom, offset)
+                model.studioTrackSizes[old] = (rowSize, rowSizes, fit)
                 restoreViewport(new)
-                rowSizes.removeAll()
             }
         }
         .frame(minHeight: 145)
         .onAppear { restoreViewport(sequence.id) }
+        .onChange(of: zoom) { model.studioViewports[sequence.id] = (zoom, offset) }
+        .onChange(of: rowSize) { model.studioTrackSizes[sequence.id] = (rowSize, rowSizes, fit) }
+        .onChange(of: rowSizes) { model.studioTrackSizes[sequence.id] = (rowSize, rowSizes, fit) }
         .onDisappear {
             model.studioViewports[sequence.id] = (zoom, offset)
+            model.studioTrackSizes[sequence.id] = (rowSize, rowSizes, fit)
             finishGesture()
             hover = nil
         }
@@ -232,6 +274,7 @@ struct NLETimelineView: View {
 
     private func restoreViewport(_ id: UUID) {
         let saved = model.studioViewports[id]
+        (rowSize, rowSizes, fit) = model.studioTrackSizes[id] ?? (nil, [:], false)
         zoom = saved?.zoom ?? 0
         offset = saved?.offset ?? 0
         finishGesture()
@@ -609,6 +652,10 @@ struct NLETimelineView: View {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white).padding(5)
             }
             if !automation { motionOverlay(clip, scale, start) }
+            if let motion = clip.motion77 {
+                TrackingWarnings77(clip:clip, motion:motion, start:start, stop:stop, width:width)
+                    .offset(y:max(0,h-6)).allowsHitTesting(false)
+            }
             if width >= 80 {
                 let ordinal = model.indexed.tracks[track.id]?.ordinal(at: clip.start) ?? 1
                 Text("#\(ordinal) " + (clip.groupID != nil ? "G · " : "") + name)
@@ -848,6 +895,7 @@ struct NLETimelineView: View {
         let clip: NLEClip?
         let start: Int64
         let end: Int64
+        var lane = 0
         var id: String { mark.id.uuidString + (clip?.id.uuidString ?? "") }
 
         var tint: Color {
@@ -868,7 +916,7 @@ struct NLETimelineView: View {
                 // A mark may begin before this particular source occurrence.
                 // Move its true start by the drag distance at this clip's rate.
                 guard let source = sources.first(where: { $0.id == id }) else { return mark.start }
-                let delta = Int128(tick - start) * Int128(clip.sourceOut - clip.sourceIn) / Int128(clip.duration)
+                let delta = Int128(clip.markerDelta77(from: start, to: tick))
                 let target = Int64(clamping: Int128(mark.start) + delta)
                 return max(0, min(target, source.duration - (mark.end - mark.start)))
             }
@@ -893,24 +941,46 @@ struct NLETimelineView: View {
                 if let clip = byID[id] { add(mark, clip, clip.start + mark.start, clip.start + mark.end) }
             case .source(let id):
                 for clip in bySource[id] ?? [] {
-                    func mapped(_ tick: Int64) -> Int64 {
-                        let amount = max(0, min(clip.sourceOut, tick) - clip.sourceIn)
-                        let span = Int128(clip.sourceOut - clip.sourceIn)
-                        return clip.start + Int64((Int128(amount) * Int128(clip.duration) + span - 1) / span)
-                    }
-                    add(mark, clip, mapped(mark.start), mapped(mark.end))
+                    let a = clip.markerBoundary77(mark.start)
+                    let b = clip.markerBoundary77(mark.end)
+                    add(mark, clip, min(a,b), max(a,b))
                 }
             }
         }
-        return result
+        // A linked A/V pair can expose the same source mark twice. Only
+        // coalesce exactly coincident instances. Keep other hits draggable.
+        result.sort {
+            if $0.start != $1.start { return $0.start < $1.start }
+            if $0.end != $1.end { return $0.end > $1.end }
+            return $0.mark.id.uuidString < $1.mark.id.uuidString
+        }
+        var items = [Marker]()
+        for m in result {
+            if let last = items.last, last.start == m.start, last.end == m.end, last.mark.id == m.mark.id { continue }
+            items.append(m)
+        }
+        // Sweep by screen position, respecting the minimum interactive width.
+        let ends = items.map { max(scale.x(max(scale.first,$0.start)) + 12, scale.x(min(scale.last,$0.end))) }
+        let order = ends.indices.sorted { ends[$0] < ends[$1] }
+        var release = 0, count = 0, free = [Int]()
+        for i in items.indices {
+            let x = scale.x(max(scale.first,items[i].start))
+            while release < order.count && ends[order[release]] <= x {
+                free.append(items[order[release]].lane)
+                release += 1
+            }
+            if let lane = free.popLast() { items[i].lane = lane }
+            else { items[i].lane = count; count += 1 }
+        }
+        return items
     }
 
     private func markers(_ scale: TimelineScale) -> some View {
-        HStack(spacing: 0) {
-            Text("Marks").font(.caption2).frame(width: gutter)
-            ZStack(alignment: .leading) {
+        let items = visibleMarks(scale)
+        let lanes = (items.map { $0.lane }.max() ?? 0) + 1
+        let band = ZStack(alignment: .topLeading) {
                 Rectangle().fill(.quaternary.opacity(0.35))
-                ForEach(visibleMarks(scale)) { item in
+                ForEach(items) { item in
                     let a = scale.x(max(scale.first, item.start))
                     let length = scale.x(min(scale.last, item.end)) - a
                     HStack(spacing: 2) {
@@ -919,7 +989,7 @@ struct NLETimelineView: View {
                         if length > 35 { Text(item.mark.text).lineLimit(1) }
                     }
                     .font(.caption2).foregroundStyle(item.tint)
-                    .frame(width: max(12, length), height: 18, alignment: .leading)
+                    .frame(width: max(12, length), height: 18, alignment: .leading).clipped()
                     .background(item.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
                     .overlay(alignment: .bottom) { Rectangle().fill(item.tint).frame(height: 2) }
                     .contentShape(Rectangle())
@@ -938,10 +1008,16 @@ struct NLETimelineView: View {
                         else { seek(item.start) }
                     })
                     .help(item.mark.text + " · " + timeLabel(item.start) + " – " + timeLabel(item.end))
-                    .offset(x: a + (drag?.id == item.mark.id ? drag?.shift(scale) ?? 0 : 0))
+                    .offset(x: a + (drag?.id == item.mark.id ? drag?.shift(scale) ?? 0 : 0),
+                            y: CGFloat(item.lane * 19))
                 }
             }
-            .frame(width: scale.width, height: 18).clipped()
+            .frame(width: scale.width, height: CGFloat(lanes * 19 - 1)).clipped()
+        return HStack(spacing: 0) {
+            Text("Marks").font(.caption2).frame(width: gutter)
+            if lanes > 3 {
+                ScrollView(.vertical) { band }.frame(width: scale.width, height: 56)
+            } else { band }
         }
     }
 }
@@ -1112,5 +1188,96 @@ private struct TimelineMedia: View {
                 context.stroke(path, with: .color(.white.opacity(0.9)), lineWidth: 1)
             }
         }
+    }
+}
+
+extension PictureLayer {
+    func trimmed79(startEdge: Bool, to tick: Int64, frame: Int64, duration: Int64) -> Self {
+        guard duration > 0, frame > 0, start < duration else { return self }
+        var copy = self
+        if startEdge {
+            copy.start = min(max(0,tick),max(0,min(duration,end)-frame))
+        } else {
+            copy.end = min(duration,max(min(duration, start + min(frame,duration-start)),tick))
+        }
+        return copy
+    }
+}
+
+private struct LayerRow79: View {
+    @ObservedObject var model: SequenceEditor
+    let layer: PictureLayer
+    let scale: TimelineScale
+    let gutter: CGFloat
+    let sequenceID: UUID
+    @GestureState private var draft: PictureLayer?
+    private var current: PictureLayer { draft ?? layer }
+    private var span: String {
+        SequenceText.timestamp(current.start) + " – " + SequenceText.timestamp(current.end)
+    }
+    private func trimmed(_ leading: Bool, _ dx: CGFloat) -> PictureLayer {
+        let moved = scale.moved(leading ? layer.start : layer.end,dx)
+        return layer.trimmed79(startEdge:leading,to:moved >= scale.length ? scale.length : scale.aligned(moved),
+                               frame:scale.frame,duration:scale.length)
+    }
+
+    private func apply(_ value: PictureLayer) {
+        guard value != layer else { return }
+        model.player.pause()
+        model.update { doc,index in
+            guard doc.sequences[index].id == sequenceID,
+                  var stack = doc.sequences[index].pictureLayers,
+                  let i = stack.firstIndex(of:layer) else { throw NLEDocument.Failure.conflict }
+            stack[i] = value
+            doc.sequences[index].pictureLayers = stack
+        }
+    }
+
+    private func handle(_ leading:Bool, at x:CGFloat) -> some View {
+        Image(systemName:leading ? "chevron.compact.left" : "chevron.compact.right")
+            .font(.system(size:14,weight:.bold)).foregroundStyle(.black)
+            .frame(width:12,height:20)
+            .background(EditSurfaceStyle.accent,in:RoundedRectangle(cornerRadius:3))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global)
+                .updating($draft) { event,state,_ in
+                    state = trimmed(leading,event.translation.width)
+                }
+                .onChanged { _ in if model.player.playing { model.player.pause() } }
+                .onEnded { event in apply(trimmed(leading,event.translation.width)) })
+            .help(leading ? "Drag to trim the start of this adjustment layer" : "Drag to trim the end of this adjustment layer")
+            .position(x:x,y:11)
+    }
+
+    var body: some View {
+        let left = scale.x(current.start), right = scale.x(current.end)
+        let a = max(0,left), b = min(scale.width,right)
+        let center = min(scale.width-12,max(12,(a+b)/2))
+        HStack(spacing:0) {
+            Label(draft == nil ? layer.effect.kind.rawValue : span,systemImage:"slider.horizontal.3")
+                .font(.caption.monospacedDigit()).lineLimit(1)
+                .foregroundStyle(current.enabled ? Color.primary : Color.secondary)
+                .padding(.leading,8)
+                .frame(width:gutter,alignment:.leading)
+                .help("Adjustment layer · " + span)
+            ZStack(alignment:.leading) {
+                if b > a {
+                    RoundedRectangle(cornerRadius:4)
+                        .fill(EditSurfaceStyle.accent.opacity(current.enabled ? 0.26 : 0.1))
+                        .frame(width:b-a,height:20).offset(x:a)
+                    if left >= 0 { handle(true,at:max(6,min(center-6,a+6))) }
+                    if right <= scale.width { handle(false,at:min(scale.width-6,max(center+6,b-6))) }
+                }
+            }.frame(width:scale.width,height:22,alignment:.leading).clipped()
+        }
+        .contextMenu {
+            Button("Trim Start to Playhead") {
+                apply(layer.trimmed79(startEdge:true,to:scale.aligned(model.player.position),frame:scale.frame,duration:scale.length))
+            }
+            Button("Trim End to Playhead") {
+                apply(layer.trimmed79(startEdge:false,to:scale.aligned(model.player.position),frame:scale.frame,duration:scale.length))
+            }
+        }
+        .disabled(model.busy != nil || layer.start >= scale.length)
     }
 }

@@ -1,5 +1,28 @@
 # VideoNest changes
 
+## 10.2.0 · Build 84
+
+- Use the production identity and profile. Declare VOB and DIVX as additional Finder alternatives. Playback depends on the tracks.
+- Restore the five Studio stages, audio, display, delivery and Settings chapters in offline Help. Refresh all five Home illustrations. Include [upgrade and rollback instructions](INSTALLATION.md).
+
+### Changes carried forward from development builds 79–83
+
+- Open videos and folders from the Watch picture. Show project history or a silent, interactive demonstration with switchable effects in Studio. Respect reduced motion.
+- Prepare the next eligible local movie, cancel stale switches and pause on changes to the system audio output.
+- Add camera restarts, timecode, drift correction and a separate sound master. Refine object masks. Carry these edits in VNEDIT 10.
+- Exchange offline client feedback with review IDs. Export AAF audio in beta and render incompatible OTIO and FCPXML segments with a transfer report.
+
+### Studio 10.0 and 10.1
+
+- Search sources, edit from timed text, link graphics, refine speed curves and track picture adjustments. Add advanced effects, transitions and 10-bit Rec.2100 HLG delivery. New metadata can require VNEDIT 8 or 9.
+- Include more known development profiles in optional read-only media checks.
+
+### Studio 9 and Player
+
+- Add five editing stages, intelligent suggestions, storyboards, version comparison, Quality Control, output sets and delivery receipts.
+- Add Audio Studio channel mapping, group and return processing, automation and stems. Extend project storage to VNEDIT 7.
+- Add display roles and searchable Settings. Improve Watch track selection, Quick Edit scrubbing and replay, duplicate rescans, rating corrections and checks for ambiguous subtitles during cleanup.
+
 ## 8.1.1 · Build 61
 
 VideoNest System is now **VideoNest**. The app is named `VideoNest.app`. Version 8.1.1 keeps the same project formats, settings, review history and export queue as the production 8.1.0 release. No conversion or profile migration is needed.
@@ -29,7 +52,7 @@ VideoNest System is now **VideoNest**. The app is named `VideoNest.app`. Version
 
 ## 8.0.0 · Build 57
 
-- Use the production profile and Finder document associations. See [what changed since 3.3.0](RELEASE-NOTES.md).
+- Use the production profile and Finder document associations. See the earlier entries below for the changes since 3.3.0.
 - Include 8.0 test profiles when checking earlier project indexes. Preserve sources needed to recover an earlier Studio revision in a selected folder. Distinguish Quick Edit and portable documents from unreadable projects.
 - Verify upgrades from public 3.3.0 sources without any development Git history.
 

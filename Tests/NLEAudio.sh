@@ -7,7 +7,7 @@ cd "${0:A:h:h}"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-mix.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 \
-    Sources/VideoNest/NLEModel.swift Sources/VideoNest/NLEAudio*.swift Tests/NLEAudio.swift -o "$scratch/check"
+    Sources/VideoNest/{Analysis77,Ramp77,StudioMotion77}.swift Sources/VideoNest/NLEModel.swift Sources/VideoNest/NLEAudio*.swift Sources/VideoNest/SequenceSyncSignal.swift Tests/NLEAudio.swift Tests/Studio9Audio.swift -o "$scratch/check"
 cd "$scratch"
 python3 - <<'PY'
 import struct

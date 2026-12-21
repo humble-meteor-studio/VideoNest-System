@@ -3,6 +3,18 @@ const pages = [...document.querySelectorAll('article')]
 const search = $('input'), menu = $('#menu'), nav = $('nav'), dialog = $('dialog')
 for (const img of document.querySelectorAll('[data-copy]')) img.src = document.getElementById(img.dataset.copy).src
 const aliases = {
+  'deliver-send-a-local-review-copy-and-collect-timed-comments':'client review comments feedback offline review json',
+  'exchange-send-sound-for-mixing-with-aaf-beta':'AAF audio dry printed handles',
+  'exchange-send-a-multitrack-timeline':'FCPXML OTIO export cuts timeline transfer',
+  'player-start-from-home':'open video folder watch',
+  'channels-separate-two-microphones':'two microphones dual mono interview audio left right one side',
+  'enhance-record-a-volume-change':'clip automation record fader touch latch write',
+  'displays-show-clean-video-on-a-second-screen':'dual display second monitor clean video output HDMI',
+  'delivery-set-compare-landscape-and-portrait':'compare 16:9 and 9:16 delivery set aspect ratio landscape portrait',
+  'routing-export-wav-stems':'export wav stems tracks audio file',
+  'check-resolve-a-finding':'quality control warnings blocker accept reopen inspect',
+  'studio-choose-guided-or-free':'guided edit intelligent guidance reset suggestions',
+  'finished-verify-a-saved-file':'verify receipt checksum exported movie finished',
   'troubleshooting-no-sound-in-the-movie':'silent audio missing no sound exported video muted',
   'troubleshooting-captions-are-missing-from-the-mp4':'subtitles missing not showing captions export',
   'troubleshooting-preview-playback-is-choppy':'laggy slow stuttering lag 4k playback',
@@ -100,7 +112,8 @@ function render() {
         if (field < 0) return 0
         return [8, s.text===s.title ? 4 : 7, 3, 1][field]
       })
-      return {...s,score: scores.includes(0) ? 0 : scores.reduce((a,b)=>a+b)}
+      const exactTool = fields[1].includes(words.join(" ")) && words.length > 1
+      return {...s,score: scores.includes(0) ? 0 : scores.reduce((a,b)=>a+b) + (exactTool ? 6 : 0)}
     }).filter(s=>s.score).sort((a,b)=>b.score-a.score)
     $('#results p').textContent = matches.length ? matches.length+' matching section'+(matches.length===1?'':'s') : 'No matches. Try “trim”, “volume” or “MP4”, or choose a topic from the menu.'
     $('#results aside').hidden = matches.length > 0
@@ -137,7 +150,7 @@ document.onkeydown = event=>{
   if (dialog.open || event.metaKey || event.ctrlKey || event.altKey) return
   if (event.key === '/' && event.target!==search) {event.preventDefault(); search.focus(); search.select()}
   if (event.key === 'Escape') navigate()
-  if (event.key === 'Enter' && event.target===search && search.value.trim()) $('#results a')?.click()
+  if (event.key === 'Enter' && event.target===search && search.value.trim()) $('#results div a')?.click()
 }
 const canvas = $('.canvas')
 function setScale(full) {
@@ -166,10 +179,18 @@ $('#close').onclick = () => dialog.close()
 $('#marks').onclick = () => setMarkers(canvas.classList.contains('plain'))
 $('#size').onclick = () => setScale(!canvas.classList.contains('full'))
 canvas.onclick = () => $('#size').click()
-let wave = ''
-for(let x=37;x<325;x+=2.5) {
-  const h=1+Math.abs(Math.sin(x*.15)*Math.cos(x*.041)*Math.sin(x*17))*7
-  wave+='M'+x+' '+(172-h)+'v'+2*h
+const stageTools = $('#stage-tools')
+const stages = [...document.querySelectorAll('.workflow button')]
+for (const stage of stages) stage.onclick = () => {
+  const opening = stage.getAttribute('aria-expanded') !== 'true'
+  for (const other of stages) other.setAttribute('aria-expanded', String(opening && other === stage))
+  stageTools.hidden = !opening
+  stageTools.replaceChildren()
+  if (opening) for (const id of stage.dataset.pages.split(' ')) {
+    const link = document.createElement('a')
+    link.href = '#' + id
+    link.textContent = document.getElementById(id).querySelector('h1').textContent
+    stageTools.append(link)
+  }
 }
-$('#wave').setAttribute('d',wave)
 render()

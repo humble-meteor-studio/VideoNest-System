@@ -12,7 +12,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
 mkdir home tmp cache
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/" NSUnbufferedIO=YES
-cp "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer,ProxyWriter,ProxyCache}.swift \
+cp "$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer,ProxyWriter,ProxyCache}.swift \
     "$src"/Camera/ExportDestination.swift "$tests/SequenceProxyChecks.swift" .
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" *.swift -o check
 "$ff" -nostdin -loglevel error -n -f lavfi -i testsrc2=s=1280x720:r=25:d=1.2 \

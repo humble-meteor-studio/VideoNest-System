@@ -27,6 +27,20 @@ import Combine
             }
             if let error = preview.error { throw Failure(why: key + " " + error) }
         }
+        // Storyboard loads a sequence and switches to Edit in the same turn.
+        preview.load(project, sequenceID: sequence.id, at: 0)
+        preview.pause()
+        preview.pause()
+        try await wait("paused first frame") { preview.frameTick == 0 && preview.frame != nil }
+        preview.seek(15*d)
+        preview.seek(d)
+        preview.pause()
+        try await wait("latest seek") { preview.frameTick == d && preview.position == d }
+        preview.seek(9*d)
+        preview.unload(at: 0)
+        try await Task.sleep(for: .milliseconds(50))
+        guard preview.frame == nil && preview.frameTick == nil else { throw Failure(why: "stale frame after unload") }
+        print("PASS first frame through two pauses, latest seek wins, unload discards pending frame")
         preview.load(project, sequenceID: sequence.id, at: d)
         try await wait("load") { preview.frame != nil }
         var frames: [Int] = []

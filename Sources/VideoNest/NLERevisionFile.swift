@@ -34,7 +34,7 @@ final class NLERevisionFile {
         guard url.isFileURL, !url.hasDirectoryPath, !url.path.utf8.contains(0),
               url.host().map({ $0.isEmpty || $0 == "localhost" }) ?? true,
               url.query == nil, url.fragment == nil, !leaf.contains("/"),
-              index ? ["Recent.json", "Scenes.vnscenes", "Library.vnindex", "ExportQueue.vnqueue"].contains(leaf) : url.pathExtension.lowercased() == NLEDocument.ext
+              index ? ["Recent.json", "Scenes.vnscenes", "Library.vnindex", "SourceSearch.vnindex", "Feedback.vnindex", "ExportQueue.vnqueue"].contains(leaf) : url.pathExtension.lowercased() == NLEDocument.ext
         else { throw Failure.invalid }
         let parent = url.deletingLastPathComponent()
         let fd = Darwin.open(parent.path, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)

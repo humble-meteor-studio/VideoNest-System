@@ -12,6 +12,13 @@ import Foundation
 final class PlaybackCoordinator: ObservableObject {
     var onError: ((String) -> Void)?
     var shouldAutoplay: () -> Bool = { true }
+    var nextWatchFile: () -> URL? = { nil }
+    var prepareWatchSurface: ((AVPlayerItem?) -> Void)?
+    private var preparedWatch: WatchPreparation?
+    private var watchTask: Task<Void, Never>?
+    private var lastWatchSelection: ContinuousClock.Instant?
+    private(set) var openingPicture: CGImage?
+    private var pictureExpiry: Task<Void, Never>?
     private var currentURL: URL?
     private var pendingResume: (file: URL, seconds: Double, rate: Float)?
     private var hasVideo: Bool { phase == .ready && currentURL.map { !MediaQueue.isAudio($0) } == true }
@@ -137,7 +144,19 @@ final class PlaybackCoordinator: ObservableObject {
         await subtitles.configureNativeTracks(for: item, repackaged: source != .original && source != .recovered)
     }
 
+    private var outputInterrupted = false
+    func pauseForOutputChange() {
+        cancelWatchPreparation()
+        outputInterrupted = true
+        pendingResume?.rate = 0
+        requestedRate = 0
+        scrubRate = nil
+        player.pause()
+        if let hevc, hevc.isPlaying { hevc.toggle() }
+    }
+
     func togglePlaying() {
+        outputInterrupted = false
         if let hevc { hevc.toggle(); return }
         guard phase == .ready, let item = player.currentItem else { return }
         if player.timeControlStatus == .paused {
@@ -364,7 +383,42 @@ final class PlaybackCoordinator: ObservableObject {
         }
     }
 
+    func hasPreparedPicture(for url: URL) -> Bool {
+        guard let entry = preparedWatch, entry.asset.url == url, entry.picture != nil,
+              entry.stamp == CacheStamp(url) else { return false }
+        let preferences = PlaybackPolicy()
+        return preferences.delayMS == 0 && entry.checkedRecovery == preferences.allowRemux
+    }
+
+    private func prepareNextWatchItem(after item: AVPlayerItem) {
+        guard watchTask == nil, !outputInterrupted, itemSource == .original, appliedDelayMS == 0,
+              let next = nextWatchFile(), next != currentURL else { return }
+        let checkRecovery = policy.allowRemux
+        watchTask = Task(priority: .utility) { [weak self, weak item] in
+            // Let the active decoder and audio route settle. Holding an arrow
+            // cancels this delay before the speculative work starts.
+            do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
+            guard !Task.isCancelled, let item, self?.player.currentItem === item,
+                  self?.nextWatchFile() == next, self?.outputInterrupted == false else { return }
+            let prepared = await WatchPreparation.prepare(next, checkRecovery: checkRecovery)
+            guard !Task.isCancelled, let self, player.currentItem === item, nextWatchFile() == next,
+                  !outputInterrupted else { return }
+            preparedWatch = prepared
+        }
+    }
+
+    private func cancelWatchPreparation() {
+        preparedWatch = nil
+        if let task = watchTask {
+            watchTask = nil
+            task.cancel()
+            trackCleanup(task)
+        }
+    }
+
     private func stop() {
+        cancelWatchPreparation()
+        lastWatchSelection = nil
         cancelPreviewLoad()
         preparing = false
         if let loadTask {
@@ -379,6 +433,10 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     private func clearPlayer() {
+        prepareWatchSurface?(nil)
+        pictureExpiry?.cancel()
+        pictureExpiry = nil
+        openingPicture = nil
         hevc?.close()
         hevc = nil
         appliedDelayMS = 0
@@ -400,8 +458,11 @@ final class PlaybackCoordinator: ObservableObject {
         reachedEndTime = nil
         if let videoTimeObserver { player.removeTimeObserver(videoTimeObserver); self.videoTimeObserver = nil }
         if player.currentItem != nil {
-            player.pause()
+            // Detach first. Pausing an active item can block the main thread
+            // while the audio output drains. Clear the rate on the empty
+            // player so the next item still waits for track selection.
             player.replaceCurrentItem(with: nil)
+            player.pause()
         }
     }
 
@@ -430,23 +491,49 @@ final class PlaybackCoordinator: ObservableObject {
         }
     }
 
-    func open(_ url: URL, resume: Double? = nil) {
+    func open(_ url: URL, resume: Double? = nil, watchNavigation: Bool = false) {
+        let selection = ContinuousClock.now
+        let browsing = watchNavigation && resume == nil && !MediaQueue.isAudio(url)
+        let burst = browsing && phase == .loading &&
+            lastWatchSelection.map { selection - $0 < .milliseconds(100) } == true
+        let candidate = browsing && preparedWatch?.asset.url == url ? preparedWatch : nil
+        outputInterrupted = false
         PlaybackPriority.request(opening: true)
         stop()
         resetFileState()
         currentURL = url
         sourceStamp = CacheStamp(url)
         policy = PlaybackPolicy()
+        lastWatchSelection = browsing ? selection : nil
+        let warm = candidate.flatMap { entry -> WatchPreparation? in
+            guard entry.stamp == sourceStamp, entry.checkedRecovery == policy.allowRemux,
+                  policy.delayMS == 0, FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+            return entry
+        }
+        if let picture = warm?.picture {
+            openingPicture = picture
+            pictureExpiry = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                self?.openingPicture = nil
+            }
+        }
         if !policy.allowRemux || (lastHEVC?.url == url && lastHEVC?.stamp != sourceStamp) {
             lastHEVC = nil
         }
         pendingResume = resume.map { (url, $0, 0) }
-        subtitles.open(url)
         phase = .loading
-        // Submit the probe before returning to the UI. The load task owns
-        // cancellation through validation, fallback and item installation.
+        // Ordinary steps start immediately. Only coalesce repeated Watch
+        // selections while the previous item is still loading.
         loadTask = .immediate { [self] in
+            if burst && warm == nil {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            }
             guard !Task.isCancelled, currentURL == url else { return }
+            subtitles.open(url)
+            if let warm {
+                await play(warm.asset, originalURL: url, source: .original)
+                return
+            }
             // Avoid repeating the native and remux failures for the same
             // file version. HEVCPlayback still verifies the newly opened
             // descriptor, parses its index and decodes the first picture.
@@ -642,7 +729,7 @@ final class PlaybackCoordinator: ObservableObject {
         }
         phase = .ready
         let autoplay = shouldAutoplay() && !UserDefaults.standard.bool(forKey: PlayerPreferences.startPaused)
-        if (handoff?.rate ?? resume?.rate).map({ $0 != 0 }) ?? autoplay { direct.toggle() }
+        if !outputInterrupted, (handoff?.rate ?? resume?.rate).map({ $0 != 0 }) ?? autoplay { direct.toggle() }
     }
 
     /// Never offer silent review for an audio error alone. Verify an actual
@@ -823,6 +910,10 @@ final class PlaybackCoordinator: ObservableObject {
                     guard self.player.currentItem === item else { return }
                     self.pendingResume = nil
                     self.phase = .ready
+                    guard !self.outputInterrupted else { return }
+                    if handoff == nil, resume == nil, !MediaQueue.isAudio(originalURL) {
+                        self.prepareNextWatchItem(after: item)
+                    }
                     if let handoff {
                         if handoff.rate != 0 { self.player.playImmediately(atRate: handoff.rate) }
                     } else if let resume {
@@ -840,6 +931,7 @@ final class PlaybackCoordinator: ObservableObject {
         if source == .original, isVideo, appliedDelayMS == 0, let stamp = sourceStamp {
             skipReadAhead = SkipReadAhead(asset: asset, stamp: stamp)
         }
+        if isVideo, source == .original, appliedDelayMS == 0 { prepareWatchSurface?(item) }
         player.replaceCurrentItem(with: item)
         if isVideo {
             videoTimeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self, weak item] _ in

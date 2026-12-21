@@ -37,10 +37,19 @@ struct SequenceDelivery: View {
     @State private var inspected: Analysis?
     @State private var message: String?
     @State private var busy = false
+    @State private var setPresented = false
     @State private var start: Int64 = 0
     @State private var end: Int64 = 0
 
-    @State private var destination: URL?
+    private struct Target {
+        let url: URL
+        let scope: Scope
+        let mode: NLEExportOptions.Mode
+    }
+    @State private var target: Target?
+    private var destination: URL? {
+        target?.scope == scope && target?.mode == mode ? target?.url : nil
+    }
     @State private var transport = NLEPlayback()
     @State private var active = false
     @State private var returning = DeliveryFocus()
@@ -111,6 +120,9 @@ struct SequenceDelivery: View {
                     returning.restore()
                 }.keyboardShortcut(.cancelAction).disabled(busy)
                 Spacer()
+                Button("Delivery Set…") { transport.pause(); setPresented = true }
+                    .help("Queue multiple versions, subtitles, WAV master and stems")
+                    .disabled(busy || seq.duration == 0)
                 Button(destination == nil ? "Choose Destination…" : "Change Destination…") {
                     chooseDestination(output)
                 }.buttonStyle(SetupActionStyle(primary: destination == nil))
@@ -125,8 +137,20 @@ struct SequenceDelivery: View {
         .background(EditSurfaceStyle.panel)
         .modifier(EditSystemAppearance())
         .interactiveDismissDisabled(busy)
+        .sheet(isPresented: $setPresented) {
+            StudioDeliverySet(project: model.project, activeIndex: model.sequenceIndex,
+                interval: scope == .marked ? plan.first?.1 : nil, cursor: transport.position, preferredMovie: mode, queued: queued)
+        }
         .onDisappear {
             if mode.rendered || mode == .audio { model.deliveryChoice = mode.rawValue }
+            model.outputChoice.sequence = seq.id
+            model.outputChoice.mode = mode
+            model.outputChoice.marked = scope == .marked
+            model.outputChoice.deliveryInterval = scope == .marked ? plan.first?.1 : nil
+            model.outputChoice.deliveryGeneration = model.generation
+            model.outputChoice.scope = scope
+            model.outputChoice.settings = settings
+            model.outputChoice.destination = !scope.separate ? destination : nil
             model.deliveryPreferences[seq.id] = Preferences(input: seq.settings, profile: profile,
                 template: template, scope: scope, generation: model.generation)
             active = false
@@ -142,14 +166,31 @@ struct SequenceDelivery: View {
                 template = prior.template
                 if prior.generation == model.generation { scope = prior.scope }
             } else { profile = Profile(seq.settings) }
+            if model.outputChoice.sequence == seq.id {
+                if model.outputChoice.marked { scope = .marked }
+                else if scope == .marked || (model.outputChoice.scope == .whole && model.outputChoice.destination != nil) {
+                    scope = .whole
+                }
+            }
             if model.separateDelivery { scope = .clips }
             start = min(model.inPoint, seq.duration)
             end = min(model.outPoint ?? seq.duration, seq.duration)
+            if model.outputChoice.sequence == seq.id, scope == .marked,
+               model.outputChoice.deliveryGeneration == model.generation,
+               let span = model.outputChoice.deliveryInterval {
+                start = span.lowerBound
+                end = span.upperBound
+            }
             profiles = (try? JSONDecoder().decode([String: Profile].self, from: saved)) ?? [:]
+            let prior = model.outputChoice
+            if prior.sequence == seq.id, prior.mode == mode, prior.scope == scope,
+               !scope.separate, let url = prior.destination, !FileManager.default.fileExists(atPath: url.path) {
+                target = Target(url: url, scope: scope, mode: mode)
+            }
             active = true
         }
-        .onChange(of: scope) { message = nil; destination = nil }
-        .onChange(of: mode) { message = nil; destination = nil }
+        .onChange(of: scope) { message = nil; if target?.scope != scope { target = nil } }
+        .onChange(of: mode) { message = nil; if target?.mode != mode { target = nil } }
         .onChange(of: template) { message = nil }
         .onChange(of: profile) { message = nil }
         .onChange(of: single) { message = nil }
@@ -239,16 +280,20 @@ struct SequenceDelivery: View {
                     Divider()
                     presets(valid: output.canPreview)
                     Picker("Output", selection: $mode) {
-                        Text("MP4 • H.264 + AAC").tag(NLEExportOptions.Mode.mp4)
-                        Text("MOV • H.264 + PCM").tag(NLEExportOptions.Mode.render)
+                        if !seq.settings.isHLG {
+                            Text("MP4 • H.264 + AAC").tag(NLEExportOptions.Mode.mp4)
+                            Text("MOV • H.264 + PCM").tag(NLEExportOptions.Mode.render)
+                        }
                         Text(seq.settings.bitDepth == 10 ? "MOV • HEVC Main 10 + PCM" : "MOV • HEVC + PCM").tag(NLEExportOptions.Mode.hevc)
-                        Text("MOV • ProRes 422 + PCM").tag(NLEExportOptions.Mode.proRes)
-                        Text("MOV • ProRes 422 HQ + PCM").tag(NLEExportOptions.Mode.proResHQ)
-                        Text("Original Quality • copy streams").tag(NLEExportOptions.Mode.copy).disabled(!smart.passthrough)
-                        Text("Copy Video • mix PCM audio").tag(NLEExportOptions.Mode.remix).disabled(!smart.copyVideo)
+                        if !seq.settings.isHLG {
+                            Text("MOV • ProRes 422 + PCM").tag(NLEExportOptions.Mode.proRes)
+                            Text("MOV • ProRes 422 HQ + PCM").tag(NLEExportOptions.Mode.proResHQ)
+                            Text("Original Quality • copy streams").tag(NLEExportOptions.Mode.copy).disabled(!smart.passthrough)
+                            Text("Copy Video • mix PCM audio").tag(NLEExportOptions.Mode.remix).disabled(!smart.copyVideo)
+                        }
                         Text("Audio Only • PCM").tag(NLEExportOptions.Mode.audio)
                     }.amberControl()
-                    if let reason = smart.reason {
+                    if !seq.settings.isHLG, let reason = smart.reason {
                         Text("Stream copy unavailable. " + reason).font(EditSurfaceStyle.metadata).foregroundStyle(.secondary)
                     }
                     if mode.rendered { sizing }
@@ -258,7 +303,9 @@ struct SequenceDelivery: View {
                     if mode.rendered || mode == .audio {
                         Text(String(format: "Estimated %.1f MB • allow at least %.1f MB plus free space for other work.", output.estimatedMB, output.estimatedMB * 1.15 + 64))
                     } else { Text("Size unknown until the original variable-rate video packets have been copied.") }
-                    Text("Render includes visible layers, active effects, burned-in text and the audible mix. SDR Rec.709. H.264 and the preview are 8-bit. Resizing changes canvas framing. Source metadata and extra tracks are omitted. Each staged movie is decoded before delivery.")
+                    Text(seq.settings.isHLG
+                         ? "Rec.2100 HLG · Rec.2020 primaries. HEVC Main 10 uses original media. Preview is tone-mapped to SDR. No dynamic HDR metadata."
+                         : "Render includes visible layers, active effects, burned-in text and the audible mix. SDR Rec.709. H.264 and the preview are 8-bit. Resizing changes canvas framing. Source metadata and extra tracks are omitted. Each staged movie is decoded before delivery.")
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(6)
         }.frame(minWidth: 350, maxWidth: 440)
@@ -283,11 +330,11 @@ struct SequenceDelivery: View {
                 Button("Small File") { use(2) }
                 Button("Landscape") { use(12); profile.width = 1920; profile.height = 1080 }
                 Button("Portrait") { use(12); profile.width = 1080; profile.height = 1920 }
-                Button("Share MP4") { use(8); mode = .mp4 }
+                if !seq.settings.isHLG { Button("Share MP4") { use(8); mode = .mp4 } }
                 Button("Audio Only") { mode = .audio }
                 Divider()
                 ForEach(profiles.keys.sorted(), id: \.self) { key in
-                    Button(key) { if let p = profiles[key] { profile = p; mode = .render } }
+                    Button(key) { if let p = profiles[key] { profile = p; mode = seq.settings.isHLG ? .hevc : .render } }
                 }
             }
             TextField("Custom profile name", text: $name)
@@ -298,13 +345,24 @@ struct SequenceDelivery: View {
             }.disabled(name.isEmpty || !valid || mode != .render)
         }
     }
-    private func use(_ mbps: Double) { profile = Profile(seq.settings); profile.mbps = mbps; if !mode.rendered || mode.professional { mode = .render } }
+    private func use(_ mbps: Double) { profile = Profile(seq.settings); profile.mbps = mbps; if seq.settings.isHLG { mode = .hevc } else if !mode.rendered || mode.professional { mode = .render } }
     private var sizing: some View {
         VStack {
-            HStack {
-                TextField("Width", value: $profile.width, format: .number.grouping(.never))
-                TextField("Height", value: $profile.height, format: .number.grouping(.never))
-                if !mode.professional { TextField("Mbps", value: $profile.mbps, format: .number) }
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Width (px)").font(.caption)
+                    TextField("Width", value: $profile.width, format: .number.grouping(.never))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Height (px)").font(.caption)
+                    TextField("Height", value: $profile.height, format: .number.grouping(.never))
+                }
+                if !mode.professional {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Bitrate (Mbit/s)").font(.caption)
+                        TextField("Mbps", value: $profile.mbps, format: .number)
+                    }
+                }
             }
             Picker("Frames per second", selection: $profile.rate) {
                 ForEach(ProjectFormat.rateChoices, id: \.key) { choice in
@@ -333,7 +391,7 @@ struct SequenceDelivery: View {
             if !output.scope.separate { save.nameFieldStringValue = destination.lastPathComponent }
         }
         guard dialog.runModal() == .OK, let url = dialog.url, active, !model.closed else { return }
-        destination = url
+        target = Target(url: url, scope: scope, mode: mode)
     }
 
     private func enqueue(_ output: SequenceDeliveryPlan) {
@@ -346,7 +404,7 @@ struct SequenceDelivery: View {
             busy = true
             Task {
                 do {
-                    try await NLEExportQueue.shared.enqueue(job)
+                    try await NLEExportQueue.shared.enqueueTogether([job], checkingCapacity: true)
                     if active && !model.closed { queued() }
                 } catch { message = error.localizedDescription }
                 busy = false
@@ -478,6 +536,10 @@ private struct DeliveryPreview: View {
                 Text("Comparison uses the same frame at swapped dimensions while paused. Only the selected size is queued.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+        .previewScrub {
+            guard ready, last > 0, !transport.playing else { return nil }
+            return transport.beginScrub(in:span,step:step)
         }
         .task(id: Input(settings: settings, spans: intervals.map(\.1), audio: audioOnly)) {
             ready = false

@@ -8,7 +8,7 @@ struct SequenceRateCurve: View {
     let scope: SequenceInspectorScope
     let initial: NLEClip
     private enum Shape: String, CaseIterable {
-        case flat = "Constant", up = "Accelerate", down = "Decelerate"
+        case multi = "Multi-point", flat = "Constant", up = "Accelerate", down = "Decelerate"
         case peak = "Slow → fast → slow", dip = "Fast → slow → fast", custom = "Custom"
     }
     @State private var curve: NLESpeedCurve = 0
@@ -21,6 +21,7 @@ struct SequenceRateCurve: View {
     }
     private var shape: Shape {
         switch curve {
+        case .multi: .multi
         case .linear(let n): n == 0 ? .flat : n > 0 ? .up : .down
         case .bend(let b): b.first != b.last || abs(b.first + b.middle - 2) > 1e-8
             ? .custom : b.middle > b.first ? .peak : .dip
@@ -29,6 +30,7 @@ struct SequenceRateCurve: View {
     private var levels: NLESpeedCurve.Bend {
         switch curve {
         case .linear(let n): .init(first: 1 - n, middle: 1, last: 1 + n, position: 0.5)
+        case .multi: .init(first: 1,middle: 1,last: 1,position: 0.5)
         case .bend(let b): b
         }
     }
@@ -42,6 +44,7 @@ struct SequenceRateCurve: View {
     private func preset(_ kind: Shape, amount: Double) {
         let n = min(0.95, max(0.05, amount))
         switch kind {
+        case .multi: curve = .multi(Ramp77())
         case .flat: curve = 0
         case .up: curve = .linear(n)
         case .down: curve = .linear(-n)
@@ -65,6 +68,9 @@ struct SequenceRateCurve: View {
                     if kind != .custom || shape == .custom { Text(kind.rawValue).tag(kind) }
                 }
             }.amberControl()
+            if case .multi(let r) = curve {
+                RampEditor77(value: r, clip: initial, reverse: reverse) { curve = .multi($0) }
+            } else {
             graph
             Text(rates).font(.caption.monospacedDigit()).foregroundStyle(EditSurfaceStyle.accent)
             if shape != .flat && shape != .custom {
@@ -79,6 +85,7 @@ struct SequenceRateCurve: View {
                 row("End", level(\.last), 0.05...1.95)
                 Text("Relative weights. Speeds are scaled to keep the same duration.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
             }
             Toggle("Reverse • silent", isOn: $reverse).amberControl()
             let audio = target.clips(.audio)
@@ -112,6 +119,7 @@ struct SequenceRateCurve: View {
     }
 
     private var compatibility: String {
+        if case .multi = curve { return " Multi-point curves need VideoNest 10. Save a new copy." }
         if case .bend = curve {
             return " Multi-stage ramps require build 56 or later. Save a copy and finish queued exports before returning to an older build."
         }

@@ -41,7 +41,7 @@ import AVFoundation
             try check(ProjectCreation.validation(name: "New", settings: custom, videoTracks: v, audioTracks: s) != nil, "tracks")
         }
         for bad in [NLESettings(width: 555), NLESettings(height: 8194), NLESettings(fpsDenominator: 0),
-                    NLESettings(colorSpace: "HDR"), NLESettings(channels: 3), NLESettings(sampleRate: 12000),
+                    NLESettings(colorSpace: "HDR"), NLESettings(channels: 9), NLESettings(sampleRate: 12000),
                     NLESettings(background: NLEBackground(red: .nan))] {
             try check(ProjectCreation.validation(name: "New", settings: bad, videoTracks: 1, audioTracks: 1) != nil, "format")
         }

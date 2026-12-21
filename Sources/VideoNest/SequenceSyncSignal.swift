@@ -8,23 +8,35 @@ enum SequenceSyncSignal {
     static let rate = 48_000
     static let step = NLETime.scale / Int64(rate)
     static let window = 240 // 5 ms
-    static let seconds = 18
-    static let maxShift = 5 * rate / window
+    static let seconds = 32
+    static let maxShift = 15 * rate / window
 
     struct Estimate: Sendable {
         let offset: Int64
         let correlation: Double
         let refined: Bool
+        var offsets: [Int64?] = []
     }
 
     @concurrent static func estimate(reference: NLEClip, original: NLESource,
                                      external: NLEClip, recording: NLESource) async throws -> Estimate? {
         let x = try await samples(reference, original)
         let y = try await samples(external, recording)
-        return try align(x, y)
+        guard var result = try align(x,y) else { return nil }
+        let remaining = min(reference.duration,external.duration) - Int64(seconds)*NLETime.scale
+        if remaining > Int64(seconds)*NLETime.scale {
+            result.offsets = [result.offset]
+            for t in [remaining/2,remaining] {
+                try Task.checkCancellation()
+                let a = try await samples(reference,original,start:t)
+                let b = try await samples(external,recording,start:t)
+                result.offsets.append(try align(a,b)?.offset)
+            }
+        }
+        return result
     }
 
-    private static func samples(_ clip: NLEClip, _ source: NLESource) async throws -> [Float] {
+    private static func samples(_ clip: NLEClip, _ source: NLESource, start: Int64 = 0) async throws -> [Float] {
         // Preserve the chosen stream and speed, independent of track effects,
         // mixer levels and monitoring state.
         var raw = NLEClip(sourceID: source.id, start: 0, sourceIn: clip.sourceIn,
@@ -33,8 +45,8 @@ enum SequenceSyncSignal {
         let sequence = NLESequence(name: "Sync", settings: .init(sampleRate: rate, channels: 1),
                                    tracks: [.init(name: "Probe", kind: .audio, clips: [raw])])
         let project = NLEProject(sources: [source], sequences: [sequence])
-        let end = min(raw.duration, Int64(seconds) * NLETime.scale)
-        let mixer = try NLEAudioMixer(project: project, sequence: sequence, range: 0..<end)
+        let end = min(raw.duration, start + Int64(seconds) * NLETime.scale)
+        let mixer = try NLEAudioMixer(project: project, sequence: sequence, range: start..<end)
         var samples = [Float]()
         while let block = try await mixer.nextSamples() {
             try Task.checkCancellation()

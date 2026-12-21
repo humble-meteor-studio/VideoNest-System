@@ -1,8 +1,9 @@
-<p>Use <strong>Deliver</strong> in Studio to save a finished movie or export part of your timeline. Each queued export keeps a snapshot of your edit, so you can continue working while it runs.</p>
+<p>Use <strong>05 Export → Output</strong> in Studio to save a finished movie or export part of your timeline. Each queued export keeps a snapshot of your edit, so you can continue working while it runs.</p>
 
 <h2>Export an MP4</h2>
+<p>Start with <a href="#check">04 Check</a>. For several versions or WAV stems, open <a href="#delivery-set">Delivery Set</a>. Choose a Rec.709 SDR sequence with mono or stereo audio at 44.1 or 48 kHz. For HLG, surround, discrete multichannel audio or 96 kHz audio, use <a href="#formats">MOV</a>.</p>
 <ol>
-  <li>Open <strong>Deliver</strong>, choose <strong>H.264 · MP4</strong> and click <strong>Review Export…</strong>.</li>
+  <li>Open <strong>05 Export → Output</strong>, choose <strong>H.264 · MP4</strong> and click <strong>Review Export…</strong>.</li>
   <li>Set <strong>Range</strong> to <strong>Entire Sequence</strong> for the full movie. For a short test, set In and Out on the timeline first, then choose <strong>In to Out</strong>.</li>
   <li>Check the frame size, frame rate and duration. Click <strong>Play</strong> to review the framing and sound. If the summary says <strong>No audio track</strong> and you expected sound, go <strong>Back to Edit</strong> and <a href="#audio">check the mix</a>.</li>
   <li>Click <strong>Choose Destination…</strong> and enter an unused filename. VideoNest leaves existing files in place. Resolve any warnings, then click <strong>Add to Queue</strong>.</li>
@@ -17,7 +18,8 @@
 <h2>Keep a 10-bit master</h2>
 <ol>
   <li>Check the sequence format in Deliver. For a 10-bit SDR sequence, choose HEVC or ProRes to keep 10-bit output. H.264 reduces the output to 8-bit.</li>
-  <li>Open <strong>Review Export…</strong>. Check the output depth in the summary. The preview always displays 8-bit SDR.</li>
+  <li>For <a href="#color">HDR</a>, select <strong>Rec.2100 HLG · 10-bit</strong> in Sequence Settings, then choose <strong>HEVC · MOV</strong> in Deliver. The encoder must support HEVC Main 10 at the requested size. VideoNest checks the Rec.2020 primaries, HLG transfer and Rec.2020 matrix before releasing the file.</li>
+  <li>Open <strong>Review Export…</strong>. Check the signal and output depth in the summary. The preview always displays 8-bit SDR.</li>
   <li>Check the space estimate before queueing. ProRes uses a variable bit rate, so the finished size can vary.</li>
 </ol>
 
@@ -43,3 +45,11 @@
   <li>For an audio-only file, choose <strong>Audio Only • PCM</strong>. Check channel count and sample rate. The output is a MOV file with 32-bit floating-point PCM.</li>
   <li>Check available space, add the job and follow it in the <a href="#queue">Export Queue</a>.</li>
 </ol>
+
+<h2>Send a local review copy and collect timed comments</h2>
+<ol>
+  <li>Save a named version in Project Manager. Apply audio changes. Open <strong>Project → Client Review…</strong>, give the review a name and choose <strong>Create Review Copy…</strong>. Choose a folder. Studio renders the entire active sequence with a unique review ID. Stereo SDR normally uses MP4. HLG uses HEVC in MOV. Multichannel or 96 kHz SDR uses MOV.</li>
+  <li>Check the movie before sharing. Send the review folder containing both the movie and <code>Review.html</code>. No upload is performed. Ask the reviewer to keep the files together, open the page in a compatible browser, pause on a frame, enter a name and comment, then click <strong>Add comment</strong>. Use Save comments before closing and return the downloaded JSON file. For MOV, try Safari on a compatible Mac.</li>
+  <li>Select the matching review ID in Studio and choose <strong>Import Comments…</strong>. Importing the same notes again preserves their status. Click a time to jump to the edit. Resolve or reopen a comment, or return to this panel at a new playhead position to add an editor note. A changed edit disables time jumps for prior versions. Reopen the matching edit to use those times.</li>
+</ol>
+<p>Keep the project and exported movie. The list stores feedback in the local profile, separately from the project. It does not back up edits or provide a shared live workspace.</p>

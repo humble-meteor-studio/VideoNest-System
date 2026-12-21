@@ -1,6 +1,7 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import Combine
 import AppKit
 import SwiftUI
 
@@ -33,6 +34,7 @@ enum PlayerPreferences {
 enum ArchiveShortcut {
     static var current: String {
         let value = UserDefaults.standard.string(forKey: PlayerPreferences.archiveShortcut)
+        if value == "" { return "" }
         return value.flatMap(normalized) ?? PlayerPreferences.defaultArchiveShortcut
     }
 
@@ -46,6 +48,7 @@ enum ArchiveShortcut {
     }
 
     static func label(for key: String) -> String {
+        if key.isEmpty { return "Unassigned" }
         if let number = functionNumber(key) { return "F\(number)" }
         return key.uppercased()
     }
@@ -116,212 +119,240 @@ struct ArchiveKeyRecorder: NSViewRepresentable {
     }
 }
 
+/// The settings window is independent of the playback clock. Only the two
+/// live Review controls observe the player directly.
 struct PlayerSettings: View {
     let playback: Playback
-    @State private var keyConflict = false
-    @AppStorage(PlayerPreferences.startPaused) private var startPaused = false
-    @AppStorage(PlayerPreferences.loadMatchingSubtitles) private var loadMatchingSubtitles = true
-    @AppStorage(PlayerPreferences.keepBottomBarVisible) private var keepBottomBarVisible = false
-    @AppStorage(PlayerPreferences.skipInterval) private var skipSeconds = PlayerPreferences.defaultSkipSeconds
-    @AppStorage(PlayerPreferences.archiveFolder) private var archiveFolder = PlayerPreferences.defaultArchiveFolder
-    @AppStorage(PlayerPreferences.archiveShortcut) private var archiveShortcut = PlayerPreferences.defaultArchiveShortcut
+    @State private var page: SettingsPage65
+    @State private var query: String
+    @State private var rows: [Setting65] = []
+    @State private var confirming = false
+    @State private var helpFailed = false
+    @FocusState private var searching: Bool
+    @AppStorage("settings.tips") private var tips = true
 
-    @AppStorage(ProjectSetupModel.skipKey) private var skipSetup = false
-    @AppStorage("archiveSubtitles") private var archiveSubtitles = false
+    init(playback: Playback, initial: SettingsPage65 = .general, search: String = "") {
+        self.playback = playback
+        _page = State(initialValue:initial)
+        _query = State(initialValue:search)
+    }
+
+    private var filtering: Bool { !query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
+    private func show(_ next: SettingsPage65) {
+        searching = false
+        query = ""
+        page = next
+    }
+    private func reload() { rows = SettingsCatalog65.make(playback) }
 
     var body: some View {
-        TabView {
-            general.tabItem { Label("General", systemImage: "gearshape") }
-            PlaybackSettings().tabItem { Label("Playback", systemImage: "play.circle") }
-            Form {
-                ProjectProtectionSettings()
-                Section("New Project") {
-                    Toggle("Skip setup for the next new project", isOn: $skipSetup).amberControl()
-                    Text("Open an unsaved timeline with your last settings. Media and the project name are never reused.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("Reset Project Defaults") {
-                        skipSetup = false
-                        UserDefaults.standard.removeObject(forKey: ProjectSetupModel.defaultKey)
-                    }
-                    Text("Saved presets and existing projects stay unchanged.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }.formStyle(.grouped).tabItem { Label("Studio", systemImage: "timeline.selection") }
-            SidebarSettings().tabItem { Label("Sidebar", systemImage: "sidebar.left") }
-            ReviewSettings(playback: playback).tabItem { Label("Review", systemImage: "checkmark.circle") }
-        }.frame(width: 490, height: 520)
-            .alert("This shortcut is already in use.", isPresented: $keyConflict) {}
-    }
-
-    private var general: some View {
-        Form {
-            Section("Controls") {
-                Toggle("Start new files paused", isOn: $startPaused).amberControl()
-                Toggle("Automatically load matching subtitle files", isOn: $loadMatchingSubtitles).amberControl()
-                LabeledContent("Skip Interval") {
-                    TextField("Skip interval in seconds", value: Binding(
-                        get: { max(1, skipSeconds) },
-                        set: { skipSeconds = max(1, $0) }
-                    ), format: .number.grouping(.never))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 72)
-                    Text("seconds").foregroundStyle(.secondary)
-                }
-            }
-            Section("Appearance") {
-                Toggle("Keep the bottom bar visible", isOn: $keepBottomBarVisible).amberControl()
-            }
-            Section("Archiving") {
-                Toggle("Include matching SRT subtitles", isOn: $archiveSubtitles).amberControl()
-                LabeledContent("Folder Name") {
-                    TextField("Archive folder name", text: $archiveFolder)
-                        .labelsHidden()
-                        .frame(width: 170)
-                }
-                if MediaArchive.folderName(archiveFolder) == nil {
-                    Text("Enter a single folder name.").font(.caption).foregroundStyle(.secondary)
-                }
-                LabeledContent("Archive Key") {
-                    ArchiveKeyRecorder(key: Binding(get: { archiveShortcut }, set: { value in
-                        if ReviewKey.allCases.contains(where: { $0.key == value }) { keyConflict = true }
-                        else {
-                            for action in ReviewKey.allCases where action.key.isEmpty {
-                                UserDefaults.standard.set("", forKey: action.setting)
-                            }
-                            archiveShortcut = value
-                        }
-                    })).frame(width: 105)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct PlaybackSettings: View {
-    @AppStorage("allowLosslessRemux") private var allowRemux = true
-    @AppStorage(PlayerPreferences.preferredAudioLanguage) private var audio = ""
-    @AppStorage(PlayerPreferences.preferredSubtitleLanguage) private var subtitles = ""
-    @AppStorage("audioDelayMS") private var delay = 0
-
-    private static let languages: [(code: String, name: String)] = {
-        let english = Locale(identifier: "en")
-        return Locale.LanguageCode.isoLanguageCodes.compactMap { language -> (String, String)? in
-            let code = language.identifier
-            guard code.count == 2, let name = english.localizedString(forLanguageCode: code) else { return nil }
-            return (code, name)
-        }.sorted { $0.1 < $1.1 }
-    }()
-
-    var body: some View {
-        Form {
-            Section {
-                LabeledContent("Playback Engine", value: "macOS · AVFoundation")
-                Toggle("Allow Compatibility Playback", isOn: $allowRemux).amberControl()
-            } header: {
-                Text("System Playback")
-            } footer: {
-                Text("Uses remuxing or the built-in decoder for compatible AVI, MKV, WebM and WMV/ASF files. Can recover some H.264 recordings with incorrect headers, resolution changes or damaged frames. Some layouts require a temporary copy. Supported HEVC tracks in MKV use Apple hardware decoding. Applies to the next file.")
-            }
-            Section("Preferred Languages") {
-                languagePicker("Audio", selection: $audio)
-                languagePicker("Subtitles", selection: $subtitles)
-            }
-            Section {
-                LabeledContent("Audio Delay") {
-                    Text("\(delay) ms").monospacedDigit()
-                    Stepper("Audio Delay", value: $delay, in: -2000...2000, step: 50)
-                        .labelsHidden()
-                        .accessibilityValue("\(delay) milliseconds")
-                    Button("Reset") { delay = 0 }
-                        .accessibilityLabel("Reset Audio Delay")
-                        .disabled(delay == 0)
-                }
-            } footer: {
-                Text("Positive values play audio later. Applies to local files with one video track, one audio track and no embedded subtitles.")
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func languagePicker(_ title: String, selection: Binding<String>) -> some View {
-        Picker(title, selection: selection) {
-            Text("Automatic").tag("")
+        let visible = SettingsCatalog65.search(rows,text:query,page:page)
+        let changes = visible.filter { $0.changed }
+        HStack(spacing:0) {
+            sidebar
             Divider()
-            ForEach(Self.languages, id: \.code) { language in
-                Text(language.name).tag(language.code)
+            VStack(spacing:0) {
+                header(visible.count)
+                Divider()
+                if visible.isEmpty {
+                    ContentUnavailableView {
+                        Label("No matching settings",systemImage:"magnifyingglass")
+                    } description: {
+                        Text("Try a shorter term, such as audio, archive or proxy.")
+                    } actions: {
+                        Button("Show All Settings") { query = ""; searching = true }
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                } else {
+                    contents(visible)
+                        .id(filtering ? "search-" + query : page.id)
+                }
+                Divider()
+                footer(changes)
             }
+            .background(EditSurfaceStyle.base)
+        }
+        .font(.system(size:13))
+        .frame(minWidth:760,idealWidth:974,maxWidth:.infinity,minHeight:480,idealHeight:706,maxHeight:.infinity)
+        .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for:UserDefaults.didChangeNotification)
+            .debounce(for:.milliseconds(75),scheduler:RunLoop.main)) { _ in reload() }
+        .onReceive(SequenceProxyController.shared.$limit.dropFirst().receive(on:RunLoop.main)) { _ in reload() }
+        .confirmationDialog("Reset \(page.rawValue)?",isPresented:$confirming,titleVisibility:.visible) {
+            Button("Restore Defaults",role:.destructive) {
+                SettingsCatalog65.reset(page,in:rows)
+                reload()
+            }
+            Button("Cancel",role:.cancel) {}
+        } message: {
+            Text("Restore default values for " + changes.map(\.title).joined(separator:", ") + ". Files, ratings, saved projects and protected folders are kept.")
+        }
+        .alert("The local guide could not be opened.",isPresented:$helpFailed) { Button("OK") {} }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing:0) {
+            HStack(spacing:7) {
+                Image(systemName:"magnifyingglass").foregroundStyle(EditSurfaceStyle.secondary)
+                TextField("Search settings",text:$query).textFieldStyle(.plain)
+                    .focused($searching).onExitCommand { query = ""; searching = false }
+                if !query.isEmpty {
+                    Button { query = ""; searching = true } label: { Image(systemName:"xmark.circle.fill") }
+                        .buttonStyle(.plain).help("Clear search").accessibilityLabel("Clear search")
+                }
+                Button("⌘F") { searching = true }.keyboardShortcut("f",modifiers:.command)
+                    .buttonStyle(.plain).font(.caption).foregroundStyle(EditSurfaceStyle.secondary)
+                    .help("Search all settings")
+            }.padding(.horizontal,10).frame(height:33)
+                .background(.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:8))
+                .overlay(RoundedRectangle(cornerRadius:8).stroke(searching ? EditSurfaceStyle.accent : .primary.opacity(0.09)))
+                .padding(.horizontal,14).padding(.top,18).padding(.bottom,5)
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment:.leading,spacing:2) {
+                        ForEach(SettingsPage65.groups,id:\.0) { group in
+                            Text(group.0.uppercased()).font(.system(size:10.5,weight:.semibold)).tracking(0.9)
+                                .foregroundStyle(EditSurfaceStyle.secondary).padding(.leading,11).padding(.top,15).padding(.bottom,4)
+                            ForEach(group.1) { item in
+                                SettingsNavigation65(page:item,active:!filtering && page == item) { show(item) }
+                                    .id(item)
+                            }
+                        }
+                    }.padding(.horizontal,10).padding(.bottom,16)
+                }.onChange(of:page,initial:true) { reader.scrollTo(page) }
+            }
+        }.frame(width:218).background(EditSurfaceStyle.nav)
+    }
+
+    private func header(_ count: Int) -> some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text(filtering ? "Search results" : page.rawValue)
+                .font(.system(size:24,weight:.semibold)).tracking(-0.5)
+            Text(filtering ? "\(count) \(count == 1 ? "match" : "matches") across all settings" : page.summary)
+                .font(.system(size:13)).foregroundStyle(EditSurfaceStyle.secondary).fixedSize(horizontal:false,vertical:true)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,26).padding(.vertical,19)
+    }
+    private func contents(_ visible:[Setting65]) -> some View {
+        ScrollView {
+            LazyVStack(alignment:.leading,spacing:0) {
+                ForEach(Array(visible.enumerated()),id:\.element.id) { index,item in
+                    let first = index == 0 || !item.sameSection(as:visible[index-1])
+                    let last = index == visible.count-1 || !item.sameSection(as:visible[index+1])
+                    if first {
+                        HStack(spacing:5) {
+                            if filtering {
+                                Button(item.page.rawValue) { show(item.page) }
+                                    .buttonStyle(.plain).foregroundStyle(EditSurfaceStyle.accent)
+                                Image(systemName:"chevron.right").font(.caption2)
+                            }
+                            Text(item.section)
+                        }.font(.system(size:13,weight:.semibold)).foregroundStyle(EditSurfaceStyle.aboutSubtitle)
+                            .padding(.bottom,8).padding(.top,index == 0 ? 0 : 20)
+                    }
+                    SettingLine65(item:item,first:first,last:last,refresh:reload)
+                }
+                if !filtering, tips, let tip = SettingsTip65.suggestion(for:page) {
+                    Button { show(tip.destination) } label: {
+                        HStack(alignment:.center,spacing:11) {
+                            Image(systemName:"lightbulb").font(.system(size:16)).foregroundStyle(EditSurfaceStyle.accent)
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(tip.title).font(.system(size:13,weight:.medium))
+                                Text(tip.description).font(.callout).foregroundStyle(EditSurfaceStyle.secondary)
+                                    .fixedSize(horizontal:false,vertical:true)
+                            }
+                            Spacer(minLength:4)
+                            Image(systemName:"chevron.right").font(.callout).foregroundStyle(EditSurfaceStyle.secondary)
+                        }.contentShape(Rectangle()).padding(.horizontal,7).padding(.vertical,16)
+                    }.buttonStyle(.plain).help("Open " + tip.destination.rawValue)
+                }
+            }.padding(.horizontal,24).padding(.vertical,18)
+        }
+    }
+
+    private func footer(_ changes:[Setting65]) -> some View {
+        HStack(spacing:8) {
+            Button { openGuide() } label: { Label("User Guide",systemImage:"book") }
+                .buttonStyle(.plain).help("Open this topic in the local VideoNest guide")
+            Spacer()
+            if !filtering && rows.contains(where:{ $0.page == page && $0.reset != nil }) {
+                Button("Reset Category…") { confirming = true }
+                    .disabled(changes.isEmpty).help("Reset changed preferences in " + page.rawValue)
+            }
+        }.padding(.horizontal,24).frame(height:48).background(EditSurfaceStyle.nav)
+    }
+    private func openGuide() {
+        guard let folder = Bundle.main.resourceURL?.appending(path:"UserGuide"),
+              let url = page.guideURL(in:folder), FileManager.default.fileExists(atPath:url.path),
+              NSWorkspace.shared.open(filtering ? folder.appending(path:"settings.html") : url) else {
+            helpFailed = true
+            return
         }
     }
 }
 
+private extension Setting65 {
+    func sameSection(as other:Setting65) -> Bool { page == other.page && section == other.section }
+}
 
-private struct SidebarSettings: View {
-    @AppStorage("sidebarShowFolders") private var showFolders = true
-    @AppStorage("sidebarShowArchive") private var showArchive = false
-    @AppStorage("sidebarRecursive") private var recursive = false
-    @AppStorage("sidebarRemember") private var remember = true
-    @AppStorage("sidebarAutoplay") private var autoplay = false
-
+private struct SettingsNavigation65: View {
+    let page: SettingsPage65
+    let active: Bool
+    let open: () -> Void
+    @State private var hovering = false
     var body: some View {
-        Form {
-            Section {
-                Toggle("Show Subfolders", isOn: $showFolders).amberControl()
-                Toggle("Show Archive Folder", isOn: $showArchive).amberControl()
-                Toggle("Include Videos in Subfolders", isOn: $recursive).amberControl()
-            } header: {
-                Text("Folders")
-            } footer: {
-                Text("Include videos from nested folders in one list. Large folders can take longer to load. Hidden archive folders are skipped.")
-            }
-            Section {
-                Toggle("Remember Folder Position", isOn: $remember).amberControl()
-                Toggle("Auto-play When Entering Folder", isOn: $autoplay).amberControl()
-            } header: {
-                Text("Browsing")
-            } footer: {
-                Text("VideoNest remembers the selected file and scroll position during this session. With auto-play off, browsing leaves the current video playing until you choose another file.")
-            }
-        }
-        .formStyle(.grouped)
+        Button(action:open) {
+            HStack(spacing:10) {
+                Image(systemName:page.symbol).font(.system(size:14,weight:.medium)).frame(width:20)
+                    .foregroundStyle(active ? EditSurfaceStyle.accent : EditSurfaceStyle.icon)
+                Text(page.rawValue).font(.system(size:13,weight:active ? .semibold : .regular))
+                Spacer(minLength:0)
+            }.padding(.horizontal,10).frame(height:33).contentShape(Rectangle())
+                .background(active ? EditSurfaceStyle.accent.opacity(0.14) : Color.primary.opacity(hovering ? 0.06 : 0),
+                            in:RoundedRectangle(cornerRadius:7))
+        }.buttonStyle(.plain).onHover { hovering = $0 }
+            .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
-private struct ProjectProtectionSettings: View {
-    @AppStorage(SequenceDependencies.legacyKey) private var previous = false
-    @State private var folders = UserDefaults.standard.stringArray(forKey: SequenceDependencies.foldersKey) ?? []
-
-    var body: some View {
-        Section("Protect Original Media") {
-            Toggle("Check earlier VideoNest project indexes", isOn: $previous).amberControl()
-            Text("Include registered Studio projects and queued exports from earlier local profiles, including 8.0 test builds. These profiles stay read-only.")
-                .font(.caption).foregroundStyle(.secondary)
-            ForEach(folders, id: \.self) { path in
-                HStack {
-                    Text(path).lineLimit(1).truncationMode(.middle).help(path)
-                    Spacer()
-                    Button("Stop Checking") { update(folders.filter { $0 != path }) }
-                }
+private struct SettingLine65: View {
+    let item: Setting65
+    let first: Bool
+    let last: Bool
+    let refresh: () -> Void
+    private var text: some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text(item.title).font(.system(size:13,weight:.medium)).fixedSize(horizontal:false,vertical:true)
+            if !item.detail.isEmpty {
+                Text(item.detail).font(.system(size:12.5)).foregroundStyle(EditSurfaceStyle.secondary)
+                    .lineSpacing(1.5).fixedSize(horizontal:false,vertical:true)
             }
-            Button("Add Project Folders…") {
-                let picker = NSOpenPanel()
-                picker.canChooseFiles = false
-                picker.canChooseDirectories = true
-                picker.allowsMultipleSelection = true
-                if picker.runModal() == .OK {
-                    update(Set(folders + picker.urls.map { $0.resolvingSymlinksInPath().path }).sorted())
-                }
+            if !item.scope.isEmpty || !item.recommended.isEmpty {
+                HStack(spacing:8) {
+                    if !item.scope.isEmpty { Text(item.scope).foregroundStyle(EditSurfaceStyle.secondary) }
+                    if !item.recommended.isEmpty {
+                        Text("Recommended · " + item.recommended).foregroundStyle(EditSurfaceStyle.accent)
+                    }
+                }.font(.system(size:11,weight:.medium)).fixedSize(horizontal:false,vertical:true)
             }
-            Text("Checks Studio, Quick Edit and portable projects directly in selected folders. Add subfolders separately. Other unregistered projects are excluded. Reconnect offline folders before cleanup.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
+        }.frame(maxWidth:.infinity,alignment:.leading)
     }
-
-    private func update(_ paths: [String]) {
-        folders = paths
-        UserDefaults.standard.set(paths, forKey: SequenceDependencies.foldersKey)
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack(spacing:12) {
+                text
+                if !item.stacked { item.control().frame(maxWidth:205,alignment:.trailing) }
+                if let reset = item.reset {
+                    Button { reset(); refresh() } label: {
+                        Image(systemName:"arrow.counterclockwise").font(.system(size:12)).frame(width:22,height:24)
+                    }.buttonStyle(.plain).disabled(!item.changed)
+                        .foregroundStyle(EditSurfaceStyle.secondary)
+                        .help("Restore default for " + item.title).accessibilityLabel("Reset " + item.title)
+                }
+            }
+            if item.stacked { item.control() }
+        }.padding(.horizontal,16).padding(.vertical,13)
+            .background(EditSurfaceStyle.panel)
+            .overlay(alignment:.bottom) { if !last { Divider().padding(.horizontal,16) } }
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius:first ? 11 : 0,bottomLeadingRadius:last ? 11 : 0,
+                                               bottomTrailingRadius:last ? 11 : 0,topTrailingRadius:first ? 11 : 0))
     }
 }

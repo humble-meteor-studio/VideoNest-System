@@ -58,6 +58,18 @@ import AVFoundation
             let l = rgb(middle,80), r = rgb(middle,240), boundary = rgb(middle,164)
             print(kind.rawValue, l, boundary, r)
             switch kind {
+            case .irisClose:
+                try check(rgb(middle,30)[2] > 220 && l[1] > 220 && r[0] > 220, "reverse iris")
+            case .blinds:
+                try check(rgb(middle,20)[2] > 220 && l[1] > 220 && r[0] > 220, "alternating strips")
+            case .curtain:
+                try check(boundary[2] > 220 && rgb(middle,32)[1] > 220 && rgb(middle,288)[0] > 220, "center reveal")
+            case .pushDown:
+                try check(rgb(middle,80,40)[2] > 220 && rgb(middle,80,140)[1] > 220, "push down")
+            case .whipPan:
+                try check(l[0] > 220 && r[2] > 220 && boundary[2] > 60 && boundary[0] > 60, "moving edge")
+            case .spinFade:
+                try check(l[1] > 130 && l[2] > 130 && r[0] > 130, "spin dissolve")
             case .iris:
                 try check(rgb(middle,30)[1] > 220 && l[2] > 220 && r[2] > 220 &&
                           rgb(middle,240,20)[0] > 220, "round iris mask")
@@ -87,7 +99,7 @@ import AVFoundation
             }
             let target = url(kind.rawValue + ".mov")
             let job = try NLEExportJob(project: project, sequenceID: seq.id, to: target, range: step*7..<step*10)
-            try check(Set(job.sources.map(\.id)) == [a.id,b.id], "unreserved outgoing media")
+            try check(Set(await job.sources.map(\.id)) == [a.id,b.id], "unreserved outgoing media")
             try await job.start()
             _ = try await job.wait()
             let movie = try await NLEImport.scan(target)

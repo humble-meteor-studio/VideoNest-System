@@ -328,11 +328,14 @@ struct ProjectSetupView: View {
                     }.frame(width: 184)
                 }
                 setting("Frame Rate") { ratePicker.frame(width: 184, alignment: .leading) }
-                setting("Rec.709 SDR") {
-                    Picker("Color depth", selection: $model.settings.bitDepth) {
-                        Text("8-bit").tag(8)
-                        Text("10-bit").tag(10)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width: 184)
+                setting("Color") {
+                    Picker("Color signal", selection: Binding(get: { model.settings.signal }, set: { newValue in
+                        model.settings.signal = newValue
+                        if newValue == .hlg { model.preferredDelivery = "hevc" }
+                    })) {
+                        ForEach(NLESettings.Signal.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().frame(width: 184)
+                        .help("HLG sequences use originals, SDR monitoring and 10-bit HEVC export.")
                 }
                 trackOptions
                 setting("Background") {
@@ -362,7 +365,7 @@ struct ProjectSetupView: View {
                 }
                 setting("Export") {
                     Picker("Preferred output", selection: $model.preferredDelivery) {
-                        ForEach(["render", "mp4", "hevc", "proRes", "proResHQ"], id: \.self) { mode in
+                        ForEach(model.settings.isHLG ? ["hevc"] : ["render", "mp4", "hevc", "proRes", "proResHQ"], id: \.self) { mode in
                             Text(outputTitle(mode, depth: model.settings.bitDepth)).tag(mode)
                         }
                     }.labelsHidden().frame(width: 184)
@@ -406,17 +409,8 @@ struct ProjectSetupView: View {
         VStack(spacing: 9) {
             tracks("Video Tracks", $model.videoTracks)
             tracks("Audio Tracks", $model.audioTracks)
-            setting("Audio") {
-                HStack(spacing: 4) {
-                    Picker("Sample rate", selection: $model.settings.sampleRate) {
-                        Text("44.1 kHz").tag(44100)
-                        Text("48 kHz").tag(48000)
-                    }.labelsHidden()
-                    Picker("Channels", selection: $model.settings.channels) {
-                        Text("Mono").tag(1)
-                        Text("Stereo").tag(2)
-                    }.labelsHidden()
-                }.frame(width: 184)
+            setting("Audio Settings") {
+                StudioSoundSettings(settings: $model.settings).frame(width: 184)
             }
         }
     }
@@ -789,8 +783,8 @@ private struct SetupPresetBrowser<RatePicker: View>: View {
             }
             Divider()
             Group {
-                Text("\(model.videoTracks) video · \(model.audioTracks) audio · \(format.bitDepth)-bit SDR")
-                Text("\(format.sampleRate == 48000 ? "48" : "44.1") kHz \(format.channels == 1 ? "mono" : "stereo") · Proxies \(model.proxies ? "on" : "off") · Auto-save \(model.autoSave ? "on" : "off")")
+                Text("\(model.videoTracks) video · \(model.audioTracks) audio · \(format.signal.rawValue)")
+                Text("\(format.audioName) · \(format.sampleRate == 44100 ? "44.1" : String(format.sampleRate/1000)) kHz · Proxies \(model.proxies ? "on" : "off") · Auto-save \(model.autoSave ? "on" : "off")")
                 Text("Start in  \(model.startWorkspace)    ·    Export  \(outputTitle(model.preferredDelivery, depth: format.bitDepth))")
                     .help("Opening workspace and preferred delivery format")
             }.font(.system(size: 12)).foregroundStyle(EditSurfaceStyle.text).lineLimit(1).minimumScaleFactor(0.9)

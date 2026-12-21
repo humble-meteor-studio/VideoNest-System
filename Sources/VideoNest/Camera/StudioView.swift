@@ -219,6 +219,13 @@ struct StudioView: View {
         }
       }
     }.frame(height: 24)
+      .previewScrub {
+        guard take != nil, work == nil else { return nil }
+        let fps = 30_000.0 / 1_001.0
+        return PreviewScrub(Double(frame)/fps,bounds:0...Double(end)/fps,present:{ seconds, _ in
+          seek(Int((seconds * fps).rounded()))
+        })
+      }
   }
 
   private var transport: some View {

@@ -17,7 +17,7 @@ export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/t
     -c:v libx264 -preset ultrafast -threads 2 -g 25 -bf 0 -c:a pcm_s16le source.mov
 shasum -a 256 source.mov > before.sha256
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 \
-    "$src"/NLE{Model,Import,AudioMixer,Picture,Playback,Operations,TrackControls}.swift "$src"/Camera/ExportDestination.swift \
+    "$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,AudioMixer,Picture,Playback,Operations,TrackControls}.swift "$src"/Camera/ExportDestination.swift \
     "$tests/NLELiveMixChecks.swift" -o check
 ./check
 shasum -a 256 -c before.sha256

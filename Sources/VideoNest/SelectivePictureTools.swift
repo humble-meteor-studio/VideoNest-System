@@ -130,7 +130,7 @@ struct SelectivePictureTools: View {
                 }
             }
             Picker("Shape", selection: property(mask, \.shape)) {
-                ForEach(PictureMask.Shape.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(PictureMask.Shape.allCases.filter { $0 != .object79 || mask.box.contour79 != nil || mask.keys.contains { $0.box.contour79 != nil } }, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).amberControl()
             Picker("Effect", selection: property(mask, \.effect)) {
                 ForEach(PictureMask.Effect.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -142,6 +142,11 @@ struct SelectivePictureTools: View {
             } else {
                 Button("Go to Masked Clip") { player.seek(clip.start) }
             }
+            if mask.effect == .saturation77 {
+                PictureSlider(name: "Saturation", value: mask.strength, range: 0...1) { value in
+                    change(mask) { $0.strength = value }
+                }
+            }
             if mask.effect == .blur || mask.effect == .pixelate {
                 PictureSlider(name: mask.effect == .blur ? "Blur radius" : "Block size", value: mask.strength, range: 0...1) { value in
                     change(mask) { $0.strength = value }
@@ -150,7 +155,7 @@ struct SelectivePictureTools: View {
             PictureSlider(name: "Feather", value: mask.feather, range: 0...1) { value in
                 change(mask) { $0.feather = value }
             }
-            Text("Track motion manually. Review the rendered movie, including transitions. Originals and project media stay unmasked.")
+            Text("Use Motion & Color Match to track or set keys manually. Check the movie and transitions. Originals and project media stay unmasked.")
                 .font(.caption).foregroundStyle(.secondary)
             Button("Remove Mask") {
                 let left = masks.filter { $0.id != mask.id }
@@ -203,6 +208,11 @@ struct SelectivePictureTools: View {
             dimension("Center Y", \.y, mask, source)
             dimension("Width", \.width, mask, source, minimum: 1)
             dimension("Height", \.height, mask, source, minimum: 1)
+            PictureSlider(name: "Rotation (°)", value: box.rotation79 ?? 0, range: -180...180) { degrees in
+                var next = box
+                next.rotation79 = degrees == 0 ? nil : degrees
+                place(next,mask,source:source)
+            }
         }.disabled(full)
     }
 
@@ -265,10 +275,15 @@ private struct MaskPositionPreview: View {
         let center = point ?? CGPoint(x: box.x*size.width, y: box.y*size.height)
         let outline = shape == .oval ? AnyShape(Ellipse()) : AnyShape(Rectangle())
         return ZStack {
-            outline.stroke(.black, lineWidth: 3)
-            outline.stroke(EditSurfaceStyle.overlayAccent, lineWidth: 1.5)
+            if shape == .object79 && box.contour79 != nil {
+                ContourOverlay79(box:box)
+            } else {
+                outline.stroke(.black, lineWidth: 3)
+                outline.stroke(EditSurfaceStyle.overlayAccent, lineWidth: 1.5)
+            }
         }
         .frame(width: box.width*size.width, height: box.height*size.height)
+        .rotationEffect(.degrees(box.rotation79 ?? 0))
         .position(center).frame(width: size.width, height: size.height).clipped().contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0)
             .updating($point) { value, state, _ in state = value.location }
@@ -278,5 +293,20 @@ private struct MaskPositionPreview: View {
                 next.y = min(1,max(0,value.location.y/max(1,size.height)))
                 commit(next)
             })
+    }
+}
+
+struct ContourOverlay79: View {
+    let box: PictureMask.Box
+    var body: some View {
+        SwiftUI.Canvas { context,size in
+            guard let matte = box.contour79 else { return }
+            let w = size.width / Double(matte.width), h = size.height / Double(matte.height)
+            var path = Path()
+            _ = matte.visit { y,a,b in
+                path.addRect(CGRect(x:Double(a)*w,y:Double(y)*h,width:Double(b-a)*w,height:h))
+            }
+            context.fill(path, with:.color(EditSurfaceStyle.overlayAccent.opacity(0.42)))
+        }.allowsHitTesting(false)
     }
 }

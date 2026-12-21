@@ -76,7 +76,7 @@ import Darwin
                         current = try await project.saveDraft()
                         lastError = nil
                     } catch {
-                        let message = "Could not save your recovery draft. Keep Edit open and use Save Project As… to save a copy elsewhere, even if media is offline. " + error.localizedDescription
+                        let message = "Could not save your recovery draft. Keep Edit open and save a new project copy elsewhere, even if media is offline. " + error.localizedDescription
                         if lastError != message { onError(message) }
                         lastError = message
                         continue

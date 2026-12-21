@@ -50,7 +50,21 @@ actor SequenceStorage {
 
 @MainActor final class SequenceEditor: ObservableObject {
     let tabID = UUID()
-    @Published var guideVisible = false
+    @Published var guideVisible = UserDefaults.standard.object(forKey: "studio9.guided") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(guideVisible, forKey: "studio9.guided") }
+    }
+    @Published var outputChoice = StudioOutputChoice()
+    @Published var studioProgress: StudioProgress?
+    private(set) var portraitSources = Set<UUID>()
+    @Published var guideJump: StudioTool?
+    @Published var studioMemory = StudioMemory()
+    @Published var storyboard = [StudioCard]()
+    var visibleReferences = [SequenceLibrary.Item]()
+    @Published var libraryCount = 0
+    @Published var libraryUnrated = 0
+    @Published var libraryOnlyPhotos = false
+    @Published var libraryImport = false
+    @Published var libraryPicked = [SequenceLibrary.Item]()
     @Published var motionExpanded = false
     @Published var audioDrafts = SequenceAudioDrafts()
     var mixerSection = SequenceMixer.Panel.tracks
@@ -84,6 +98,8 @@ actor SequenceStorage {
     var libraryFilter = SequenceLibrary.Filter.all
     var libraryGroup: UUID?
     var libraryRating = 0
+    var libraryProxyOnly = false
+    var studioTrackSizes: [UUID: (CGFloat?, [UUID: CGFloat], Bool)] = [:]
     var studioViewports: [UUID: (zoom: Double, offset: Int64)] = [:]
     var draggingTimeline = false
     @Published var cancelTimelineDrag = false
@@ -160,6 +176,7 @@ actor SequenceStorage {
     }
     let viewer = SourceMonitor()
     private var proxies = [UUID: NLESource]()
+    @Published var previewFormats = false
     @Published var exportOptions = false
     @Published var running: NLEExportJob?
     @Published var progress = 0.0
@@ -234,13 +251,21 @@ actor SequenceStorage {
         storage = SequenceStorage(store: store, draft: isDraft ? file?.revision : nil)
         SequenceDependencies.shared.setOpen(project, owner: owner)
         if file == nil && !pristine { capture() }
-        verify(at: project.playhead)
+        studioMemory = StudioMemory.load(project)
+        if let page = studioMemory.pages[sequence.id] {
+            workspaceChoice = page.tool.desk.rawValue
+            studioPanelState = (page.media, page.inspector, page.hidden, page.mixer)
+            selection = page.selection.intersection(sequence.tracks.flatMap(\.clips).map(\.id))
+            for (id, info) in studioMemory.pages { studioViewports[id] = (info.zoom, info.offset) }
+        }
+        verify(at: studioMemory.pages[sequence.id]?.position ?? project.playhead)
     }
 
     func verify(at position: Int64) {
         checking?.cancel()
         proxies = [:]
         warnings.removeAll()
+        portraitSources.removeAll()
         player.unload(at: max(0, min(position, indexed.duration - 1)))
         checkingMedia = true
         offline = Set(project.sources.map(\.id))
@@ -270,10 +295,10 @@ actor SequenceStorage {
                         self?.proxies[source.id] = proxy
                         if proxy == nil { self?.notice = "Proxy mismatch. Preview uses the original." }
                     }
-                    if let warning = await NLEImport.warning(source), !Task.isCancelled {
-                        self?.warnings[source.id] = warning
-                    }
+                    let info = await NLEImport.sourceInfo(source)
                     guard !Task.isCancelled else { return }
+                    if info.portrait { self?.portraitSources.insert(source.id) }
+                    if let warning = info.warning { self?.warnings[source.id] = warning }
                     self?.offline.remove(source.id)
                 }
             }
@@ -355,6 +380,7 @@ actor SequenceStorage {
     }
 
     func shutdown(discard: Bool = false) {
+        storeStudioPage()
         viewer.close()
         NLEProxyCache.protect([], owner: tabID)
         SequenceDependencies.shared.close(owner: owner)
@@ -375,15 +401,27 @@ actor SequenceStorage {
         player.pause()
         let needsRampCopy = document?.revision.supportsMultiStageRamp == false && project.hasMultiStageRamp
         let needsCreativeCopy = document?.revision.supportsCreative == false && project.needsCreativeFormat
-        let older = document?.revision.requiresNewFile == true || needsRampCopy || needsCreativeCopy
+        let needsAudioCopy = document != nil && document?.revision.studioFormat != true && project.sequences.contains(where: \.usesStudioAudio)
+        let needs10 = document?.revision.v10 == false && project.needsV10
+        let needs101 = document?.revision.v101 == false && project.needsV101
+        let needs102 = document?.revision.v102 == false && project.needsV102
+        let older = needs102 || needs101 || needs10 || document?.revision.requiresNewFile == true || needsRampCopy || needsCreativeCopy || needsAudioCopy
         let prior = asNew || older ? nil : document?.revision
         let url: URL
         if let prior { url = prior.url }
         else {
             let panel = NSSavePanel()
-            panel.nameFieldStringValue = older ? "\(sequence.name) 8.1.vnedit" : "\(sequence.name).vnedit"
-            panel.title = older ? "Save as VideoNest 8.1 Copy" : "Save Project As"
-            if needsCreativeCopy {
+            panel.nameFieldStringValue = older ? "\(sequence.name) 10.2.vnedit" : "\(sequence.name).vnedit"
+            panel.title = older ? "Save as VideoNest 10.2 Copy" : "Save Project As"
+            if needs102 {
+                panel.message = "These edits need VideoNest 10.2. Save a separate copy to keep your original project."
+            } else if needs101 {
+                panel.message = "These edits need VideoNest 10.1. Save a separate copy to keep your original project."
+            } else if needs10 {
+                panel.message = "These edits need VideoNest 10. Save a separate copy to keep your original project."
+            } else if needsAudioCopy {
+                panel.message = "Studio audio needs VideoNest 9.0. Choose a new file to keep the original readable in earlier versions."
+            } else if needsCreativeCopy {
                 panel.message = "Masks, chroma key and new transitions require VideoNest 8.1. Save a separate copy to keep your original project."
             } else if needsRampCopy {
                 panel.message = "Multi-stage ramps require build 56 or later. Save a new copy to keep the original readable in earlier builds."
@@ -395,7 +433,8 @@ actor SequenceStorage {
         }
         busy = "Saving…"
         savingTo = url
-        let snapshot = project
+        var snapshot = project
+        if prior == nil && (asNew || older) { snapshot.id = UUID() }
         var value = snapshot
         value.playhead = player.position
         let number = generation
@@ -403,6 +442,11 @@ actor SequenceStorage {
             defer { busy = nil; savingTo = nil }
             do {
                 document = try await storage.save(value, url: url, prior: prior)
+                if project.id != snapshot.id {
+                    history.reidentify(snapshot.id)
+                    SequenceDependencies.shared.setOpen(project, owner: owner)
+                    storeStudioPage()
+                }
                 saved = snapshot
                 saveIssue = nil
                 if number == generation { draftTask?.cancel() }
@@ -455,9 +499,10 @@ actor SequenceStorage {
         try NLEDocument.validate(next)
         let inputsChanged = project.sources != next.sources
         let changedSequence = project.activeSequenceID != next.activeSequenceID
+        if changedSequence { storeStudioPage() }
         try history.replace(next)
         SequenceDependencies.shared.setOpen(next, owner: owner)
-        let t = changedSequence ? (sequence.resumePosition ?? 0) : player.position
+        let t = changedSequence ? (studioMemory.pages[sequence.id]?.position ?? sequence.resumePosition ?? 0) : player.position
         if changedSequence { reviewTrackID = nil; inPoint = 0; outPoint = nil; routing = NLETrackRouting() }
         if inputsChanged { verify(at: t) } else { refresh(at: t) }
         capture()
@@ -466,10 +511,13 @@ actor SequenceStorage {
     func undo(redo: Bool) {
         guard busy == nil else { return }
         let old = project
-        if redo { history.redo() } else { history.undo() }
+        var next = history
+        if redo { next.redo() } else { next.undo() }
+        if old.activeSequenceID != next.project.activeSequenceID { storeStudioPage() }
+        history = next
         SequenceDependencies.shared.setOpen(project, owner: owner)
         if old.activeSequenceID != project.activeSequenceID { reviewTrackID = nil; routing = NLETrackRouting() }
-        let time = old.activeSequenceID == project.activeSequenceID ? player.position : (sequence.resumePosition ?? 0)
+        let time = old.activeSequenceID == project.activeSequenceID ? player.position : (studioMemory.pages[sequence.id]?.position ?? sequence.resumePosition ?? 0)
         if old.sources != project.sources { verify(at: time) } else { refresh(at: time) }
         if old != project { capture() }
     }

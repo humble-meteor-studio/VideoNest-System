@@ -69,7 +69,7 @@ struct NLEShot: Sendable {
             }
             guard clip.duration == clip.sourceOut - clip.sourceIn,
                   clip.frozenAt == nil, clip.reverse != true, (clip.ramp ?? 0) == 0,
-                  clip.transform == nil, clip.adjustments == nil, clip.pictureEffects == nil, clip.stabilization == nil, !clip.hasSelectiveEffects, clip.keyframes?.isEmpty != false,
+                  clip.transform == nil, clip.adjustments == nil, clip.pictureEffects == nil, clip.stabilization == nil, !clip.hasSelectiveEffects, !clip.advancedPicture, clip.keyframes?.isEmpty != false,
                   clip.audio == nil, clip.audioIndex == nil, clip.preservePitch != true,
                   clip.gain == 1, clip.opacity == 1, clip.scale == 1, clip.x == 0, clip.y == 0 else {
                 throw Issue("Choose a normal-speed picture without effects or keyframes.")

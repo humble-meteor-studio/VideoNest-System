@@ -20,7 +20,7 @@ film=first/media/film.mov
 "$ff" -nostdin -loglevel error -n -i "$film" -vf scale=192:96 "$enc[@]" first/proxy.mov
 "$ff" -nostdin -loglevel error -n -i "$film" -c copy first/temporary.mov
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 \
-    "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer,Variants}.swift "$src"/Camera/ExportDestination.swift \
+    "$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer,Variants}.swift "$src"/Camera/ExportDestination.swift \
     "$tests/NLEVariantChecks.swift" -o check
 ./check
 python3 - "$ff" <<'PY'

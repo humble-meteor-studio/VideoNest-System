@@ -12,7 +12,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
 mkdir home tmp
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/" NSUnbufferedIO=YES
-files=("$src"/NLE{Model,Import,Variants,AudioMixer,Picture,Playback,ExportJob,Writer,Document,RevisionFile}.swift
+files=("$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,Variants,AudioMixer,Picture,Playback,ExportJob,Writer,Document,RevisionFile}.swift
        "$src/Camera/ExportDestination.swift" "$tests/NLELayers.swift")
 shasum -a 256 "${files[@]}" "$tests/NLELayers.sh"
 xcrun swiftc -O -swift-version 6 -D NLE_PICTURE_TEST -target arm64-apple-macosx27.0 \

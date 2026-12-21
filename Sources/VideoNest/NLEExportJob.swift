@@ -31,13 +31,29 @@ struct NLEExportOptions: Codable, Equatable, Sendable {
             return pixels * fps * (self == .proResHQ ? 0.48 : 0.33)
         }
     }
+    var editRevision: String?
+    var wav: AudioWaveTarget?
+    var sidecar: Bool?
+    var fileExtension: String { sidecar == true ? "srt" : wav != nil ? "wav" : mode.fileExtension }
+    var label: String { sidecar == true ? "Subtitles · SRT" : wav.map { "WAV · " + $0.label } ?? mode.title }
     var mode = Mode.render
     var bitrate = 8_000_000
     var ranges: [Range<Int64>] = []
 
+    /// One margin for projected size and queue checks.
+    static func requiredSpace(estimate bytes: Int64) -> Int64 {
+        bytes + bytes / 20 + 1_048_576
+    }
+
+    static func availableSpace(at target: URL) -> Int64? {
+        let folder = target.deletingLastPathComponent()
+        return (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity.map(Int64.init)
+    }
+
     // Both the review and the queue show the expected file size. The queue
     // uses additional headroom only when checking disk capacity.
     func estimatedBytes(seconds: Double, format: NLESettings, hasAudio: Bool) -> Int64 {
+        if sidecar == true { return 8_388_608 }
         let audio = hasAudio ? Double((mode == .mp4 ? 12_000 : format.sampleRate * 4) * format.channels) : 0
         let video = mode.videoBytesPerSecond(format, bitrate: bitrate)
         return Int64(min(8e18, max(0, seconds * (video + audio))))
@@ -124,6 +140,8 @@ actor NLEExportJob {
         self.options = options
         try project.validate()
         guard let sequence = project.sequences.first(where: { $0.id == sequenceID }) else { throw Failure.range }
+        guard !sequence.settings.isHLG || options.mode == .hevc || options.mode == .audio || options.sidecar == true
+        else { throw NLESmartRender.Failure("HLG movies require HEVC Main 10. For SDR, change the sequence color space to Rec.709.") }
         guard (100_000...200_000_000).contains(options.bitrate),
               options.ranges.isEmpty || (!separate && (options.mode.rendered || options.mode == .audio)),
               options.ranges.allSatisfy({ !$0.isEmpty && $0.lowerBound >= 0 && $0.upperBound <= sequence.duration }),
@@ -134,13 +152,17 @@ actor NLEExportJob {
         else { throw Failure.range }
         let destination = url.standardizedFileURL
         guard url.isFileURL, url.host().map({ $0.isEmpty || $0 == "localhost" }) ?? true,
-              !url.path.utf8.contains(0), separate || destination.pathExtension.lowercased() == options.mode.fileExtension
+              !url.path.utf8.contains(0), separate || destination.pathExtension.lowercased() == options.fileExtension
         else { throw Failure.destination }
 
-        let sourceMap = SourceMap(sequence, sources: project.sources)
+        guard options.wav == nil || (options.mode == .audio && options.sidecar != true),
+              options.sidecar != true || (options.mode == .audio && options.ranges.isEmpty && !separate),
+              options.mode != .mp4 || (sequence.settings.channels <= 2 && sequence.settings.sampleRate <= 48_000)
+        else { throw Failure.state }
+        let sourceMap = SourceMap(sequence, sources: project.sources, audioOnly: options.mode == .audio)
         func part(_ path: URL, _ span: Range<Int64>) -> Part {
             Part(destination: path, range: span,
-                 sources: sourceMap.sources(in: options.ranges.isEmpty ? [span] : options.ranges))
+                 sources: options.sidecar == true ? [] : sourceMap.sources(in: options.ranges.isEmpty ? [span] : options.ranges))
         }
         let plan: [Part]
         if separate && !files.isEmpty {
@@ -148,7 +170,7 @@ actor NLEExportJob {
             plan = try files.map { name, region in
                 guard region.lowerBound >= 0, !region.isEmpty, region.upperBound <= sequence.duration,
                       name.utf8.count <= 250, !name.hasPrefix("."), !name.contains("/"), !name.contains(":"),
-                      !name.utf8.contains(0), name.hasSuffix("." + options.mode.fileExtension)
+                      !name.utf8.contains(0), name.hasSuffix("." + options.fileExtension)
                 else { throw Failure.destination }
                 return part(destination.appendingPathComponent(name, isDirectory: false), region)
             }
@@ -156,7 +178,7 @@ actor NLEExportJob {
             guard let track = sequence.tracks.first(where: { $0.kind == .video }), !track.clips.isEmpty
             else { throw Failure.range }
             plan = track.clips.sorted { $0.start < $1.start }.enumerated().map { index, clip in
-                let name = Self.filename(index + 1, title: clip.name) + "." + options.mode.fileExtension
+                let name = Self.filename(index + 1, title: clip.name) + "." + options.fileExtension
                 return part(destination.appendingPathComponent(name, isDirectory: false), clip.start..<clip.end)
             }
         } else {
@@ -198,15 +220,22 @@ actor NLEExportJob {
         private let table: [UUID: NLESource]
         private var extendedEnds = [UUID: Int64]()
 
-        init(_ sequence: NLESequence, sources: [NLESource]) {
-            clips = sequence.tracks.flatMap(\.clips)
+        init(_ sequence: NLESequence, sources: [NLESource], audioOnly: Bool = false) {
+            clips = sequence.tracks.filter { !audioOnly || $0.kind == .audio }.flatMap(\.clips)
             table = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
             for track in sequence.tracks {
                 var previous: NLEClip?
                 for clip in track.clips.sorted(by: { $0.start < $1.start }) {
                     if let length = clip.transition?.duration ?? clip.audioCrossfade,
                        let previous, previous.end == clip.start {
-                        extendedEnds[previous.id] = clip.start + length
+                        // History starts *after* the outgoing blend ends. A range
+                        // can need both the transition and the ensuing effect.
+                        let priorEnd = extendedEnds[previous.id] ?? clip.start
+                        extendedEnds[previous.id] = priorEnd + min(max(0, length), .max - priorEnd)
+                    }
+                    if track.kind == .audio {
+                        let lookback = sequence.audioLookback(for: clip, bus: track.audioBus)
+                        extendedEnds[clip.id] = clip.end + min(max(0, lookback), .max - clip.end)
                     }
                     previous = clip
                 }
@@ -254,7 +283,11 @@ actor NLEExportJob {
                 let picture = try NLEPicture(project, sequenceID: sequenceID)
                 for part in parts {
                     try Task.checkCancellation()
-                    try await NLEWriter.render(self, part: part, picture: picture)
+                    if options.sidecar == true {
+                        try await writeCaptions(part, sequence: picture.sequence)
+                    } else {
+                        try await NLEWriter.render(self, part: part, picture: picture)
+                    }
                     completedCount += 1
                 }
                 status = .completed(destination)
@@ -268,6 +301,27 @@ actor NLEExportJob {
                 throw error
             }
         }
+    }
+
+    private func writeCaptions(_ part: Part, sequence: NLESequence) async throws {
+        let span = part.range
+        let cues = sequence.marks.compactMap { mark -> NLEMark? in
+            guard mark.subtitle == true, mark.start < span.upperBound, mark.end > span.lowerBound else { return nil }
+            var cue = mark
+            cue.start = max(mark.start, span.lowerBound) - span.lowerBound
+            cue.end = min(mark.end, span.upperBound) - span.lowerBound
+            return cue
+        }
+        guard !cues.isEmpty else { throw SequenceText.Failure("No subtitles in the selected interval.") }
+        let data = try SequenceText.encode(cues, format: .srt)
+        let output = try MovieDestination(part.destination, extension: "srt")
+        try data.write(to: output.temporary, options: .withoutOverwriting)
+        try output.seal()
+        guard try Data(contentsOf: output.temporary) == data else { throw Failure.destination }
+        try checkStamps(part)
+        try await verifiedForPublication(output.temporary)
+        try Task.checkCancellation()
+        try output.publish()
     }
 
     func cancel() {

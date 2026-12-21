@@ -6,7 +6,7 @@ set -euo pipefail
 cd "${0:A:h:h}"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-multitrack.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
-files=(Sources/VideoNest/NLE{Model,Import,AudioMixer,Operations,TrackControls}.swift Tests/NLETrackControlsChecks.swift)
+files=(Sources/VideoNest/{Analysis77,Ramp77,StudioMotion77}.swift Sources/VideoNest/NLE{Model,Import,AudioMixer,Operations,TrackControls}.swift Tests/NLETrackControlsChecks.swift)
 shasum -a 256 "${files[@]}" Tests/NLETrackControls.sh
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 "${files[@]}" -o "$scratch/check"
 cd "$scratch"

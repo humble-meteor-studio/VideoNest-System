@@ -34,14 +34,14 @@ enum ProjectSetupMode: String, Codable, CaseIterable {
     @Published private(set) var favoriteNames = Set<String>()
     @Published private(set) var recentNames = [String]()
     @Published var startWorkspace = "Edit"
-    @Published var preferredDelivery = "render"
+    @Published var preferredDelivery = ProjectCreation.defaultDelivery
     @Published private(set) var suggestedName = ""
     private var selectedPlan: ProductionPlan?
     private var beforeTemplate: ProjectPreset?
     private var customDraft: ProjectPreset?
 
     var production: ProductionPlan? {
-        guard selectedPlan != nil || startWorkspace != "Edit" || preferredDelivery != "render" else { return nil }
+        guard selectedPlan != nil || startWorkspace != "Edit" || preferredDelivery != ProjectCreation.defaultDelivery else { return nil }
         var plan = selectedPlan ?? ProductionPlan(videoNames: [], audioNames: [], workspace: startWorkspace,
                                                    delivery: preferredDelivery)
         plan.workspace = startWorkspace
@@ -109,7 +109,7 @@ enum ProjectSetupMode: String, Codable, CaseIterable {
         func fields(_ preset: ProjectPreset) -> [(String, String)] {
             let s = preset.settings
             let plan = preset.production ?? ProductionPlan(videoNames: [], audioNames: [], workspace: "Edit",
-                                                            delivery: "render").resized(videoTracks: preset.videoTracks, audioTracks: preset.audioTracks)
+                                                            delivery: ProjectCreation.defaultDelivery).resized(videoTracks: preset.videoTracks, audioTracks: preset.audioTracks)
             let bg = s.background ?? NLEBackground()
             let delivery = ["mp4": "H.264 MP4", "render": "H.264 MOV", "hevc": "HEVC MOV",
                             "proRes": "ProRes 422", "proResHQ": "ProRes 422 HQ"]
@@ -242,7 +242,7 @@ enum ProjectSetupMode: String, Codable, CaseIterable {
     static let defaultKey = "projectSetup.default"
     private static let lastKey = "projectSetup.last"
     private static let presetsKey = "projectSetup.presets"
-    private static let folderKey = "projectSetup.folder"
+    static let folderKey = "projectSetup.folder"
     private let defaults: UserDefaults
     private let store: NLEDocumentStore
     private let expectedIDs: [URL: String]?
@@ -304,7 +304,7 @@ enum ProjectSetupMode: String, Codable, CaseIterable {
         if mode == .automatic { automaticFallback = settings }
         selectedPlan = p.production
         startWorkspace = p.production?.workspace ?? "Edit"
-        preferredDelivery = p.production?.delivery ?? "render"
+        preferredDelivery = settings.isHLG ? "hevc" : (p.production?.delivery ?? ProjectCreation.defaultDelivery)
         if mode == .custom { customDraft = p }
         videoTracks = p.videoTracks
         audioTracks = p.audioTracks

@@ -33,6 +33,8 @@ final class DuplicateComparisonPlayer: ObservableObject {
     @Published private(set) var solo = false
     private(set) var stamps = [URL: CacheStamp]()
     private var urls: [URL] = []
+    // Side slots follow the requested pair, even when A failed to decode.
+    func displaySlot(for url: URL) -> Int? { urls.firstIndex(of: url) }
     private var generation = UUID()
     private var request = UUID()
     private var pending = 0
@@ -223,6 +225,22 @@ final class DuplicateComparisonPlayer: ObservableObject {
             let fps = side.info.videoTracks.first?.frameRate ?? 30
             seek(to: time + Double(count) / fps)
         }
+    }
+
+    func beginScrub() -> PreviewScrub? {
+        guard ready, !dragging else { return nil }
+        let id = generation
+        let session = PreviewScrub(current,bounds:0...duration,present:{ [weak self] time, final in
+            guard let self, self.generation == id, self.dragging else { return }
+            if final { self.position = time }
+            else if self.pending == 0 { self.seek(to:time) }
+        }, end:{ [weak self] allow in
+            guard let self, self.generation == id else { return }
+            if !allow { self.playing = false }
+            self.scrub(false)
+        })
+        if session != nil { scrub(true) }
+        return session
     }
 
     func scrub(_ active: Bool) {

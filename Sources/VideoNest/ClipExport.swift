@@ -39,10 +39,12 @@ enum ClipExport {
         let isPassthrough: Bool
         let estimatedBytes: Int64?
         let outputSize: CGSize?
+        let previewTransform: CGAffineTransform
         fileprivate let segments: [Segment]
         fileprivate let renditions: [URL: CacheStamp]
         fileprivate let preparedURLs: [URL: URL]
         fileprivate let bitrate: Bitrate?
+        func checkSources() throws { try ClipExport.check(segments, renditions) }
         func preview(_ clips: [Segment], settings: Settings) async throws -> Plan {
             try ClipExport.check(segments, renditions)
             return try await ClipExport.prepare(clips, settings: settings, preparedURLs: preparedURLs)
@@ -297,6 +299,7 @@ enum ClipExport {
         details += " Other tracks and subtitles are omitted. Metadata may change."
         return Plan(duration: seconds, fileExtension: ext, method: method, details: details, lossWarnings: warnings,
                     isPassthrough: reason == nil, estimatedBytes: estimate, outputSize: size,
+                    previewTransform: video == nil ? firstTransform : .identity,
                     segments: segments, renditions: renditions, preparedURLs: preparedURLs, bitrate: bitrate,
                     composition: composition, video: video, preset: preset, fileType: type, hasAudio: hasAudio)
     }
@@ -454,6 +457,27 @@ extension ClipExport {
         reporting.cancel()
     }
 
+    // A track tick is not a frame. A cut inside a displayed frame can
+    // legitimately return the preceding PTS. Prove coverage in presentation
+    // order, accounting for edit lists, without guessing from nominal FPS.
+    private static func coveringFrameEnd(_ track: AVAssetTrack, at time: CMTime,
+                                         actual: CMTime) async throws -> CMTime {
+        guard let part = try await track.load(.segments).first(where: {
+            !$0.isEmpty && $0.timeMapping.target.containsTime(time)
+        }) else { throw Failure.verify }
+        let map = part.timeMapping
+        let source = CMTimeMapTimeFromRangeToRange(time, fromRange: map.target, toRange: map.source)
+        guard let sample = track.makeSampleCursor(presentationTimeStamp: source) else { throw Failure.verify }
+        let pts = sample.presentationTimeStamp
+        let start = CMTimeMapTimeFromRangeToRange(pts, fromRange: map.source, toRange: map.target)
+        guard start.isNumeric, start == actual, start <= time else { throw Failure.verify }
+        let duration = sample.currentSampleDuration
+        let next = sample.stepInPresentationOrder(byCount: 1) == 1
+            ? sample.presentationTimeStamp : pts + duration
+        guard next.isNumeric, next > source else { throw Failure.verify }
+        return min(map.target.end, CMTimeMapTimeFromRangeToRange(next, fromRange: map.source, toRange: map.target))
+    }
+
     private static func verify(_ url: URL, plan: Plan) async throws {
         let asset = localAsset(url)
         let (playable, duration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
@@ -491,9 +515,7 @@ extension ClipExport {
                 let lower = max(cursor, span.start)
                 let upper = min(end, span.end)
                 guard lower < upper else { throw Failure.verify }
-                // A re-encoder can quantize a cut to the preceding or next
-                // output tick. Probe just inside both edges and allow the
-                // preceding tick only when the cut falls between ticks.
+                // Probe both sides of each join, inside the output track.
                 let floor = lower.convertScale(scale, method: .roundTowardNegativeInfinity)
                 let ceil = lower.convertScale(scale, method: .roundTowardPositiveInfinity)
                 let last = upper.convertScale(scale, method: .roundTowardNegativeInfinity)
@@ -502,8 +524,17 @@ extension ClipExport {
                 for time in firstProbe == lastProbe ? [firstProbe] : [firstProbe, lastProbe] {
                     try Task.checkCancellation()
                     let image = try await frames.image(at: time)
-                    guard image.actualTime.isNumeric, image.actualTime >= floor, image.actualTime < upper
+                    guard image.actualTime.isNumeric, image.actualTime < upper
                     else { throw Failure.verify }
+                    if image.actualTime < floor {
+                        let next = try await coveringFrameEnd(video, at: time, actual: image.actualTime)
+                        guard next > time else { throw Failure.verify }
+                        // Also decode the first complete frame on the new side.
+                        if next < upper {
+                            let following = try await frames.image(at: next)
+                            guard following.actualTime == next else { throw Failure.verify }
+                        }
+                    }
                 }
                 cursor = end
             }

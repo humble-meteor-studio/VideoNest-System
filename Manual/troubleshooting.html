@@ -4,7 +4,7 @@
 <ol>
   <li>Make sure the original file is available locally. In Studio, choose <strong>Project → Append Media…</strong> and select the file. Some MKV, AVI, WebM and ASF recordings need a separate working copy.</li>
   <li>If <strong>Save Studio Media</strong> appears, choose a folder you can keep with the project and click <strong>Prepare Copies</strong>. Play through the new clip and save. Studio references the prepared copy, so keep it alongside the original.</li>
-  <li>If playback also fails, enable <strong>Settings → Playback → Allow Compatibility Playback</strong> and reopen the video. For a damaged recording, <a href="#health">check the file and save a repaired copy</a> before editing.</li>
+  <li>If playback also fails, enable <strong>Settings → Playback → Play additional video formats</strong> and reopen the video. For a damaged recording, <a href="#health">check the file and save a repaired copy</a> before editing.</li>
 </ol>
 
 <h2>Media is offline after moving files</h2>
@@ -31,14 +31,14 @@
 <h2>Black bars or cropped faces</h2>
 <ol>
   <li>Open the sequence name menu and check <strong>Sequence Settings…</strong>. A phone movie in portrait orientation might need 1080 × 1920 instead of 1920 × 1080. Make a <a href="#sequences">duplicate sequence</a> before changing the format.</li>
-  <li>In <strong>Edit</strong>, select the problem clip and open <strong>Inspector → Transform</strong>. Choose <strong>Fit</strong> to show the full image or <strong>Fill</strong> to remove bars by cropping the edges.</li>
+  <li>In <strong>02 Edit → Precision Edit</strong>, select the problem clip and open <strong>Inspector → Transform</strong>. Choose <strong>Fit</strong> to show the full image or <strong>Fill</strong> to remove bars by cropping the edges.</li>
   <li>Adjust the position and press <kbd>Return</kbd>. Check both ends of the shot, then check the export dimensions. For a complete phone workflow, see <a href="#social">make a vertical video</a>.</li>
 </ol>
 
 <h2>No sound in the movie</h2>
 <ol>
   <li>Play the original video. In Studio, look for an audio clip beneath the picture. If the track is empty, check whether <strong>Audio</strong> was set to <strong>Off</strong> during import. Use <a href="#sources-insert-a-selected-passage">Source</a> with Video off and an available audio target to place the matching sound at the same start time.</li>
-  <li>In <strong>Audio → Tracks</strong>, unmute the intended track and turn off Solo on other tracks. Watch the meters. Reverse playback silences the affected sound.</li>
+  <li>In <strong>03 Enhance → Audio → Mix</strong>, unmute the intended track and turn off Solo on other tracks. Watch the meters. Reverse playback silences the affected sound.</li>
   <li>Apply pending audio previews and open <strong>Review Export…</strong> again. If it says <strong>No audio track</strong>, check the selected interval includes audible clips. Play it before queueing a new file. See <a href="#audio">mix audio</a>.</li>
 </ol>
 
@@ -52,8 +52,8 @@
 <h2>I saved a project but cannot find the movie</h2>
 <ol>
   <li>A .vnedit file stores your editing decisions. Open the project in Studio and select the sequence you want to share.</li>
-  <li>Choose <strong>Deliver → H.264 · MP4 → Review Export…</strong>. Use <strong>Entire Sequence</strong>, click <strong>Choose Destination…</strong> and give the movie a new name. Click <strong>Add to Queue</strong>.</li>
-  <li>Open <strong>Export Queue…</strong> and wait for <strong>Verified</strong>. Click the folder icon to reveal the movie in Finder. See <a href="#deliver">export a movie</a> for additional formats.</li>
+  <li>Choose <strong>05 Export → Output → H.264 · MP4 → Review Export…</strong>. Use <strong>Entire Sequence</strong>, click <strong>Choose Destination…</strong> and give the movie a new name. Click <strong>Add to Queue</strong>.</li>
+  <li>Open <strong>Export Queue…</strong> and wait for <strong>Completed</strong>. Click the folder icon to reveal the movie in Finder. See <a href="#deliver">export a movie</a> for additional formats.</li>
 </ol>
 
 <h2>The export failed or shows an old edit</h2>
@@ -69,3 +69,24 @@
   <li>Choose <strong>Recover as Copy…</strong> and give the recovered project a new location. Play the last section you edited and check the sources.</li>
   <li>For earlier saved work, check <strong>Project Manager → Restore as Copy…</strong> for a previous save or named version. See <a href="#projects">save and recover projects</a>.</li>
 </ol>
+
+<h2>The stage opened the wrong tool</h2>
+<ol><li>Look just after the five numbered stages. The current tool name is a menu. Open it and choose the tool you need. For the standard timeline choose <strong>02 Edit → Precision Edit</strong>.</li>
+<li>If the advice row is missing, click <strong>Free</strong>. To recover skipped suggestions, open the clipboard menu and choose <strong>Reset Suggestions</strong>. See the <a href="#studio">Studio map</a>.</li></ol>
+
+<h2>Check passed but export is blocked</h2>
+<ol><li>Confirm that the report covers this edit, interval and format. A pending destination means space still needs checking. Choose the output drive and <a href="#check">run a fresh check</a>.</li>
+<li>Check the total space for all files going to each volume. Use a new name. Reconnect originals and resolve outstanding audio previews.</li>
+<li>For MP4 check the master is mono or stereo at 44.1 or 48 kHz. Preserve a multichannel master by using a <a href="#formats">compatible PCM format</a>.</li></ol>
+
+<h2>Only the WAV or subtitles were exported</h2>
+<ol><li>Open <strong>05 Export → Finished</strong> and look for a full movie receipt for the active edit. Check the <a href="#queue">queue</a> for an interrupted file.</li>
+<li>If the movie was never requested, reopen <a href="#delivery-set">Delivery Set</a>. Check the movie format box you need, clear completed extras and choose a fresh name.</li></ol>
+
+<h2>My interview is only on one side</h2>
+<ol><li>Solo the dialogue track and listen to each microphone in <a href="#channels">Channel Configuration</a>. For two independent microphones choose Dual Mono and center the voices.</li>
+<li>Clear the solo buttons. Check track balance, mute, group routing and the system output device. Apply the preview and play a short export.</li></ol>
+
+<h2>The second display is blank or review actions are unavailable</h2>
+<ol><li>Pause playback. Choose <strong>View → Displays → Bring All Windows Back</strong>. Confirm that the current file is visible locally before rating or moving it.</li>
+<li>Check that macOS uses extended screens, identify them again and <a href="#displays">reassign the output</a>. Confirm the audio device before resuming.</li></ol>

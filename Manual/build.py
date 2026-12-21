@@ -8,8 +8,24 @@ from pathlib import Path
 from topics import groups, shots, related, beginner, advanced, pins
 
 root = Path(__file__).resolve().parent
-def png(path):
-    return 'data:image/png;base64,' + b64encode(path.read_bytes()).decode()
+def inline(path):
+    return f'data:image/{path.suffix[1:]};base64,' + b64encode(path.read_bytes()).decode()
+
+def dimensions(path):
+    with path.open('rb') as image:
+        header = image.read(30)
+    if path.suffix == '.png':
+        return struct.unpack('>II', header[16:24])
+    if header[8:16] == b'WEBPVP8 ':
+        return struct.unpack('<HH', header[26:30])
+    raise ValueError(f'Expected a PNG or simple lossy WebP image in {path}')
+
+assets = {}
+for path in (root/'images').iterdir():
+    if path.suffix in ('.png', '.webp'):
+        if path.stem in assets:
+            raise ValueError(f'Duplicate image name {path.stem}')
+        assets[path.stem] = path
 
 nav = '<a href="#home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Overview</a>'
 nav += ('<button type="button" id="toggle-groups"><svg aria-hidden="true" viewBox="0 0 24 24">'
@@ -38,17 +54,33 @@ for group, topics in groups.items():
             heading = task.split('</h2>')[0][4:]
             slug = re.sub('[^a-z0-9]+','-',unescape(heading).lower()).strip('-')
             anchor = key + '-' + slug
+            # SettingsPage65.guideURL opens these stable links directly.
+            if key == 'settings' and slug != 'check-your-version-and-licenses':
+                category = {'files-folders':'files','media-protection':'protection',
+                            'keyboard-shortcuts':'keys','storage-privacy':'storage'}.get(slug, slug)
+                anchor = f'settings-{category}-65'
             toc += f'<a href="#{anchor}">{heading}</a>'
             tasks[i] = task.replace('<h2>',f'<h2 id="{anchor}">',1)
         for pos, name, caption in shots[key]:
+            if not 1 <= pos <= len(tasks):
+                raise ValueError(f'Bad section for {key}/{name}')
+
             if name not in images:
-                images[name] = png(root/'images'/(name+'.png'))
+                images[name] = inline(assets[name])
                 source = f'id="img-{name}" src="{images[name]}"'
             else:
                 source = f'data-copy="img-{name}"'
-            with (root/'images'/(name+'.png')).open('rb') as image:
-                width, height = struct.unpack('>II',image.read(24)[16:])
+            width, height = dimensions(assets[name])
             build = 58 if name.startswith(('AG','Quick','Shelf')) else 59
+            credit = f'Build {build}'
+            if name in {'Watch', 'Home-review', 'home-cleanUp', 'home-quickEdit', 'home-studio'}:
+                credit = 'VideoNest 10.2 · Build 83'
+            elif name.startswith('v9-'):
+                credit = 'VideoNest 9.0 · Build 64'
+            elif name == 'park-cut':
+                credit = 'Example at 25 fps'
+            elif assets[name].suffix == '.webp':
+                credit += ' · Simulated footage'
             markers, labels = '', ''
             for number, (x, y, direction, label) in enumerate(pins.get(name, []), 1):
                 markers += (f'<span aria-hidden="true" class="pin {direction}" '
@@ -59,7 +91,7 @@ for group, topics in groups.items():
                 f'<span class="photo" style="--ratio:{width/height:.6f}">'
                 f'<img width="{width}" height="{height}" loading="lazy" alt="{escape(caption)}" {source}>'
                 f'{markers}</span></button><figcaption>{escape(caption)}{legend}'
-                f'<small>Build {build} · Click to enlarge</small></figcaption></figure>')
+                f'<small>{credit} · Click to enlarge</small></figcaption></figure>')
         links = ''.join(f'<a href="#{other}">{titles[other]} →</a>' for other in related[key])
         pages += (f'<article id="{key}" data-level="{level}" data-tags="{tags}" hidden><h1>{title}</h1>{intro}'
                   f'<div class="toc"><strong>On this page</strong>{toc}</div>{"".join(tasks)}'
@@ -67,8 +99,21 @@ for group, topics in groups.items():
     nav += '</details>'
     cards += '</div>'
 
-html = (root/'template.html').read_text()
-for name, value in dict(nav=nav, cards=cards, pages=pages, logo=png(root/'AppIcon.png'),
+workflow = [
+    ('Media', 'media sources scenes review proxies'),
+    ('Edit', 'edit cut storyboard quotes compare assembly transitions speed tracks'),
+    ('Enhance', 'effects color audio channels enhance routing titles recording inspector'),
+    ('Check', 'check compare displays troubleshooting'),
+    ('Export', 'deliver delivery-set queue finished formats exchange')
+]
+stages = ''
+for number, (stage, keys) in enumerate(workflow, 1):
+    if set(keys.split()) - titles.keys():
+        raise ValueError(f'Unknown tool in {stage}')
+    stages += (f'<button aria-expanded="false" aria-controls="stage-tools" data-pages="{keys}">'
+               f'<b>0{number}</b> {stage}</button>')
+html = (root/'template.html').read_text().replace('{{stages}}', stages)
+for name, value in dict(nav=nav, cards=cards, pages=pages, logo=inline(root/'AppIcon.png'),
                         css=(root/'guide.css').read_text(), js=(root/'guide.js').read_text()).items():
     html = html.replace('{{'+name+'}}', value)
 ids = re.findall(r' id="([^"]+)"',html)
@@ -77,7 +122,7 @@ if len(ids) != len(set(ids)):
 for dest in re.findall(r'href="#([^"]+)"',html):
     if dest not in ids:
         raise ValueError(dest)
-if set(images) != {p.stem for p in (root/'images').glob('*.png')}:
+if set(images) != set(assets):
     raise ValueError('Unused screenshot')
 if pins.keys() - images.keys():
     raise ValueError('Unknown image in annotation list')

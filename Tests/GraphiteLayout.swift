@@ -109,15 +109,16 @@ import SwiftUI
                     throw Failure(message: "primary \(section) \(model.primaryAction)")
                 }
                 try snapshot("\(section.rawValue)-\(fresh ? "empty" : "filled")")
+                try await Task.sleep(for: .milliseconds(100))
                 if size.width == 900 && fresh {
                     switch section {
                     case .cleanUp:
-                        try await click(490, 296, expect: .duplicates)
-                        try await click(633, 296, expect: .health)
-                        try await click(562, 330, expect: .library)
-                    case .review: try await click(484, 309, expect: .startReview)
-                    case .quickEdit: try await click(555, 305, expect: .quickEdit)
-                    case .studio: try await click(615, 305, expect: .template)
+                        try await click(490, 373, expect: .duplicates)
+                        try await click(633, 373, expect: .health)
+                        try await click(562, 409, expect: .library)
+                    case .review: try await click(484, 387, expect: .startReview)
+                    case .quickEdit: try await click(555, 387, expect: .quickEdit)
+                    case .studio: try await click(540, 150, expect: .newProject)
                     case .watch: break
                     }
                 }
@@ -125,8 +126,8 @@ import SwiftUI
                     switch section {
                     case .review: try await click(765, 322, expect: .resumeReview)
                     case .studio:
-                        try await click(765, 322, expect: .project(entries[0].url))
-                        try await click(309, 450, expect: .project(entries[1].url))
+                        try await click(540, 150, expect: .project(entries[0].url))
+                        try await click(330, 395, expect: .project(entries[1].url))
                     default: break
                     }
                 }
@@ -134,7 +135,7 @@ import SwiftUI
         }
         if size.width == 440 { try await click(186, 15, expect: .back) }
         if size.width == 900 {
-            try await click(874, 395)
+            try await click(838, 33)
             guard model.previewsHidden else { throw Failure(message: "eye") }
         } else {
             model.previewsHidden = true

@@ -19,7 +19,7 @@ enum PlaybackError: LocalizedError {
         case .unavailable: "Cannot read the file. Check the drive connection and your permission to read the file."
         case .unsupported: "This Mac could not play the file. Check that the download or copy is complete, or try an MP4 copy with H.264 video and AAC audio."
         case .unsupportedAudio: "This Mac could not play the audio file. Check that the file is complete, or try an AAC or MP3 copy."
-        case .compatibilityDisabled: "This file did not play directly. In Settings, turn on Allow Compatibility Playback, then reopen the file to try again."
+        case .compatibilityDisabled: "This file did not play directly. In Settings → Playback, turn on Play additional video formats, then reopen the file to try again."
         }
     }
 }
@@ -337,10 +337,59 @@ final class Playback: ObservableObject {
     @Published private(set) var reviewed = 0
     @Published private(set) var preparingReviews = false
     @Published var displayReady = true
+    // A generation names one load and one receiving surface, even on a retry
+    // of the same URL. No reference from a previous surface can unlock it.
+    @Published private(set) var reviewGeneration = UUID()
+    private(set) var externalReview = false
+    private var receivedGeneration: UUID?
+    private var explicitFailureChoice: UUID?
+    var requiresDisplayReceipt = false
+    private weak var receivedItem: AVPlayerItem?
+    var needsDisplayReceipt: Bool {
+        requiresDisplayReceipt && (receivedGeneration != reviewGeneration || receivedItem !== player.currentItem)
+    }
+    private var reviewSurfaceReady: Bool {
+        !requiresDisplayReceipt || ((cameraActive && !externalReview || !needsDisplayReceipt) &&
+            VideoDisplays.shared.reviewWindow(external: externalReview) != nil)
+    }
+    func setExternalReview(_ external: Bool) {
+        if !external { camera?.resumeLocalReview() }
+        externalReview = external
+        reviewGeneration = UUID()
+    }
+    func acknowledgePicture(_ file: URL, generation: UUID, external: Bool, window: NSWindow) {
+        guard needsDisplayReceipt, generation == reviewGeneration, external == externalReview,
+              activeFile == file, phase == .ready, window === VideoDisplays.shared.reviewWindow(external: external) else { return }
+        receivedItem = player.currentItem
+        receivedGeneration = generation
+        objectWillChange.send()
+    }
+    func allowFileAction(_ file: URL, generation: UUID) {
+        guard generation == reviewGeneration, activeFile == file,
+              selectedIdentity != nil, (try? MediaSelection(file)) == selectedIdentity else { return }
+        if case .failed = phase {} else if phase != .cancelled { return }
+        explicitFailureChoice = generation
+        objectWillChange.send()
+    }
+    var failureChoiceRequired: Bool {
+        guard requiresDisplayReceipt, explicitFailureChoice != reviewGeneration else { return false }
+        if case .failed = phase { return true }
+        return phase == .cancelled
+    }
+
     @Published private(set) var reviewHint: String?
     private var hintTask: Task<Void, Never>?
     private var checkpointTask: Task<Void, Never>?
-    private var heldDecision: URL?
+    private var heldDecision: URL? {
+        didSet { if heldDecision == nil { revisitOrigin = nil } }
+    }
+    private struct ReviewOrigin {
+        let file: URL
+        let id: String
+        let seconds: Double
+        let frame: Int?
+    }
+    private var revisitOrigin: ReviewOrigin?
     private var progress = ReviewProgress()
     private var reviewTask: Task<Void, Never>?
     private var pendingResume: (file: URL, seconds: Double)?
@@ -351,6 +400,9 @@ final class Playback: ObservableObject {
     var visibleVideoCount: Int { visible.videoCount }
     var totalVideoCount: Int { visible.totalVideoCount }
     var visiblePosition: Int? { queue.flatMap { visible.position(of: $0.index) } }
+    var willSwitchPicture: ((URL) -> Void)?
+    var didSwitchPicture: (() -> Void)?
+    @Published var showingPreviousPicture = false
     var activeFile: URL? { noMoreMatches ? nil : queue?.current }
 
     func refreshVisibleFiles() {
@@ -397,11 +449,12 @@ final class Playback: ObservableObject {
         legacy: ProcessInfo.processInfo.environment["VIDEONEST_REGRESSION_DIR"] == nil
             ? URL.applicationSupportDirectory.appending(path: "app.humblemeteor.videonest.preview360") : nil)
     private var canMoveSelection: Bool {
-        guard !fileOperation, !homePresented else { return false }
+        guard !showingPreviousPicture else { return false }
+        guard !fileOperation, !homePresented, !failureChoiceRequired else { return false }
         guard browser.preview == nil, !browser.loading, filterProgress == nil,
               visiblePosition != nil, activeFile != nil, openError == nil else { return false }
         if cameraActive {
-            guard let take = queue?.currentTake, take.reviewable, let camera, camera.current == take,
+            guard reviewSurfaceReady, let take = queue?.currentTake, take.reviewable, let camera, camera.current == take,
                   camera.canRate, !preparingReviews else { return false }
         }
         if reviewing { return canSkipReview }
@@ -426,6 +479,10 @@ final class Playback: ObservableObject {
     private var openTask: Task<Void, Never>?
     init() {
         engineChanges = engine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        engine.nextWatchFile = { [weak self] in
+            guard let self, self.ordinaryWatch else { return nil }
+            return self.neighbor(1)
+        }
         engine.shouldAutoplay = { [weak self] in
             guard let self else { return false }
             return self.workspace == .player && !self.homePresented && !self.showsDuplicates && !self.quickReview.isRunning
@@ -872,7 +929,11 @@ final class Playback: ObservableObject {
     private func restoreSelection(_ saved: ReviewSession, files: [URL]) {
         if saved.finished == true && reviewing { endSelection(); return }
         let restored = reviews.restoredFile(saved, in: files)
-        guard let file = restored.flatMap({ visibleFiles.contains($0) ? $0 : nil }) ?? visibleFiles.first else {
+        let selected = restored.flatMap { visibleFiles.contains($0) ? $0 : nil }
+        // A saved correction can be outside the rating filter. The first visible
+        // row may be skipped or already visited, including in older sessions.
+        let fallbackIndex = restored.flatMap { progress.indices[$0] } ?? -1
+        guard let file = selected ?? (reviewing ? visible.next(after: fallbackIndex, matching: remainingInPass) : visibleFiles.first) else {
             endSelection()
             return
         }
@@ -935,8 +996,10 @@ final class Playback: ObservableObject {
               selection.move(index - selection.index) else { return }
         progress.ended = false
         noMoreMatches = false
+        willSwitchPicture?(url)
         queue = selection
-        loadCurrent()
+        loadCurrent(navigation: true)
+        didSwitchPicture?()
     }
 
     func cancelPreparation() {
@@ -1009,7 +1072,13 @@ final class Playback: ObservableObject {
     }
     func captureFrame() async -> CIImage? { await engine.captureFrame() }
 
-    private func loadCurrent() {
+    var ordinaryWatch: Bool {
+        workspace == .player && !reviewing && !homePresented && !showsDuplicates && !editingVideo &&
+            !cameraActive && !fileOperation && !quickReview.isRunning && browser.preview == nil
+    }
+
+    private func loadCurrent(navigation: Bool = false) {
+        reviewGeneration = UUID()
         quickReview.cancel()
         guard let url = activeFile else { closePlayback(); return }
         browser.updateSelection(in: sessionFolder, file: url)
@@ -1023,7 +1092,7 @@ final class Playback: ObservableObject {
             // Start the selected file's asynchronous probe before releasing the
             // lenses. Item installation returns to this actor after close.
             cameraFailure = nil
-            engine.open(url, resume: resume)
+            engine.open(url, resume: resume, watchNavigation: navigation && ordinaryWatch)
             if let cameraPlayer, cameraPlayer.current != nil { cameraPlayer.closeIntegrated() }
         }
         if workspace == .player && reviewing && reviewSamples && resume == nil { quickReview.startSamples(self) }
@@ -1223,9 +1292,63 @@ final class Playback: ObservableObject {
 }
 
 extension Playback {
+    private func inReviewScope(_ file: URL) -> Bool {
+        allowed?.contains(file) != false && queue?.matches(file, query: searchTerm) == true
+    }
+
+    private func remainingInPass(_ file: URL) -> Bool {
+        guard let id = reviews.cachedID(for: file), !progress.visited.contains(id) else { return false }
+        return showingSkipped == progress.skipped.contains(id)
+    }
+
+    private var reviewPosition: Double {
+        guard phase == .ready else { return 0 }
+        let seconds = camera.map { Double($0.frame) / frameRate } ?? engine.hevc?.currentTime ?? player.currentTime().seconds
+        return seconds.isFinite ? max(0, seconds) : 0
+    }
+
+    private var returnToPass: ReviewOrigin? {
+        guard reviewing, heldDecision == activeFile, visiblePosition == nil,
+              let origin = revisitOrigin, reviews.cachedID(for: origin.file) == origin.id,
+              visibleFiles.contains(origin.file), remainingInPass(origin.file) else { return nil }
+        return origin
+    }
+
     var progressTarget: URL? {
-        guard let id = progress.lastRatedID else { return nil }
-        return visibleFiles.first { reviews.cachedID(for: $0) == id }
+        guard reviewing, !fileOperation, !preparingReviews, !browser.loading, browser.preview == nil,
+              filterProgress == nil, let id = progress.lastRatedID, let queue else { return nil }
+        // Only bypass the rating pass. Keep the session, search and file scope intact.
+        var target: URL?
+        for file in queue.files where reviews.cachedID(for: file) == id {
+            guard target == nil else { return nil }
+            target = file
+        }
+        guard let target, queue.canReview(target), inReviewScope(target),
+              reviewFilter != nil || showingSkipped || visibleFiles.contains(target) else { return nil }
+        return target
+    }
+
+    func previousRatedVideo() {
+        guard let file = progressTarget, let id = progress.lastRatedID else { return }
+        guard reviews.liveID(for: file) == id else {
+            hint("The file changed. Check the selection again.")
+            return
+        }
+        if visibleFiles.contains(file) { select(file); return }
+        if homePresented { dismissHome() }
+        quickReview.cancel()
+        if activeFile != file || reviewPassEnded {
+            var origin: ReviewOrigin?
+            if let current = activeFile, visiblePosition != nil, let id = reviews.cachedID(for: current) {
+                origin = ReviewOrigin(file: current, id: id, seconds: reviewPosition, frame: camera?.frame)
+            }
+            pendingResume = (file, 0)
+            activate(file)
+            revisitOrigin = origin
+        }
+        guard activeFile == file else { return }
+        heldDecision = file
+        hint("Previous rated video · Outside the current filter")
     }
 
     var reviewSamples: Bool { progress.samples }
@@ -1275,11 +1398,11 @@ extension Playback {
         if !reviewing {
             guard phase == .ready, reviews.session(for: folder)?.scope == nil else { return }
         }
-        let seconds = phase == .ready ? (camera.map { Double($0.frame) / frameRate } ?? engine.hevc?.currentTime ?? player.currentTime().seconds) : 0
-        var saved = ReviewSession(file: file, position: seconds.isFinite ? max(0, seconds) : 0, sort: fileSort.rawValue,
+        let origin = returnToPass
+        var saved = ReviewSession(file: origin?.file ?? file, position: origin?.seconds ?? reviewPosition, sort: fileSort.rawValue,
                                   search: fileQuery, reviewFilter: reviewFilter, smartFilters: try? JSONEncoder().encode(currentFilter),
                                   sidebarVisible: UserDefaults.standard.bool(forKey: "sidebarPinned"), reviewEnabled: reviewing && !ending)
-        saved.cameraFrame = camera?.frame
+        saved.cameraFrame = origin == nil ? camera?.frame : origin?.frame
         if reviewing {
             saved.reviewFolder = folder
             saved.reviewDate = Date()
@@ -1292,10 +1415,8 @@ extension Playback {
             saved.samples = reviewSamples
             saved.skippedIDs = progress.skipped
             saved.passIDs = progress.visited
-            saved.remaining = reviewPassEnded ? 0 : visibleFiles.count { url in
-                guard let id = reviews.cachedID(for: url) else { return false }
-                return !progress.visited.contains(id) && (showingSkipped || !progress.skipped.contains(id))
-            }
+            saved.remaining = reviewPassEnded ? 0 : visibleFiles.count { remainingInPass($0) }
+            if heldDecision == activeFile && visiblePosition == nil && saved.remaining == 0 { saved.finished = true }
             saved.lastRatedID = progress.lastRatedID
             saved.knownIDs = reviews.currentIDs
         }
@@ -1350,6 +1471,7 @@ extension Playback {
         quickReview.cancel()
         preparingReviews = false
         reviewing = false
+        heldDecision = nil
         progress = ReviewProgress()
         reviewFilter = nil
         reviewed = 0
@@ -1409,22 +1531,30 @@ extension Playback {
     var canSkipReview: Bool {
         guard reviewing, !homePresented, !fileOperation, !preparingReviews, !browser.loading, browser.preview == nil,
               !reviewPassEnded, filterProgress == nil, openError == nil, let file = activeFile,
-              !MediaQueue.isAudio(file) else { return false }
-        if cameraActive { return phase == .ready || cameraFailure != nil || camera?.message != nil }
+              !MediaQueue.isAudio(file), inReviewScope(file) else { return false }
+        if cameraActive { return (phase == .ready && reviewSurfaceReady) || cameraFailure != nil || camera?.message != nil }
         return mediaReadyForFileAction
     }
 
     private var mediaReadyForFileAction: Bool {
-        if case .failed = phase { return true }
-        if phase == .cancelled { return true }
-        guard phase == .ready, let file = activeFile else { return false }
+        guard !showingPreviousPicture else { return false }
+        if case .failed = phase { return !failureChoiceRequired }
+        if phase == .cancelled { return !failureChoiceRequired }
+        guard phase == .ready, let file = activeFile, MediaQueue.isAudio(file) || reviewSurfaceReady else { return false }
         if let direct = engine.hevc { return direct.image != nil }
         return (MediaQueue.isAudio(file) || displayReady) && player.currentItem?.status == .readyToPlay
     }
     var canRate: Bool {
-        canSkipReview && phase == .ready && reviews.storageError == nil &&
+        !showingPreviousPicture && canSkipReview && phase == .ready && reviews.storageError == nil &&
         (!cameraActive || (camera?.canRate == true && camera?.current == queue?.currentTake)) &&
         (visiblePosition != nil || activeFile == heldDecision)
+    }
+
+    func outputChanged(_ message: String) {
+        quickReview.stop()
+        camera?.pauseForOutputChange()
+        engine.pauseForOutputChange()
+        hint(message)
     }
 
     private func hint(_ text: String) {
@@ -1441,6 +1571,7 @@ extension Playback {
             if browser.preview != nil { hint("Return to the review folder to rate a video.") }
             else if reviews.storageError != nil { hint("Reviews are read-only.") }
             else if reviewPassEnded { hint("Select a group to continue reviewing.") }
+            else if let file = activeFile, !inReviewScope(file) { hint("Select a matching video or clear the filters.") }
             else if phase != .ready || !displayReady || preparingReviews { hint("Wait for the video to be ready.") }
             else { hint("Select a video in this review.") }
             return nil
@@ -1456,13 +1587,8 @@ extension Playback {
 
     private func advanceReview(after file: URL) {
         guard let queue else { return }
-        let next = visible.next(after: queue.index) { candidate in
-            guard candidate != file, let id = self.reviews.cachedID(for: candidate),
-                  !self.progress.visited.contains(id) else { return false }
-            if self.showingSkipped { return self.progress.skipped.contains(id) }
-            // All Videos deliberately includes existing ratings. The status
-            // filters already restrict the visible list for narrower passes.
-            return !self.progress.skipped.contains(id)
+        let next = returnToPass?.file ?? visible.next(after: queue.index) { candidate in
+            candidate != file && remainingInPass(candidate)
         }
         if let next { activate(next) }
         else { endSelection() }

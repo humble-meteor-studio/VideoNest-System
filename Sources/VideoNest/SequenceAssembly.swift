@@ -177,26 +177,30 @@ enum SequenceAssembly {
     }
 
     static func multicam(_ project: inout NLEProject, index: Int, angles: [NLECameraAngle], audio: Bool,
-                         name: String) throws {
+                         name: String, master: NLECameraAngle? = nil) throws {
         let videos = project.sources.filter { $0.audioOnly != true && $0.isStill != true }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, (2...4).contains(angles.count), let first = angles.first,
+        guard !title.isEmpty, (2...4).contains(angles.filter { $0.lane == nil }.count), let first = angles.first,
               let reference = videos.first(where: { $0.id == first.id }) else {
             throw Issue("Name the multicam sequence and choose two to four cameras.")
         }
+        let lengths = Dictionary(videos.map { ($0.id,$0.duration) }, uniquingKeysWith: { a,_ in a })
+        guard NLECameraAngle.valid(angles, lengths: lengths) else {
+            throw Issue("Check the camera groups. Each take needs a unique source and must not overlap another take on the same angle.")
+        }
         for angle in angles {
             guard let video = videos.first(where: { $0.id == angle.id }), angle.offset < reference.duration,
-                  Int128(angle.offset) + Int128(video.duration) > 0 else {
+                  angle.aligned(video.duration) > 0 else {
                 throw Issue("All angles must overlap the reference. Check the camera offsets.")
             }
         }
         var picture = NLEClip(sourceID: first.id, start: 0, sourceIn: 0, sourceOut: reference.duration)
         picture.angleCut = true
         picture.name = "A · " + reference.url.lastPathComponent
-        let sound = NLEClip(sourceID: first.id, start: 0, sourceIn: 0, sourceOut: reference.duration)
+        let sound = try audio ? [masterClip(master ?? first, duration: reference.duration, in: project)] : []
         let sequence = NLESequence(name: title, settings: project.sequences[index].settings, tracks: [
             .init(name: "Angles", kind: .video, clips: [picture]),
-            .init(name: "Master", kind: .audio, clips: audio ? [sound] : [])
+            .init(name: "Master", kind: .audio, clips: sound)
         ], cameraAngles: angles)
         var next = project
         next.sequences.append(sequence)
@@ -210,12 +214,12 @@ enum SequenceAssembly {
     static func cut(_ project: inout NLEProject, index: Int, angle: UUID, at position: Int64) throws {
         var seq = project.sequences[index]
         guard let cameras = seq.cameraAngles, let step = seq.settings.frameDuration, step > 0,
-              let n = cameras.firstIndex(where: { $0.id == angle }),
+              let target = cameras.first(where: { $0.id == angle }),
+              let n = cameras.filter({ $0.lane == nil }).firstIndex(where: { $0.id == target.key }),
               let source = project.sources.first(where: { $0.id == angle }), position >= 0
         else { throw Issue("Choose a camera and a time inside the multicam sequence.") }
         let tick = position / step * step
-        let sourceIn = Int128(tick) - Int128(cameras[n].offset)
-        guard sourceIn >= 0, sourceIn < source.duration else { throw Issue("The chosen camera has no picture here.") }
+
         let rows = seq.tracks.indices.filter { seq.tracks[$0].kind == .video && seq.tracks[$0].clips.contains {
             $0.angleCut == true && $0.start <= tick && $0.end > tick
         } }
@@ -225,26 +229,33 @@ enum SequenceAssembly {
         }
         let old = seq.tracks[row].clips[i]
         try check(seq, clips: [old.id])
-        var plain = NLEClip(id: old.id, sourceID: old.sourceID, start: old.start, sourceIn: old.sourceIn, sourceOut: old.sourceOut)
+        var plain = NLEClip(id: old.id, sourceID: old.sourceID, start: old.start, sourceIn: old.sourceIn, sourceOut: old.sourceOut, duration: old.duration)
         plain.angleCut = true
         plain.name = old.name
-        guard old == plain, let current = cameras.first(where: { $0.id == old.sourceID }),
-              current.offset == old.start - old.sourceIn else {
+        guard old == plain, let current = cameras.first(where: { $0.id == old.sourceID }), current.matches(old) else {
             throw Issue("Cut angles before changing clip effects, grouping or timing.")
         }
         guard angle != old.sourceID else { return }
-        let until = Int64(clamping: Int128(cameras[n].offset) + Int128(source.duration))
+        // Each text edit may introduce a jump in the original interview.
+        // Derive the sync origin from the outgoing clip on this side of the edit.
+        let origin = current.aligned(old.sourceIn) - old.start
+        let sourceIn = target.local(tick + origin)
+        guard sourceIn >= 0, sourceIn < source.duration,
+              source.presentationTime(at: Int64(sourceIn)) != nil || source.presentationTimes.isEmpty else {
+            throw Issue("The chosen camera has no picture here.")
+        }
+        let until = target.aligned(source.duration) - origin
         let end = until >= old.end ? old.end : until / step * step
         guard end > tick else { throw Issue("There is no complete frame left on this camera.") }
         var parts = [NLEClip]()
         if old.start < tick {
             var lead = old
             lead.duration = tick - old.start
-            lead.sourceOut = old.sourceIn + lead.duration
+            lead.sourceOut = current.local(tick + origin)
             parts.append(lead)
         }
         var insert = NLEClip(sourceID: angle, start: tick, sourceIn: Int64(sourceIn),
-                             sourceOut: Int64(sourceIn) + (end - tick))
+                             sourceOut: min(source.duration, target.local(end + origin)), duration: end - tick)
         insert.name = ["A","B","C","D"][n] + " · " + source.url.lastPathComponent
         insert.angleCut = true
         parts.append(insert)
@@ -252,11 +263,36 @@ enum SequenceAssembly {
             var tail = old
             tail.id = UUID()
             tail.start = end
-            tail.sourceIn = old.sourceIn + (end - old.start)
+            tail.sourceIn = current.local(end + origin)
             tail.duration = old.end - end
             parts.append(tail)
         }
         seq.tracks[row].clips.replaceSubrange(i...i, with: parts)
+        // A shorter source schedules a fallback. If the editor cuts back to
+        // that camera earlier, the fallback must not become a phantom edit.
+        // Match every property, including timing and source continuity.
+        let insertedID = insert.id
+        for following in [true, false] {
+            let clips = seq.tracks[row].clips
+            guard let here = clips.firstIndex(where: { $0.id == insertedID }),
+                  let neighbour = clips.firstIndex(where: { following ? $0.start == insert.end : $0.end == insert.start })
+            else { continue }
+            let other = clips[neighbour]
+            guard other.sourceID == angle,
+                  following ? other.sourceIn == insert.sourceOut : other.sourceOut == insert.sourceIn,
+                  !seq.marks.contains(where: { $0.anchor == .clip(other.id) }) else { continue }
+            var expected = NLEClip(id: other.id, sourceID: angle, start: other.start,
+                                   sourceIn: other.sourceIn, sourceOut: other.sourceOut, duration: other.duration)
+            expected.angleCut = true
+            expected.name = insert.name
+            guard expected == other, target.matches(other) else { continue }
+            insert.start = min(insert.start, other.start)
+            insert.sourceIn = min(insert.sourceIn, other.sourceIn)
+            insert.sourceOut = max(insert.sourceOut, other.sourceOut)
+            insert.duration += other.duration
+            seq.tracks[row].clips[here] = insert
+            seq.tracks[row].clips.remove(at: neighbour)
+        }
         var next = project
         next.sequences[index] = seq
         try NLEDocument.validate(next)

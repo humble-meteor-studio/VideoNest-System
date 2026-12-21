@@ -1,67 +1,32 @@
-<p>Open <strong>Settings…</strong> from the application menu or press <kbd>⌘,</kbd>. General and Playback control the Player. Studio covers project setup and media protection. Sidebar and Review control how you browse and rate videos.</p>
+<p>Press <kbd>⌘,</kbd> to open Settings. Press <kbd>⌘F</kbd> to search across categories. You can change a setting directly in the results. Press Escape in the search field to clear the search.</p><p>Use the curved arrow to restore one value. Reset Category lists the changes before you confirm. It keeps projects, protected folders, ratings and files.</p>
 
-<h2>General · Set up the Player</h2>
-<ol>
-  <li>Turn on <strong>Start new files paused</strong> to inspect the opening frame before playback. Enable <strong>Automatically load matching subtitle files</strong> to use available sidecar subtitles.</li>
-  <li>Enter the <strong>Skip Interval</strong> in seconds. The default is five seconds and the minimum is one.</li>
-  <li>Enable <strong>Keep the bottom bar visible</strong> to leave playback controls on screen.</li>
-</ol>
-
-<h2>General · Choose how to archive files</h2>
-<ol>
-  <li>Under <strong>Archiving</strong>, enter a single <strong>Folder Name</strong>. The default is <strong>archive</strong>. Archiving moves the actual video, so check project dependencies first.</li>
-  <li>Enable <strong>Include matching SRT subtitles</strong> to move matching captions with the video.</li>
-  <li>Click <strong>Archive Key</strong> and press a single letter, number, symbol or function key without modifiers. The default is <kbd>A</kbd>. Press <kbd>Esc</kbd> to cancel. Choose another key if Review already uses it.</li>
-</ol>
-
-<h2>Playback · Choose compatibility and languages</h2>
-<ol>
-  <li>If a video fails to open, turn on <strong>Allow Compatibility Playback</strong>, then reopen it. VideoNest can use its built-in decoder or repackage supported AVI, MKV, WebM and WMV/ASF files. Some files need temporary disk space.</li>
-  <li>Under <strong>Preferred Languages</strong>, choose <strong>Audio</strong> and <strong>Subtitles</strong> separately, or keep either on <strong>Automatic</strong>.</li>
-  <li>Open a file with several language tracks to check the result. A file must contain the requested language for the Player to select it.</li>
-</ol>
-
-<h2>Playback · Correct a sound delay</h2>
-<ol>
-  <li>Use a local file with one video track, one audio track and no embedded subtitles. Find a visible sound cue such as a hand clap.</li>
-  <li>Adjust <strong>Audio Delay</strong> in 50 ms steps, up to two seconds either way. If the sound comes too early, use a positive value. If it comes late, use a negative value.</li>
-  <li>Replay the cue and click <strong>Reset</strong> to return to zero when finished. To change the timing in an edited movie, use Studio’s <a href="#audio">audio tools</a>.</li>
-</ol>
-
-<h2>Studio · Include projects in media checks</h2>
-<ol>
-  <li>Before cleaning up media, reconnect external project drives. Under <strong>Protect Original Media</strong>, enable <strong>Check earlier VideoNest project indexes</strong> to include registered Studio projects and queued exports from earlier local profiles. Those profiles stay read-only.</li>
-  <li>Click <strong>Add Project Folders…</strong> and select directories containing Studio, Quick Edit or portable projects. Add nested project folders separately. VideoNest checks only the projects directly inside each selected folder.</li>
-  <li>Review the list for missing or offline locations. Other unregistered projects are outside these checks. <strong>Stop Checking</strong> removes a folder from the list.</li>
-</ol>
-
-<h2>Studio · Control new project setup</h2>
-<ol>
-  <li>Enable <strong>Skip setup for the next new project</strong> to open one empty, unsaved timeline with the last settings. The previous name and media stay behind.</li>
-  <li>To show setup again, turn the option off. <strong>Reset Project Defaults</strong> also clears the preferred setup and keeps saved presets and existing projects intact. Choose a new default in <a href="#media">New Project</a>.</li>
-</ol>
-
-<h2>Sidebar · Browse nested folders</h2>
-<ol>
-  <li>Enable <strong>Show Subfolders</strong> to browse directories or <strong>Include Videos in Subfolders</strong> to combine their videos in one list. Large trees can take longer to load.</li>
-  <li>Turn on <strong>Show Archive Folder</strong> to include archived items. Hidden archive folders are skipped.</li>
-  <li>Enable <strong>Remember Folder Position</strong> to retain the selected file and scroll position during this session. Leave <strong>Auto-play When Entering Folder</strong> off to keep the current video playing until you choose another.</li>
-</ol>
-
-<h2>Review · Sample and rate a folder</h2>
-<ol>
-  <li>Enable <strong>Review Mode</strong>, then <strong>Play samples during review</strong>. Enable <strong>Advance after rating</strong> to move on after a decision.</li>
-  <li>Under <strong>Quick Review</strong>, choose 1–20 clips per video and 1–60 seconds per clip. Set <strong>Minimum video length</strong>. Shorter videos play in full in Review Mode.</li>
-  <li>Choose <strong>Play sound</strong> if you need audio. Review pauses after the last sample for a decision. A separate option controls whether Quick Review continues to the next video outside Review Mode.</li>
-  <li>Enable <strong>Resume folders paused at the last position</strong> to pick up a review later.</li>
-</ol>
-
-<h2>Review · Customize keys and clear local data</h2>
-<ol>
-  <li>Under <strong>Review shortcuts</strong>, click an action’s key and press one unmodified key. Common defaults are <kbd>K</kbd> for Keep, <kbd>R</kbd> for Review Again, <kbd>X</kbd> for Remove Later, <kbd>U</kbd> for Clear Rating and <kbd>S</kbd> for Skip.</li>
-  <li>Use <strong>Unassign</strong> to release a key. The archive key lives in General. <kbd>⌘Delete</kbd> still moves a file to Trash and <kbd>⌘Z</kbd> remains available for Undo. Remove Later only sets a rating.</li>
-  <li>Under <strong>Local data</strong>, choose <strong>Clear History…</strong> or <strong>Clear Ratings…</strong> only if you intend to clear that information for <strong>all folders</strong>. Read the confirmation before proceeding. Clearing history also turns off paused folder resume.</li>
-</ol>
+<h2>General</h2>
+<p>Choose a Home section for launches without a file. Remember folder position lasts until you quit. Resume folders paused keeps the last video and position across launches. Turn off tips here to hide related suggestions in Settings.</p>
+<h2>Appearance</h2>
+<p>Pin the sidebar or bottom bar while watching. For unpinned controls, move the pointer to the corresponding edge of the player. Choose how long they stay visible after the pointer leaves.</p>
+<h2>Playback</h2>
+<p>Under Finder, select a video format to check its current default. In the copy installed in Applications, choose Use VideoNest and confirm if macOS asks. This changes the default app for that file type in your account. Your files stay intact. Some extensions share one type. To choose another player, use Finder → Get Info → Open with → Change All. Reset Category leaves macOS defaults alone.</p>
+<p>Choose whether to start paused and how far the arrow keys skip. Play additional video formats enables compatibility playback and may create temporary copies. Support depends on the tracks in each file.</p>
+<h2>Audio</h2>
+<p>Check the Mac sound output and choose a preferred track language. For a local file with one video track and one audio track, add delay if sound arrives early or subtract delay if it arrives late. Reopen the video to hear the result. Studio mixes and exports are separate.</p>
+<h2>Subtitles</h2>
+<p>Choose a language and whether to load matching external subtitles automatically. Use the preview to compare four text sizes and a solid background. Styling applies to external subtitles.</p>
+<h2>Displays</h2>
+<p>Check which screens are connected and choose a layout. Display identification has a separate duration. Leave folder paths hidden when presenting to an audience. See <a href="#displays">working with a second display</a>.</p>
+<h2>Files &amp; Folders</h2>
+<p>Show folders individually or combine nested videos in one list. Large trees can take longer. Renaming the archive changes where future moves go. For example, archiving Movies/Video.mp4 into a folder named archive moves it to Movies/archive/Video.mp4. Enable matching SRT moves if you want to keep external subtitles alongside archived videos.</p>
+<h2>Review</h2>
+<p>Open a video folder in Player before starting Review. Choose whether to advance after a rating. Set the number and length of samples, sound and the minimum video length. Shorter videos play in full in Review and are skipped in standalone Quick Review.</p>
+<h2>Studio</h2>
+<p>Use <strong>Intelligent Guidance</strong> to turn on Studio suggestions. Choose a default folder for new projects. Skipping setup once uses your previous settings for a blank timeline. Resetting saved defaults keeps existing projects and presets. Project choices override the preview proxy default.</p>
+<h2>Media Protection</h2>
+<p>Review the project checks that run before moving or deleting files. Enable <strong>Protect media used in older projects</strong> to check registered projects and queued exports in known earlier profiles, including 9.0, 10.0, 10.1 and 10.2 development builds. Use <strong>Add Project Folders…</strong> for unregistered documents. Add each subfolder separately and reconnect missing drives before using <strong>Check Access</strong>. Earlier profiles are checked without importing or modifying them. Projects outside the registered locations may be unknown to VideoNest.</p>
+<h2>Keyboard Shortcuts</h2>
+<p>Search for an action by name. For Archive or a rating, click an editable shortcut and press the new key, or press Escape to cancel. Resolve conflicting assignments before continuing. Use the clear control to leave a shortcut unassigned. See <a href="#shortcuts">keyboard shortcuts</a> for fixed commands.</p>
+<h2>Storage &amp; Privacy</h2>
+<p>Hide previews and recent history on Home while keeping your data. Refresh disk usage to measure known caches and temporary files. Clearing folder history also turns off resume. Clearing ratings removes decisions across folders. Each requires a separate confirmation and leaves the videos in place.</p>
+<h2>Advanced</h2>
+<p>Adjust the preview proxy storage limit after active proxy jobs finish. Lowering it keeps existing copies. Copy system information when reporting a problem. The report excludes file names, paths, project data and hardware identifiers.</p>
 <h2>Check your version and licenses</h2>
 <ol><li>Choose <strong>VideoNest → About VideoNest</strong>. Compare the version and build underneath the app name with the caption below a guide image. Some controls differ between builds.</li>
-<li>Use <strong>Read the VideoNest License</strong>, <strong>Read the FFmpeg License</strong> or <strong>Third-Party Notices</strong> to open the corresponding document.</li></ol>
+<li>Expand <strong>Licenses &amp; Notices</strong>. Choose <strong>VideoNest License</strong>, <strong>Playback &amp; FFmpeg</strong> or <strong>Third-Party Notices</strong> to open the corresponding document.</li></ol>

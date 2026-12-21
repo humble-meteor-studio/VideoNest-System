@@ -1,11 +1,36 @@
-<p>Send the cut to another editor using a timeline file. These files do not contain the footage. For a finished movie with effects, titles and sound, <a href="#deliver">render a movie</a>.</p>
-<h2>Send multiple tracks as OpenTimelineIO</h2>
+<p>Exchange a timeline for editing with <strong>OpenTimelineIO (OTIO)</strong> or <strong>Final Cut Pro XML (FCPXML)</strong>. Both files contain cuts and absolute local paths. Send the original media separately only when you have permission to share it.</p>
+<p><strong>Protect private footage.</strong> Clips that link to originals lose masks, blur and other redactions. Even hidden tracks can expose unredacted originals. For a private screening, send only a checked <a href="#deliver">rendered movie</a>.</p>
+<h2>Send a multitrack timeline</h2>
 <ol>
-<li><a href="#sequences">Duplicate the sequence</a> and work on the copy. Remove freezes, speed changes, alternate audio channels and audio offsets. Check each source link.</li>
-<li>Choose <strong>Project → Export Multitrack Cuts as OTIO…</strong>. Save with the <code>.otio</code> extension.</li>
-<li>Review the file before sharing. It includes local paths, clip names, track order, cuts and gaps. Effects, masks, transitions, titles and mix levels are omitted. Anyone with access to the sources can see the unmasked picture. Share only a rendered, reviewed movie if those details must stay hidden.</li>
-<li>Open the timeline in the receiving editor, relink authorized footage and compare with a reference movie. Check sound placement at the first and last cuts.</li>
+<li>Apply or discard audio previews. Choose <strong>Project → Export Multitrack Cuts as OTIO…</strong> or <strong>Export Multitrack Cuts as FCPXML…</strong>.</li>
+<li>Read the transfer report. It identifies affected tracks, clips and source files. In and Out use non-drop timecode at the sequence rate. Out is exclusive. A suffix such as <code>+735t</code> gives the exact subframe remainder in ticks, with 35,280,000 ticks per second. Source marks use source time.</li>
+<li>When speed changes, clock drift correction, freezes, reversed playback, alternate audio or offsets need rendering, choose <strong>Render &amp; Export…</strong>. Give the new local folder an unused name. Keep <code>Timeline.otio</code> or <code>Timeline.fcpxml</code>, <code>Transfer.txt</code> and the numbered MOV files together. Keep the originals available. Moving the folder may require relinking.</li>
+<li>Each affected clip becomes its own normal-speed MOV with the clip’s edits applied, no extra handles and no other tracks. SDR picture uses ProRes 422, HLG uses HEVC, and audio clips use PCM. Picture is opaque. Check overlays and blends. Muted and hidden tracks may also generate files. Ordinary cuts still refer to the originals. Transitions become cuts. Titles, markers, adjustment layers and the track mix stay in Studio.</li>
+<li>To leave out incompatible clips, choose <strong>Review Gaps…</strong> and check the listed intervals before choosing <strong>Export With Gaps…</strong>. This option is unavailable if gaps would shorten the sequence. For ordinary cuts, choose <strong>Export Simplified Copy…</strong>. Keep the <code>.otio</code> or <code>.fcpxml</code> extension and use an unused filename.</li>
+<li>For SDR, select <strong>Include reference movie</strong> before exporting to render the full original sequence with applied edits as a separate H.264 MOV. For Rec.2100 HLG, export a separate HEVC reference from Deliver. The cut list omits the HLG color settings.</li>
+<li>Compare the first and last cuts, layer order, roles and sound sync in the receiving editor against the reference movie. Verify each receiving application before relying on its interpretation.</li>
 </ol>
+<h2>Import as a separate project</h2>
+<ol>
+<li>Open Studio and choose <strong>Project → Import OTIO or FCPXML as New Project…</strong>. Select the local timeline and review the report.</li>
+<li>Choose the original files and any numbered MOV segments used by the cut list. For moved or missing files, select the correct replacement when asked. Studio only opens media you select. Check the content yourself. A matching duration and stream type cannot prove identity.</li>
+<li>Once every source is available, check the new tab and use <strong>Save Project As…</strong>. The original project stays open. Cancel during relinking to leave it untouched.</li>
+</ol>
+<h2>How tracks and timing transfer</h2>
+<ul>
+<li><strong>OTIO</strong> supports one timeline with ordered picture and sound tracks, normal-speed external Clip.1 or Clip.2 items and gaps. VideoNest metadata carries A/V links, roles and canvas size. Without size metadata the canvas defaults to 1920 × 1080. Flatten nested stacks, effects and transitions before importing.</li>
+<li><strong>FCPXML</strong> exports version 1.10. Video tracks connect above a gap on positive lanes. Audio tracks connect below on negative lanes. Voice, music and normal sound become dialogue, music and effects. A/V links separate. VideoNest metadata keeps track names and empty lanes.</li>
+<li>Import a plain UTF-8 FCPXML 1.9 or 1.10 file with one project, an explicit sequence format and a primary storyline of gaps and asset clips. One level of connected asset clips is supported. Combined audio and video become linked clips. Flatten nested edits, time maps, split audio and transitions first. Remove comments, external declarations and custom entities.</li>
+<li>Use absolute local file URLs, an exact Studio frame rate and source times on the Studio clock. Import starts at zero with 48 kHz stereo output and Rec.709 SDR picture. Reapply Rec.2100 HLG if needed. Check output settings before rendering. Keep media and timeline times within 24 hours. Remove trailing blank space after the last edit. Limits are 32 MiB, 128 tracks, 1,024 sources and 10,000 clips.</li>
+</ul>
+<h2>Send sound for mixing with AAF (Beta)</h2>
+<ol>
+<li>Apply audio changes in a 48 kHz sequence. Check Mute and Solo. Open <strong>Project → Export AAF Audio (Beta)</strong>. Choose Printed Tracks or Dry Clips.</li>
+<li>Printed Tracks includes levels, fades and effects for each track. The files start at zero and follow the sequence. Group processing is rendered separately per track. Master processing and the shared return are included only in the reference.</li>
+<li>Dry Clips keeps channel routing and speed, removing fades, inserts and level changes. Choose 1, 2, 5 or 10 seconds of extra audio on each side. Source ends reduce the available handles. Retimed clips have no handles. Resolve nonzero clip audio offsets first or use Printed Tracks. <strong>Check the extra audio for private material before sending.</strong></li>
+<li>Choose a local folder. Send the entire new folder including Timeline.aaf, 24-bit mono WAVs, Reference.wav (32-bit float master mix) and Transfer.txt. Relink the WAVs if requested. Compare the timeline with the reference from sample zero. Dry files contain extra audio, so use the AAF cuts rather than aligning the raw files at zero.</li>
+</ol>
+<p>The transfer report includes sample ranges, file offsets, handles and omissions. Check track names and channel labels before sending. The AAF contains no picture, editable mixer automation, reverse or frozen clips. Excluded tracks follow Mute and Solo. Limits are 128 mono lanes, 6,500 regions including gaps and under 4 GB per WAV. Verify import and sync with the receiving sound editor before relying on this beta.</p>
 <h2>Send a single picture track as a CMX edit list</h2>
 <ol>
 <li>Use one populated, visible video track with at most 999 cuts. Use constant-rate sources matching the timeline at 24, 25 or 30 fps. Use ASCII source filenames and frame-aligned times below 24 hours.</li>

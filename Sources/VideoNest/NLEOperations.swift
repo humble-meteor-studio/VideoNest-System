@@ -93,6 +93,13 @@ struct NLEHistory: Sendable {
         project = next
     }
 
+    // A copy must keep its own identity even when undo crosses the save point.
+    mutating func reidentify(_ id: UUID) {
+        project.id = id
+        for i in past.indices { past[i].id = id }
+        for i in future.indices { future[i].id = id }
+    }
+
     mutating func undo() {
         guard let prior = past.popLast() else { return }
         future.append(project)
@@ -238,6 +245,7 @@ private extension NLEClip {
             right.syncID = nil
             right.syncOffset = nil
             right.start = time
+            try right.rebaseAutomation(from: start)
             right.duration = end - time
             right.sourceIn = cut
             right.transition = nil
@@ -250,6 +258,7 @@ private extension NLEClip {
             left.sourceIn = try boundary(from)
             left.sourceOut = try boundary(to)
             left.start = from
+            try left.rebaseAutomation(from: start)
             left.duration = to - from
         case .remove: return []
         }

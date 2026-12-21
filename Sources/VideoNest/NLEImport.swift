@@ -129,19 +129,29 @@ enum NLEImport {
     }
 
     @concurrent static func warning(_ source: NLESource) async -> String? {
-        guard source.audioOnly != true else { return nil }
-        let hdrMessage = "HDR is tone-mapped to Rec.709 SDR. Preview and stills are 8-bit."
+        await sourceInfo(source).warning
+    }
+
+    /// Keep orientation local to Studio and reuse the asset opened for its colour warning.
+    @concurrent static func sourceInfo(_ source: NLESource) async -> (warning: String?, portrait: Bool) {
+        guard source.audioOnly != true else { return (nil, false) }
+        let hdrMessage = "HDR source. Choose Rec.2100 HLG for HDR delivery. Preview and stills use 8-bit SDR."
         let depthMessage = "Preview and H.264 are 8-bit SDR. Use ProRes or a 10-bit HEVC sequence for higher precision."
         if source.isStill == true, let source = imageSource(source.url),
            let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-            if image.colorSpace?.isHDR() == true || image.contentHeadroom > 1 { return hdrMessage }
-            return image.bitsPerComponent > 8 ? depthMessage : nil
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+            let orientation = properties?[kCGImagePropertyOrientation as String] as? Int ?? 1
+            let portrait = (5...8).contains(orientation) ? image.width > image.height : image.height > image.width
+            let hdr = image.colorSpace?.isHDR() == true || image.contentHeadroom > 1
+            return (hdr ? hdrMessage : image.bitsPerComponent > 8 ? depthMessage : nil, portrait)
         }
         guard let track = try? await restrictedAsset(source.url).loadTracks(withMediaType: .video).first,
-              let descriptions = try? await track.load(.formatDescriptions) else { return nil }
+              let descriptions = try? await track.load(.formatDescriptions) else { return (nil, false) }
         let info = ColorInfo(descriptions)
-        if info.hdr { return hdrMessage }
-        return info.highDepth ? depthMessage : nil
+        let warning = info.hdr ? hdrMessage : info.highDepth ? depthMessage : nil
+        guard let (size, transform) = try? await track.load(.naturalSize, .preferredTransform) else { return (warning, false) }
+        let picture = CGRect(origin: .zero, size: size).applying(transform)
+        return (warning, picture.width > 0 && picture.height.isFinite && picture.height > picture.width)
     }
 
     @concurrent static func warning(for project: NLEProject, sequenceID: UUID) async -> String? {

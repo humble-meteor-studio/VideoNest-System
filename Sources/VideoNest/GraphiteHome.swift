@@ -12,6 +12,12 @@ struct GraphiteHome: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.appearsActive) private var active
+    @Environment(\.isEnabled) private var enabled
+    private var motionAllowed: Bool {
+        enabled && active && !reduceMotion && !targeted && !model.busy && !model.showManager
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let layout = HomeLayout(proxy.size)
@@ -129,10 +135,10 @@ struct GraphiteHome: View {
 
     private func footer(_ layout: HomeLayout) -> some View {
         HStack(spacing: layout.small ? 6 : layout.inset) {
-            shortcut("Open Files…", "film", .files, layout, primary: model.section == .watch)
+            shortcut("Open Files…", "film", .files, layout)
             shortcut("Open Folder…", "folder", .folder, layout)
             shortcut("Open Project…", "doc", .openProject, layout)
-            shortcut("New Project…", "plus", .newProject, layout, primary: model.section == .studio && firstProject == nil)
+            shortcut("New Project…", "plus", .newProject, layout, primary: model.section == .studio && !model.recent.isEmpty && !model.previewsHidden)
         }
         .padding(.horizontal, layout.inset)
         .padding(.vertical, layout.small ? 7 : 16 * layout.scale)
@@ -157,52 +163,42 @@ struct GraphiteHome: View {
         .amberPrimary(emphasized: primary, inset: false)
     }
 
-    private var firstProject: HomeItem? {
-        model.previewsHidden ? nil : model.recent.first
-    }
-
-    private var current: HomeItem? {
-        guard !model.previewsHidden else { return nil }
-        switch model.section {
-        case .review: return model.review
-        case .studio: return firstProject
-        default: return nil
-        }
-    }
-
-    private var others: [HomeItem] {
-        guard !model.previewsHidden else { return [] }
-        return model.section == .studio ? Array(model.recent.dropFirst()) : model.recent
-    }
-
-    private func contents(_ layout: HomeLayout, size: CGSize) -> some View {
-        let inset = layout.inset
-        let available = size.height - 2 * inset
-        let history = model.previewsHidden || !model.recent.isEmpty || current != nil
-        let height = available - (history ? layout.historyHeight(showItems: !others.isEmpty) + inset : 0)
-        return ScrollView(.vertical) {
-            VStack(spacing: inset) {
-                Group {
-                    if let item = current {
-                        feature(item, layout)
-                    } else {
-                        landing(layout)
+    @ViewBuilder private func contents(_ layout: HomeLayout, size: CGSize) -> some View {
+        if model.section == .studio {
+            StudioLanding81(model: model, layout: layout, size: size, motionAllowed: motionAllowed, perform: perform)
+        } else {
+            let inset = layout.inset
+            let review = model.section == .review && !model.previewsHidden ? model.review : nil
+            let history = model.previewsHidden || !model.recent.isEmpty || review != nil
+            let fullBleed = model.section == .watch
+            let padding = fullBleed ? 0 : inset
+            let historyHeight = history ? layout.historyHeight(showItems: !model.recent.isEmpty) + inset + (fullBleed ? inset : 0) : 0
+            let height = max(layout.small ? 108 : 175, size.height - 2 * padding - historyHeight)
+            ScrollView(.vertical) {
+                VStack(spacing: inset) {
+                    Group {
+                        if let review {
+                            reviewFeature(review, layout)
+                        } else {
+                            landing(layout, height: height)
+                        }
+                    }
+                    .frame(height: height)
+                    .id(model.section)
+                    .transition(.opacity)
+                    if history {
+                        recent(layout)
+                            .padding([.horizontal, .bottom], fullBleed ? inset : 0)
                     }
                 }
-                .frame(height: max(layout.small ? 104 : 164, height))
-                .id(model.section)
-                .transition(.opacity)
-                if history {
-                    recent(layout)
-                }
+                .padding(padding)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: model.section)
             }
-            .padding(inset)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: model.section)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
-    @ViewBuilder private func symbol(_ section: HomeSection, size: CGFloat, hero: Bool = false) -> some View {
+    @ViewBuilder private func symbol(_ section: HomeSection, size: CGFloat) -> some View {
         if section == .studio {
             // A pair of staggered clips and the playhead, like the track area in Studio.
             Path { p in
@@ -216,98 +212,80 @@ struct GraphiteHome: View {
             .stroke(lineWidth: size * 0.075)
             .frame(width: size, height: size)
         } else {
-            Image(systemName: hero && section == .watch ? "tray.and.arrow.down" : section.symbol)
-                .font(.system(size: size, weight: hero ? .light : .regular))
+            Image(systemName: section.symbol)
+                .font(.system(size: size, weight: .regular))
         }
     }
 
-    @ViewBuilder private func landing(_ layout: HomeLayout) -> some View {
+    @ViewBuilder private func landing(_ layout: HomeLayout, height: CGFloat) -> some View {
         if model.section == .watch {
-            Button { perform(.files) } label: {
-                message(layout).contentShape(Rectangle())
-            }
-            .buttonStyle(DropButtonStyle(targeted: targeted))
-            .accessibilityLabel("Open files or drop videos, folders or projects here")
-            .help("Open files (⌘O)")
+            HomeCinema81(layout: layout, motionAllowed: motionAllowed, height: height, perform: perform)
         } else {
-            message(layout)
-        }
-    }
-
-    private struct DropButtonStyle: ButtonStyle {
-        let targeted: Bool
-        @State private var hovered = false
-
-        func makeBody(configuration: Configuration) -> some View {
-            let active = hovered || targeted
-            let shape = RoundedRectangle(cornerRadius: 10)
-            configuration.label
-                .background(shape.fill(EditSurfaceStyle.accent.opacity(configuration.isPressed ? 0.13 : (active ? 0.06 : 0))))
-                .overlay {
-                    shape.strokeBorder(active ? EditSurfaceStyle.accent : EditSurfaceStyle.icon.opacity(0.65),
-                                       style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: [6, 5]))
-                        .allowsHitTesting(false)
+            let compact = layout.small || height < 240
+            let cleanup = model.section == .cleanUp
+            let gap = compact ? CGFloat(5) : 13 * layout.scale
+            let reserved = compact ? (cleanup ? 96.0 : 68.0) : (cleanup ? 205.0 : 164.0) * layout.scale
+            let artHeight = max(0, min(195, height - reserved, height * 0.42))
+            VStack(spacing: gap) {
+                if artHeight >= 38 {
+                    let illustration = HomeIllustration81(section: model.section, motionAllowed: motionAllowed)
+                        .frame(maxWidth: 680, maxHeight: artHeight)
+                        .frame(height: artHeight)
+                        .contentShape(Rectangle())
+                    if model.section == .quickEdit {
+                        Button { perform(.quickEdit) } label: { illustration }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Choose video")
+                    } else {
+                        illustration
+                    }
                 }
-                .onHover { hovered = $0 }
-        }
-    }
-
-    private func message(_ layout: HomeLayout) -> some View {
-        let section = model.section
-        return VStack(spacing: layout.small ? 7 : 12 * layout.scale) {
-            symbol(section, size: layout.small ? 25 : 43 * layout.scale, hero: true)
-                .foregroundStyle(targeted ? EditSurfaceStyle.accent : EditSurfaceStyle.icon)
-                .accessibilityHidden(true)
-            Text(section.prompt)
-                .font(.system(size: layout.small ? 14 : 18 * layout.scale, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-            if !layout.small || section == .watch {
-                Text(section.explanation).foregroundStyle(EditSurfaceStyle.secondary)
-            }
-            Group {
-                switch section {
-                case .watch: EmptyView()
-                case .studio:
-                    HStack {
-                        Button("Project Manager…") { model.showManager = true }
-                        Button("From Template…") { perform(.template) }
-                        options()
-                    }
-                case .cleanUp:
-                    HStack {
-                        Button("Find Duplicates…") { perform(.duplicates) }.amberPrimary()
-                        Button("Video Health…") { perform(.health) }
-                    }
-                    Button("Archive Library…") { perform(.library) }
-                        .buttonStyle(.plain).foregroundStyle(EditSurfaceStyle.icon).underline()
-                case .review:
-                    HStack {
-                        Button("Choose Folder…") { perform(.startReview) }.amberPrimary()
-                        Button("Scene Collection…") { perform(.scenes) }
-                    }
-                case .quickEdit:
-                    Button("Choose Video…") { perform(.quickEdit) }.amberPrimary()
+                Text(model.section.prompt)
+                    .font(.system(size: compact ? 16 : 27 * layout.scale, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                if !compact {
+                    Text(model.section.explanation)
+                        .font(.system(size: 14 * layout.scale))
+                        .foregroundStyle(EditSurfaceStyle.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Group {
+                    switch model.section {
+                    case .cleanUp:
+                        HStack {
+                            Button("Find Duplicates…") { perform(.duplicates) }.amberPrimary()
+                            Button("Video Health…") { perform(.health) }
+                        }
+                        Button("Archive Library…") { perform(.library) }
+                            .buttonStyle(.plain).foregroundStyle(EditSurfaceStyle.icon).underline()
+                    case .review:
+                        HStack {
+                            Button("Choose Folder…") { perform(.startReview) }.amberPrimary()
+                            Button("Scene Collection…") { perform(.scenes) }
+                        }
+                    case .quickEdit:
+                        Button("Choose Video…") { perform(.quickEdit) }.amberPrimary()
+                    default: EmptyView()
+                    }
+                }
+                .controlSize(compact ? .regular : .large)
             }
-            .controlSize(layout.small ? .regular : .large)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, layout.inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, layout.inset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func feature(_ item: HomeItem, _ layout: HomeLayout) -> some View {
-        let reviewing = model.section == .review
-        return VStack(spacing: 0) {
+    private func reviewFeature(_ item: HomeItem, _ layout: HomeLayout) -> some View {
+        VStack(spacing: 0) {
             preview(item)
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.title)
                         .font(.system(size: layout.small ? 13 : 18 * layout.scale, weight: .bold))
                         .accessibilityAddTraits(.isHeader)
-                    if !item.detail.isEmpty {
-                        Text([item.detail, item.modified].compactMap { $0 }.joined(separator: " · ")).font(.system(size: layout.small ? 11 : 13 * layout.scale)).foregroundStyle(EditSurfaceStyle.secondary)
-                    }
+                    Text(item.detail).font(.system(size: layout.small ? 11 : 13 * layout.scale))
+                        .foregroundStyle(EditSurfaceStyle.secondary)
                     if let progress = item.progress {
                         ProgressView(value: progress, total: 1).tint(EditSurfaceStyle.accent)
                             .accessibilityLabel("Review progress")
@@ -316,56 +294,27 @@ struct GraphiteHome: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button {
-                    perform(model.primaryAction)
-                } label: {
-                    if layout.small {
-                        Text("Resume")
-                    } else {
-                        HStack(spacing: 7) {
-                            if reviewing { Image(systemName: "play.fill") }
-                            else { symbol(.studio, size: 15) }
-                            Text(reviewing ? "Resume Review" : "Resume Project")
-                        }
-                    }
+                Button { perform(.resumeReview) } label: {
+                    if layout.small { Text("Resume") }
+                    else { Label("Resume Review", systemImage: "play.fill") }
                 }
-                .accessibilityLabel(reviewing ? "Resume Review" : "Resume Project")
+                .accessibilityLabel("Resume Review")
                 .amberPrimary()
                 .controlSize(layout.small ? .regular : .large)
-                options()
+                Menu {
+                    Button("Review Another Folder…") { perform(.startReview) }
+                    Button("Scene Collection…") { perform(.scenes) }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .menuIndicator(.hidden)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("More options")
+                .help("More options")
             }
             .padding(layout.inset)
         }
         .background(EditSurfaceStyle.panel)
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .contextMenu {
-            if !reviewing { forget(item) }
-        }
-    }
-
-    private func options() -> some View {
-        Menu {
-            if model.section == .review {
-                Button("Review Another Folder…") { perform(.startReview) }
-                Button("Scene Collection…") { perform(.scenes) }
-            } else {
-                if let firstProject {
-                    Button("New from Template…") { perform(.template) }
-                    forget(firstProject)
-                    Divider()
-                }
-                Button("Project Manager…") { model.showManager = true }
-                Button("Recover Edit…") { perform(.recover) }
-                Button("Scene Collection…") { perform(.scenes) }
-            }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-        }
-        .menuIndicator(.hidden)
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .accessibilityLabel("More options")
-        .help("More options")
     }
 
     private func preview(_ item: HomeItem) -> some View {
@@ -384,7 +333,7 @@ struct GraphiteHome: View {
     }
 
     private func recent(_ layout: HomeLayout) -> some View {
-        let items = others
+        let items = model.previewsHidden ? [] : model.recent
         let privacy = model.previewsHidden ? "Show history" : "Hide history"
         return VStack(alignment: .leading, spacing: layout.gap) {
             HStack(spacing: 8) {
@@ -474,7 +423,7 @@ extension GraphiteModel {
     }
 }
 
-private struct HomeLayout {
+struct HomeLayout {
     let small: Bool
     let scale: CGFloat
     let sidebar: CGFloat
@@ -497,7 +446,7 @@ private struct HomeLayout {
     }
 }
 
-private extension HomeSection {
+extension HomeSection {
     var title: String {
         switch self {
         case .watch: "Watch"
@@ -531,9 +480,9 @@ private extension HomeSection {
     var prompt: String {
         switch self {
         case .watch: "Drop videos, folders or projects here"
-        case .cleanUp: "Clean up your archive"
-        case .review: "Review a folder"
-        case .quickEdit: "Edit one video"
+        case .cleanUp: "Find duplicates"
+        case .review: "Review your footage"
+        case .quickEdit: "Trim a clip"
         case .studio: "Create a multitrack project"
         }
     }
@@ -541,9 +490,9 @@ private extension HomeSection {
     var explanation: String {
         switch self {
         case .watch: "Or choose an action below."
-        case .cleanUp: "Compare duplicates across subfolders or check a video for damage."
-        case .review: "Keep whole videos or collect named intervals. Originals stay in place."
-        case .quickEdit: "Trim and export a copy without changing the original."
+        case .cleanUp: "Compare videos across folders before deciding what to keep."
+        case .review: "Keep whole clips or mark the moments you want. Originals stay in place."
+        case .quickEdit: "Choose a video and export a copy. Your original stays intact."
         case .studio: "Drop videos to start a new project or open a saved project."
         }
     }

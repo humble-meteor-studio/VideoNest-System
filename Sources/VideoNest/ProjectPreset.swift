@@ -113,6 +113,10 @@ struct ProjectPreset: Identifiable, Codable, Equatable, Sendable {
                  video: ["Action", "Replay", "Scoreboard"], audio: ["Field", "Commentary", "Crowd", "Music"]),
         template("Family & Travel", 3840, 2160, fps: 25, proxies: true, workspace: "Cut",
                  video: ["Footage", "Titles"], audio: ["Original", "Narration", "Music"]),
+        template("Music Video", 3840, 2160, fps: 25, proxies: true, workspace: "Edit",
+                 video: ["Performance", "Details", "Titles"], audio: ["Guide", "Music", "Effects"]),
+        template("Freeform", 1920, 1080, fps: 30, workspace: "Edit",
+                 video: ["V1", "V2"], audio: ["A1", "A2"]),
         template("Screen Recording", 2560, 1440, fps: 30, workspace: "Edit",
                  video: ["Screen", "Presenter", "Callouts"], audio: ["System", "Microphone", "Voice-over"])
     ]

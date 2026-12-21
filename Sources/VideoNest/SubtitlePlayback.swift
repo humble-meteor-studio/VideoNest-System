@@ -30,7 +30,11 @@ final class SubtitlePlayback: ObservableObject {
     @Published private var externalTracks: [SubtitleTrack] = []
 
     var options: [Option] {
-        let external = externalTracks.map { Option(id: .external($0.url), title: $0.title + " (\($0.url.pathExtension.uppercased()))") }
+        let external = externalTracks.map {
+            Option(id: .external($0.url), title: $0.requiresManualSelection
+                   ? $0.url.lastPathComponent + " · Multiple matching videos"
+                   : $0.title + " (\($0.url.pathExtension.uppercased()))")
+        }
         guard !nativeOptions.isEmpty || !external.isEmpty else { return [] }
         return [Option(id: .automatic, title: "Automatic"), Option(id: .off, title: "Off")]
             + nativeOptions + external
@@ -79,7 +83,8 @@ final class SubtitlePlayback: ObservableObject {
     }
 
     private func preferredSelection() -> Selection {
-        let external = defaults.bool(forKey: PlayerPreferences.loadMatchingSubtitles) ? externalTracks : []
+        let external = defaults.bool(forKey: PlayerPreferences.loadMatchingSubtitles)
+            ? externalTracks.filter { !$0.requiresManualSelection } : []
         if let language = TrackLanguage.code(defaults.string(forKey: PlayerPreferences.preferredSubtitleLanguage)) {
             if let track = external.first(where: { TrackLanguage.code($0.language) == language }) {
                 return .external(track.url)

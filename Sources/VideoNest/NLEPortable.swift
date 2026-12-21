@@ -67,6 +67,7 @@ enum NLEPortable {
         // New projects with copied media use the same staged transaction
         // but commit a named editable document instead of a portable snapshot.
         var documentName = NLEPortable.document
+        var report: Data? = nil
     }
 
     @concurrent static func prepare(_ project: NLEProject, selected: Set<UUID>) async throws -> Plan {
@@ -84,6 +85,7 @@ enum NLEPortable {
             total += Int128(size)
         }
         var copy = project
+        copy.id = UUID()
         // A private project may embed a LUT without granting permission to
         // redistribute it. Keep the name and digest for an exact local relink.
         for s in copy.sequences.indices {
@@ -114,10 +116,23 @@ enum NLEPortable {
         }
         let payload = try JSONEncoder().encode(copy)
         guard payload.count <= NLEDocument.payloadLimit else { throw NLEDocument.Failure.capacity }
-        var data = (copy.needsCreativeFormat ? Data("VNPORT 3\n".utf8) : header) + payload
+        var data = (copy.needsV102 ? Data("VNPORT 7\n".utf8) : copy.needsV101 ? Data("VNPORT 6\n".utf8) : copy.needsV10 ? Data("VNPORT 5\n".utf8) : copy.needsStudioFormat ? Data("VNPORT 4\n".utf8) : copy.needsCreativeFormat ? Data("VNPORT 3\n".utf8) : header) + payload
         data.append(contentsOf: SHA256.hash(data: data))
         guard let bytes = Int64(exactly: total + Int128(data.count)) else { throw NLEDocument.Failure.capacity }
-        return Plan(files: files, manifest: data, bytes: bytes)
+        let clips = project.sequences.flatMap(\.tracks).flatMap(\.clips)
+        let units = Set(clips.compactMap { $0.audio?.studio?.insert?.name })
+        let cubes = Set(clips.compactMap { clip -> String? in
+            guard let lut = clip.adjustments?.cube else { return nil }
+            return lut.name + (lut.allowPortable && lut.rgba != nil ? " (included)" : " (relink locally)")
+        })
+        var lines = ["VideoNest · Handoff", "Open Project.vnedit with its Media folder.", "",
+                     "Audio Units · install locally and approve on this Mac"]
+        lines += units.isEmpty ? ["None"] : units.sorted()
+        lines += ["", "Color LUTs"] + (cubes.isEmpty ? ["None"] : cubes.sorted())
+        lines += ["", "Media and recordings · SHA-256"]
+        for file in files { lines.append(file.kind + " · " + file.name + " · " + (file.hash ?? "unknown")) }
+        let report = Data(lines.joined(separator: "\n").utf8)
+        return Plan(files: files, manifest: data, bytes: bytes + Int64(report.count), report: report)
     }
 
     private static let directory = O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW
@@ -146,11 +161,18 @@ enum NLEPortable {
     }
 
     private static func decode(_ url: URL, data: Data, verifyContents: Bool) throws -> NLEProject {
-        guard data.starts(with: Data("VNPORT 3\n".utf8)) || data.starts(with: header) || data.starts(with: Data("VNPORT 1\n".utf8)) else { throw NLEDocument.Failure.version }
+        let v102 = data.starts(with: Data("VNPORT 7\n".utf8))
+        let v101 = v102 || data.starts(with: Data("VNPORT 6\n".utf8))
+        let v10 = v101 || data.starts(with: Data("VNPORT 5\n".utf8))
+        guard v10 || data.starts(with: Data("VNPORT 4\n".utf8)) || data.starts(with: Data("VNPORT 3\n".utf8)) || data.starts(with: header) || data.starts(with: Data("VNPORT 1\n".utf8)) else { throw NLEDocument.Failure.version }
         guard data.count > header.count + 32, data.count <= header.count + NLEDocument.payloadLimit + 32,
               data.suffix(32).elementsEqual(SHA256.hash(data: data.dropLast(32))),
               var copy = try? JSONDecoder().decode(NLEProject.self, from: data.dropFirst(header.count).dropLast(32))
         else { throw NLEDocument.Failure.invalid }
+        guard v102 || !copy.needsV102 else { throw NLEDocument.Failure.version }
+        guard v101 || !copy.needsV101 else { throw NLEDocument.Failure.version }
+        guard v10 || !copy.needsV10 else { throw NLEDocument.Failure.version }
+        guard v10 || !copy.needsStudioFormat || data.starts(with: Data("VNPORT 4\n".utf8)) else { throw NLEDocument.Failure.version }
         let base = url.deletingLastPathComponent()
         let root = Darwin.open(base.path, directory)
         guard root >= 0 else { throw NLEDocument.Failure.invalid }
@@ -204,26 +226,36 @@ enum NLEPortable {
         }
     }
 
-    private static func stream(_ fd: Int32, expected: String, name: String,
-                               output: FileHandle? = nil, progress: (Int) -> Void = { _ in }) throws {
-        var before = stat(), after = stat()
-        guard fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG,
-              output != nil || before.st_nlink == 1 else { throw Issue("Unsafe media file: " + name) }
+    static func stream(_ fd: Int32, expected: String, name: String,
+                       output: FileHandle? = nil, progress: (Int) -> Void = { _ in }) throws {
         let reader = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
-        var hash = SHA256(), count: Int64 = 0
-        while let chunk = try reader.read(upToCount: 1 << 20), !chunk.isEmpty {
-            try Task.checkCancellation()
-            count += Int64(chunk.count)
-            guard count <= before.st_size else { throw NLEImport.Failure.changed }
-            hash.update(data: chunk)
-            try output?.write(contentsOf: chunk)
-            progress(chunk.count)
+        for attempt in 0...1 {
+            var before = stat(), after = stat()
+            guard fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG,
+                  output != nil || before.st_nlink == 1 else { throw Issue("Unsafe media file: " + name) }
+            var hash = SHA256(), count: Int64 = 0
+            while let chunk = try reader.read(upToCount: 1 << 20), !chunk.isEmpty {
+                try Task.checkCancellation()
+                count += Int64(chunk.count)
+                guard count <= before.st_size else { throw NLEImport.Failure.changed }
+                hash.update(data: chunk)
+                try output?.write(contentsOf: chunk)
+                if attempt == 0 { progress(chunk.count) }
+            }
+            guard count == before.st_size, fstat(fd, &after) == 0,
+                  before.st_size == after.st_size, before.st_nlink == after.st_nlink,
+                  before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
+                  before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec
+            else { throw NLEImport.Failure.changed }
+            guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == expected
+            else { throw Issue("The SHA-256 check failed for " + name + ".") }
+            if before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
+               before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec { return }
+            // Metadata can settle after moving a folder. Require a second complete,
+            // stable read on the same descriptor. Never append to an output twice.
+            guard attempt == 0, output == nil else { throw NLEImport.Failure.changed }
+            try reader.seek(toOffset: 0)
         }
-        guard count == before.st_size, fstat(fd, &after) == 0,
-              before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
-              before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec,
-              hash.finalize().map({ String(format: "%02x", $0) }).joined() == expected
-        else { throw Issue("The SHA-256 check failed for " + name + ".") }
     }
 }
 
@@ -304,6 +336,17 @@ extension NLEPortable {
         _ = try file.publish(plan.manifest, replacing: nil)
         defer { if !published { unlinkat(stage, document, 0) } }
         guard try file.read().0 == plan.manifest else { throw NLEDocument.Failure.write }
+        var createdReport = false
+        defer { if createdReport && !published { unlinkat(stage, "Handoff.txt", 0) } }
+        if let report = plan.report {
+            let fd = openat(stage, "Handoff.txt", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { throw NLEDocument.Failure.write }
+            createdReport = true
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            try handle.write(contentsOf: report)
+            try handle.synchronize()
+            try handle.close()
+        }
         try await beforeCommit()
         try check(media, at: staged.appendingPathComponent("Media"))
         try check(stage, at: staged)

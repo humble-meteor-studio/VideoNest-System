@@ -12,7 +12,7 @@ scratch=$(mktemp -d /private/tmp/vn-local-captions.XXXXXXXX)
 trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
-    "$src"/{SequenceText,SequenceAutoCaptions,NLEAudioMixer,NLEModel,NLEDocument,NLERevisionFile,CacheStamp}.swift \
+    "$src"/{SequenceText,SequenceAutoCaptions,NLEAudioMixer,NLEModel,Analysis77,Ramp77,StudioMotion77,NLEDocument,NLERevisionFile,CacheStamp}.swift \
     "$src"/Camera/ExportDestination.swift "$root/Tests/SequenceSpeechChecks.swift" -o check
 ./check > models
 cat models

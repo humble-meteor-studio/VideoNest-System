@@ -8,7 +8,7 @@ ff=${1:A}
 cd "${0:A:h:h}"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-audio-choice.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
-files=(Sources/VideoNest/NLE{Model,Import,AudioMixer,WaveformCache,TrackControls,Operations,Picture,ExportJob,Writer}.swift
+files=(Sources/VideoNest/{Analysis77,Ramp77,StudioMotion77}.swift Sources/VideoNest/NLE{Model,Import,AudioMixer,WaveformCache,TrackControls,Operations,Picture,ExportJob,Writer}.swift
        Sources/VideoNest/Camera/ExportDestination.swift Sources/VideoNest/Sequence{AudioTracks,InspectorModel}.swift
        Tests/SequenceAudioTracksChecks.swift)
 shasum -a 256 "${files[@]}" Tests/SequenceAudioTracks.sh

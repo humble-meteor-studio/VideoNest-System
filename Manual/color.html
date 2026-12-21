@@ -1,4 +1,4 @@
-<p>Use <strong>Color</strong> to correct individual shots and match them across a scene. The Program scopes show the combined picture. The comparison window isolates one clip.</p>
+<p>Use <strong>03 Enhance → Color</strong> to correct individual shots and match them across a scene. The Program scopes show the combined picture. The comparison window isolates one clip.</p>
 
 <h2>Balance a shot</h2>
 <ol>
@@ -16,6 +16,14 @@
   <li>Click <strong>Play Comparison</strong>. Choose <strong>Apply Changes</strong> to keep the correction or <strong>Cancel</strong> to leave the clip unchanged.</li>
 </ol>
 
+<h2>Edit and deliver HDR</h2>
+<ol>
+  <li>Start with tagged HLG originals. Under <strong>Color</strong> in <a href="#sequences">Sequence Settings</a>, select <strong>Rec.2100 HLG · 10-bit</strong>. Save a new copy if you need to open the earlier project in an older version.</li>
+  <li>Cut and adjust exposure with the originals online. Studio composites in linear Rec.2020. Program, scopes, stills and the export preview show an 8-bit SDR rendering. Their values do not measure HDR peak brightness. Check highlights on a compatible HDR display using the delivered file.</li>
+  <li>Choose <strong>HEVC Main 10</strong> in <a href="#deliver">Deliver</a>. The MOV carries HLG transfer, Rec.2020 primaries and the Rec.2020 matrix. Dynamic HDR metadata is omitted. For an SDR version, duplicate the sequence, select Rec.709 in the copy and review the grade again.</li>
+</ol>
+<p>Rec.709 LUTs and effects that limit color values can clip highlights. Compare the output with these controls bypassed. Selecting HLG cannot restore detail already lost in an SDR source.</p>
+
 <h2>Use a preset or a custom LUT</h2>
 <ol>
   <li>For a preset, open <strong>Cinematic Looks</strong> and choose a look. It replaces the existing grade and lookup table (LUT). Reduce <strong>Intensity</strong> for a subtler result.</li>
@@ -29,4 +37,18 @@
   <li>Select a corrected clip and click <strong>Copy Grade</strong>.</li>
   <li>Select the destination clips and click <strong>Paste Grade</strong>. This replaces color settings on every selected video clip.</li>
   <li>Play across each cut. Select individual clips to fine-tune their exposure, or choose <strong>Reset Grade</strong> to clear the selected grade.</li>
+</ol>
+
+<h2>Match two cameras</h2>
+<ol>
+  <li>Select the shot you want to correct. Open <strong>Motion &amp; Color Match…</strong> and choose <strong>Color Match</strong>.</li>
+  <li>Use a reference frame with similar lighting and subject matter. Avoid a frame with large areas of clipped white or near-black. Analyze the match and compare neutral surfaces, skin tones and highlights.</li>
+  <li>Check the strength before applying. Play across the cut, then inspect the scopes. Undo if the match loses important detail.</li>
+</ol>
+
+<h2>Check the HLG signal before display mapping</h2>
+<ol>
+  <li>With an online HLG sequence, open <strong>Project → HLG Monitor &amp; Signal…</strong>. The independent monitor renders the applied edit from the originals. Play, scrub or step one frame at a time. Choose <strong>Go to Frame</strong> to return to the same point in Edit.</li>
+  <li>Pause to inspect every pixel in the displayed frame. The waveform shows BT.2020 luma from left to right. Amber lines indicate nominal 10-bit levels 64 and 940. The readings include luma range, channel peaks and counts outside the nominal range. They describe the composite before compression and display mapping. An excursion is a reason to check the grade, not proof of clipping.</li>
+  <li>For a picture without controls, connect another display and select it under <strong>Clean feed</strong>. Choose Off to stop. A display change stops the feed. macOS maps highlights to the available display range. At 1×, only standard range is available. Verify the display mode, calibration and delivered file separately. The waveform is a signal measurement, not a luminance measurement in nits.</li>
 </ol>

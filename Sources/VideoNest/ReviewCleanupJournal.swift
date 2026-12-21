@@ -18,6 +18,10 @@ struct CleanupReceipt: Codable, Identifiable, Sendable {
     let date: Date
     let duplicate: Bool
     let source: URL
+    // Absent for Trash, Duplicate Review and records written before build 70.
+    var videoSource: URL?
+    // Absent in older journals. Never infer ownership from a filename alone.
+    var retainedSubtitles: [String: MediaIdentity]?
     let expected: MediaSelection
     let trash: Bool
     var destination: URL?
@@ -27,12 +31,13 @@ struct CleanupReceipt: Codable, Identifiable, Sendable {
     var message = ""
 
     init(batch: UUID, date: Date, source: URL, expected: MediaSelection,
-         folder: URL?, duplicate: Bool = false) {
+         folder: URL?, duplicate: Bool = false, videoSource: URL? = nil) {
         id = UUID()
         self.batch = batch
         self.date = date
         self.duplicate = duplicate
         self.source = source
+        self.videoSource = videoSource
         self.expected = expected
         trash = folder == nil
         destination = folder?.appendingPathComponent(source.lastPathComponent)
@@ -70,6 +75,10 @@ struct CleanupReceipt: Codable, Identifiable, Sendable {
 
     // Derived only when reading history. Refresh checks unavailable rows again.
     private var blocked: Bool?
+    mutating func blockRestore(_ reason: String) {
+        blocked = true
+        message = reason
+    }
     var canRestore: Bool { blocked != true && (state == .moved || state == .pending || state == .restoring) }
 
     /// Read-only interpretation. A Finder or Duplicate Review undo can also
@@ -141,31 +150,117 @@ final class CleanupJournal {
 
     func clear() throws { try ReviewDatabase.write(nil, key: nil, table: table, in: db) }
 
+    private struct Family: Hashable {
+        let batch: UUID
+        let video: URL
+    }
+
+    private struct OriginalDirectory: Hashable {
+        let batch: UUID
+        let folder: MediaIdentity
+    }
+
+    // History can share a directory listing. Each actual transfer rechecks the live folder.
+    static func checkSubtitleOwners(_ family: [CleanupReceipt], cache: inout [MediaIdentity: ReviewCleanup.Destination]) throws {
+        guard let movie = family.first(where: { !$0.duplicate && ($0.videoSource == $0.source || $0.trash) }),
+              MediaQueue.videoExtensions.contains(movie.source.pathExtension.lowercased()) else { return }
+        let folder = movie.source.deletingLastPathComponent()
+        let key = movie.expected.folder
+        let destination: ReviewCleanup.Destination
+        if let existing = cache[key] { destination = existing }
+        else {
+            destination = try ReviewCleanup.Destination(folder)
+            cache[key] = destination
+        }
+        for track in family where track.source != movie.source {
+            if let other = destination.owners.otherOwner(of: track.source, besides: movie.source) {
+                throw ReviewCleanup.Problem("\(track.source.lastPathComponent) matches both \(movie.source.path) and \(other.path). Resolve the conflict in Finder and refresh.")
+            }
+        }
+        // A movie already restored on its own is not arriving again when
+        // restoring its remaining linked subtitles.
+        guard movie.canRestore else { return }
+        for track in destination.tracks.tracks(movie.source) {
+            let name = track.lastPathComponent
+            let returned = family.first { $0.source != movie.source && $0.source.lastPathComponent == name && !$0.canRestore }
+            guard let expected = movie.retainedSubtitles?[name] ?? returned?.expected.file,
+                  (try? MediaIdentity(track)) == expected, DuplicateFile(track)?.linked == false else {
+                throw ReviewCleanup.Problem("Restore paused. \(movie.source.lastPathComponent) matches an unverified subtitle at \(track.path). Check the file in Finder and refresh.")
+            }
+            if let other = destination.owners.otherOwner(of: track, besides: movie.source) {
+                throw ReviewCleanup.Problem("\(track.path) matches both \(movie.source.lastPathComponent) and \(other.lastPathComponent). Resolve the conflict in Finder and refresh.")
+            }
+        }
+    }
+
+    private func families() throws -> [[CleanupReceipt]] {
+        var rows = try ReviewDatabase.read(CleanupReceipt.self, table: table, in: db).values.map { $0.inspected() }
+        // Legacy archives only moved unambiguous SRTs. Never guess across folders or batches.
+        // An individual restore may already have upgraded the video's receipt.
+        let videos = Dictionary(grouping: rows.filter {
+            !$0.trash && !$0.duplicate && $0.source.pathExtension.lowercased() != "srt"
+        }, by: { OriginalDirectory(batch: $0.batch, folder: $0.expected.folder) })
+        for i in rows.indices where !rows[i].trash && !rows[i].duplicate && rows[i].videoSource == nil {
+            let source = rows[i].source
+            if source.pathExtension.lowercased() != "srt" {
+                rows[i].videoSource = source
+                continue
+            }
+            let key = OriginalDirectory(batch: rows[i].batch, folder: rows[i].expected.folder)
+            let stems = SubtitleTrack.ownerStems(of: source).map { $0.lowercased() }
+            let matches = videos[key, default: []].filter {
+                stems.contains($0.source.deletingPathExtension().lastPathComponent.lowercased())
+            }
+            if matches.count == 1 { rows[i].videoSource = matches[0].source }
+            else if rows[i].canRestore { rows[i].blockRestore("Cannot identify the matching video. Check Finder.") }
+        }
+        let groups = Dictionary(grouping: rows) { Family(batch: $0.batch, video: $0.videoSource ?? $0.source) }
+        var owners: [MediaIdentity: ReviewCleanup.Destination] = [:]
+        return groups.map { key, members in
+            guard members.contains(where: \.canRestore) else { return members }
+            // A file previously restored individually can have been replaced since then.
+            let conflict = members.first { !$0.canRestore && (try? MediaSelection($0.source)) != $0.expected }
+            let reason: String
+            if conflict != nil || !members.contains(where: { $0.source == key.video }) {
+                reason = "Check the linked file before restoring · " + (conflict?.source ?? key.video).path
+            } else {
+                do {
+                    try Self.checkSubtitleOwners(members, cache: &owners)
+                    return members
+                } catch { reason = error.localizedDescription }
+            }
+            return members.map { row in
+                var copy = row
+                if copy.canRestore { copy.blockRestore(reason) }
+                return copy
+            }
+        }
+    }
+
     func history() throws -> [CleanupReceipt] {
-        try ReviewDatabase.read(CleanupReceipt.self, table: table, in: db).values
-            .map { $0.inspected() }.sorted { $0.date == $1.date ? $0.source.path < $1.source.path : $0.date > $1.date }
+        try families().flatMap { $0 }.sorted { $0.date == $1.date ? $0.source.path < $1.source.path : $0.date > $1.date }
     }
 
     func restore(_ ids: Set<UUID>, removing: inout Set<URL>) throws {
-        for var row in try history() where ids.contains(row.id) && row.canRestore {
+        for family in try families() {
+            let selected = family.filter { ids.contains($0.id) && $0.canRestore }
+            guard !selected.isEmpty else { continue }
             try Task.checkCancellation()
-            guard let from = row.destination, row.restoreIssue == nil else { continue }
-            let previous = row.state
-            row.state = .restoring
-            try save([row])
+            // Never install a subtitle alone unless its actual video is already home.
+            if let video = family.first(where: { $0.source == $0.videoSource }),
+               video.canRestore && !ids.contains(video.id) { continue }
+            var pending = selected
+            for i in pending.indices { pending[i].state = .restoring }
+            try save(pending)
             do {
-                guard row.restoreIssue == nil, let target = row.destinationFolder else {
-                    throw MediaMove.MoveError.changed
-                }
-                try MediaMove.restoreReceipt(from: from, to: row.source, expected: row.expected, folder: target)
-                removing.insert(from)
-                row.state = .restored
-                row.message = ""
+                try MediaMove.restoreReceipts(selected, family: family)
+                removing.formUnion(selected.compactMap(\.destination))
+                for i in pending.indices { pending[i].state = .restored; pending[i].message = "" }
             } catch {
-                row.state = previous
-                row.message = error.localizedDescription
+                pending = selected
+                for i in pending.indices { pending[i].message = error.localizedDescription }
             }
-            try save([row])
+            try save(pending)
         }
     }
 }

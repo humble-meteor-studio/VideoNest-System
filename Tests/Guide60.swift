@@ -22,7 +22,7 @@ import WebKit
             exit(1)
         }
         web.loadFileURL(dir.appendingPathComponent("edit.html"),allowingReadAccessTo:dir)
-        try await wait("location.hash === '#edit' && !!document.querySelector('article#edit:not([hidden])') && document.querySelectorAll('article').length===38")
+        try await wait("location.hash === '#edit' && !!document.querySelector('article#edit:not([hidden])') && document.querySelectorAll('article').length===49")
         let topics = try FileManager.default.contentsOfDirectory(atPath: dir.path)
             .filter { $0.hasSuffix(".html") && $0 != "index.html" }.sorted()
         guard topics.count >= 20 else { exit(1) }

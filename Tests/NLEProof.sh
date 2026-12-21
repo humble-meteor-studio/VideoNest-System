@@ -26,7 +26,7 @@ for name in variable fixed25 fixed60; do
 done
 shasum -a 256 *.mov > originals
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 \
-    "$src"/NLE{Model,Import,Operations,AudioMixer,Picture,ExportJob,Writer}.swift "$src/Camera/ExportDestination.swift" "$tests/NLEProof.swift" -o check
+    "$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,Operations,AudioMixer,Picture,ExportJob,Writer}.swift "$src/Camera/ExportDestination.swift" "$tests/NLEProof.swift" -o check
 ./check
 shasum -a 256 -c originals
 python3 "$tests/NLEProof.py" "$ff"

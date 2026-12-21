@@ -166,11 +166,20 @@ extension SequenceText {
         case title = "Title", intro = "Intro", opening = "Opening Credits"
         case lower = "Lower Third", right = "Lower Third · Right"
         case chapter = "Chapter", location = "Location", quote = "Quotation"
+        case slate = "Documentary · Slate", interview = "Documentary · Speaker"
+        case bulletin = "News · Banner", live = "News · Live Bug"
+        case headline = "Social · Headline", callout = "Social · Callout"
         case closing = "Closing Card", credits = "Rolling Credits", subtitle = "Subtitle"
 
         private var sample: String {
             switch self {
             case .title, .subtitle: rawValue
+            case .slate: "PART ONE\nThe crossing"
+            case .interview: "Name\nOccupation"
+            case .bulletin: "BREAKING NEWS"
+            case .live: "● LIVE"
+            case .headline: "THE BEST\nMOMENTS"
+            case .callout: "Watch next  →"
             case .intro: "FILM TITLE"
             case .opening: "A film by\nName"
             case .lower, .right: "Full Name\nRole"
@@ -187,6 +196,47 @@ extension SequenceText {
             let unit = min(h, w * 0.8)
             var style = NLETitle(size: max(12, min(512, h * 0.06)))
             switch self {
+            case .slate, .interview, .bulletin, .live, .headline, .callout:
+                style.wrap = true
+                style.transitionFraction = 0.13
+                style.font = "AvenirNext-Bold"
+                style.entrance = .lift
+                style.exit = .fade
+                switch self {
+                case .slate:
+                    style.font = "Georgia"
+                    style.size = unit * 0.092
+                    style.color = "#FFE1A8"
+                    style.shadow = true
+                    style.entrance = .wipe
+                case .interview:
+                    style.align = "left"
+                    style.size = unit * 0.052
+                    style.background = "#142938"
+                    style.backgroundOpacity = 0.90
+                    style.x = -w * 0.16
+                    style.y = h * 0.27
+                case .bulletin, .live:
+                    style.size = unit * (self == .live ? 0.042 : 0.06)
+                    style.background = self == .live ? "#BB1832" : "#143988"
+                    style.backgroundOpacity = 0.98
+                    style.x = self == .live ? w * 0.32 : 0
+                    style.y = h * (self == .live ? -0.37 : 0.34)
+                    style.entrance = self == .live ? .fade : .slide
+                case .headline:
+                    style.size = unit * 0.11
+                    style.color = "#FFE866"
+                    style.stroke = 2
+                    style.shadow = true
+                    style.entrance = .iris
+                default:
+                    style.size = unit * 0.058
+                    style.color = "#142424"
+                    style.background = "#82F2C2"
+                    style.backgroundOpacity = 1
+                    style.y = h * 0.28
+                    style.entrance = .slide
+                }
             case .title: break
             case .subtitle:
                 style.y = h * 0.32
@@ -235,6 +285,35 @@ extension SequenceText {
                 style.shadow = true
                 style.animation = "roll"
             }
+            // The Cinema set shares a graphite background, warm titles and
+            // paired transitions. Basic Title and Subtitle keep legacy defaults.
+            if self != .subtitle && self != .title && style.entrance == nil {
+                style.wrap = true
+                style.color = "#FFF8EA"
+                style.background = "#10151C"
+                style.transitionFraction = 0.18
+                if self != .credits { style.animation = "none" }
+                switch self {
+                case .lower, .right, .location:
+                    style.x = (self == .right ? 1 : -1) * w * 0.14
+                    style.y = (self == .location ? -1 : 1) * h * 0.255
+                    style.entrance = .slide
+                    style.exit = .slide
+                case .chapter:
+                    style.color = "#F8BB3F"
+                    style.entrance = .wipe
+                    style.exit = .wipe
+                case .quote, .closing:
+                    style.entrance = .lift
+                    style.exit = .fade
+                case .intro:
+                    style.entrance = .iris
+                    style.exit = .fade
+                default:
+                    style.entrance = .fade
+                    style.exit = .fade
+                }
+            }
             style.size = max(6, min(512, style.size))
             return style
         }
@@ -252,6 +331,7 @@ extension SequenceText {
         func restyle(_ mark: NLEMark, settings: NLESettings) -> NLEMark {
             var updated = mark
             var next = style(settings)
+            next.graphic = mark.title?.graphic
             next.keys = mark.title?.keys
             next.scale = mark.title?.scale
             next.opacity = mark.title?.opacity

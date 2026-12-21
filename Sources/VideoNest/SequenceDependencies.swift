@@ -20,10 +20,10 @@ final class SequenceDependencies: Sendable {
         var reason: String? = nil
         var errorDescription: String? {
             if let reason {
-                return reason + " Check the file, permissions and connected disks, then try again. Review protected folders in Settings → Studio. Unregistered projects cannot be checked."
+                return reason + " Check the file, permissions and connected disks, then try again. Review protected folders in Settings → Media Protection. Unregistered projects cannot be checked."
             }
             let names = affected.joined(separator: ", ")
-            var message = names.isEmpty ? "A project folder, reference index or export queue could not be checked. Check connected disks and Settings → Studio." : "This file is used by " + names + "."
+            var message = names.isEmpty ? "A project folder, reference index or export queue could not be checked. Check connected disks and Settings → Media Protection." : "This file is used by " + names + "."
             if unchecked { message += " A project changed or could not be checked. Reopen it before moving the file." }
             return message + " Unregistered projects cannot be checked."
         }
@@ -137,17 +137,48 @@ final class SequenceDependencies: Sendable {
     private func earlierProfiles() -> [URL] {
         let parent = directory.deletingLastPathComponent()
         let names = ["5.0", "5.1", "6.0", "6.1", "6.2", "7.0", "7.1", "8.0", "8.1"].map { "VideoNest System \($0) Development" }
-        return (names + ["VideoNest System 3"]).filter { $0 != directory.lastPathComponent }
+        // Build 63 used an unnumbered profile. Limit read-only checks to
+        // known profiles, never discover arbitrary directories by prefix.
+        let studio = "VideoNest 9.0 Development"
+        let current = directory.lastPathComponent
+        let ten = ["VideoNest 10.0 Development 77", "VideoNest 10.1 Development 78", "VideoNest 10.2 Development 79", "VideoNest 10.2 Development 80", "VideoNest 10.2 Development 81", "VideoNest 10.2 Development 82", "VideoNest 10.2 Development 83", "VideoNest 10.2 Development 84"]
+        var priorTests = [String]()
+        if current == "VideoNest System 3" || ten.contains(current) {
+            priorTests = [studio] + (64...76).map { studio + " " + String($0) }
+            priorTests += ten.prefix { $0 != current }
+        }
+        return (names + ["VideoNest System 3"] + priorTests).filter { $0 != directory.lastPathComponent }
             .map { parent.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    // A profile name on the allowlist must not redirect a read into an
+    // unrelated folder. Missing components are normal on a fresh machine.
+    private func localProfile(_ profile: URL) throws -> Bool {
+        for folder in [profile, profile.appendingPathComponent("NLE Projects"),
+                       profile.appendingPathComponent("Export Queue")] {
+            var info = stat()
+            guard lstat(folder.path, &info) == 0 else {
+                if errno == ENOENT {
+                    if folder == profile { return false }
+                    continue
+                }
+                throw Warning(affected: [], unchecked: true)
+            }
+            guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == geteuid() else {
+                throw Warning(affected: [], unchecked: true)
+            }
+        }
+        return true
     }
 
     // Only check for the existence of an index or queue. Do not enumerate
     // documents, read media or start a queue while opening the player.
     var needsProtectionChoice: Bool {
-        guard preferences, directory.lastPathComponent == "VideoNest System 3",
+        guard preferences, ["VideoNest System 3", "VideoNest 10.1 Development 78", "VideoNest 10.2 Development 79", "VideoNest 10.2 Development 80", "VideoNest 10.2 Development 81", "VideoNest 10.2 Development 82", "VideoNest 10.2 Development 83", "VideoNest 10.2 Development 84"].contains(directory.lastPathComponent),
               UserDefaults.standard.object(forKey: Self.legacyKey) == nil else { return false }
         return earlierProfiles().contains { profile in
-            [profile.appendingPathComponent("NLE Projects/References", isDirectory: true),
+            guard (try? localProfile(profile)) == true else { return false }
+            return [profile.appendingPathComponent("NLE Projects/References", isDirectory: true),
              NLEExportQueue.journalURL(profile)].contains { location in
                 var info = stat()
                 return lstat(location.path, &info) == 0 || errno != ENOENT
@@ -241,6 +272,7 @@ final class SequenceDependencies: Sendable {
             inputs.formUnion(try queued(in: directory))
             let includeEarlier = preferences && UserDefaults.standard.bool(forKey: Self.legacyKey)
             for profile in includeEarlier ? earlierProfiles() : [] {
+                guard try localProfile(profile) else { continue }
                 let reader = profiles.withLock { cache in
                     if let reader = cache[profile] { return reader }
                     let reader = SequenceDependencies(directory: profile, active: { [] })

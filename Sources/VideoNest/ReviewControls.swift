@@ -180,7 +180,7 @@ struct SidebarReview: View {
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
                 .disabled(!playback.canResumeReview)
-                .help(playback.canResumeReview ? playback.resumeReviewTitle : "No saved review here. Enable folder resume in Settings → Review.")
+                .help(playback.canResumeReview ? playback.resumeReviewTitle : "No saved review here. Turn on Resume folders paused in Settings → General.")
             }
             Divider()
             Text("Ratings stay on this Mac. They never move or delete files.")
@@ -428,65 +428,5 @@ struct ReviewGroups: View {
         }
         .buttonStyle(.plain)
         .disabled(count == 0 || playback.preparingReviews)
-    }
-}
-
-struct ReviewSettings: View {
-    @ObservedObject var playback: Playback
-    @AppStorage("reviewAdvance") private var advance = true
-    @AppStorage("resumeFolder") private var resume = false
-    @State private var warning = false
-    @State private var confirm: String?
-    @State private var revision = 0
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Review Mode", isOn: Binding(get: { playback.reviewing }, set: playback.setReviewMode)).amberControl()
-                Toggle("Advance after rating", isOn: $advance).amberControl()
-                Toggle("Play samples during review", isOn: Binding(get: { playback.reviewSamples }, set: playback.setReviewSamples)).amberControl()
-                    .disabled(!playback.reviewing)
-                Text("Play short clips and pause for a decision. Adjust the clips in Quick Review below.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("Resume folders paused at the last position", isOn: $resume).amberControl()
-            }
-            Section("Review shortcuts") {
-                ForEach(ReviewKey.allCases, id: \.self) { action in
-                    LabeledContent(action.title) {
-                        ArchiveKeyRecorder(key: Binding(get: { action.key.isEmpty ? "–" : action.key }, set: { value in
-                            if value == ArchiveShortcut.current || ReviewKey.allCases.contains(where: { $0 != action && $0.key == value }) {
-                                warning = true
-                            } else {
-                                UserDefaults.standard.set(value, forKey: action.setting)
-                            }
-                            revision += 1
-                        })).frame(width: 108)
-                        Button {
-                            UserDefaults.standard.set("", forKey: action.setting)
-                            revision += 1
-                        } label: { Image(systemName: "xmark.circle") }.buttonStyle(.borderless).help("Unassign")
-                    }
-                }.id(revision)
-                Text("⌘Delete and ⌘Z remain available. Change the archive key in General.").font(.caption)
-            }
-            QuickReviewSettings()
-            Section("Local data") {
-                HStack {
-                    Button("Clear History…") { confirm = "History" }
-                    Button("Clear Ratings…") { confirm = "Ratings" }
-                }
-            }
-        }.formStyle(.grouped)
-        .alert("This shortcut is already in use.", isPresented: $warning) {}
-        .confirmationDialog("Clear saved \(confirm ?? "") for all folders?", isPresented: Binding(
-            get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible, presenting: confirm) { target in
-                Button("Clear \(target)", role: .destructive) {
-                    if target == "History" {
-                        playback.reviews.clearHistory { resume = false }
-                    } else {
-                        playback.clearRatings()
-                    }
-                }
-        }
     }
 }

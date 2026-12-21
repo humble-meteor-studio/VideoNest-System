@@ -260,26 +260,6 @@ final class QuickReview: ObservableObject {
     }
 }
 
-struct QuickReviewSettings: View {
-    @AppStorage("quickCount") private var count = 5
-    @AppStorage("quickSeconds") private var seconds = 5
-    @AppStorage("quickMinimum") private var minimum = 30
-    @AppStorage("quickSound") private var sound = true
-    @AppStorage("quickAdvance") private var advance = false
-
-    var body: some View {
-        Section("Quick Review") {
-            Stepper("Clips per video: \(count)", value: $count, in: 1...20)
-            Stepper("Clip length: \(seconds) s", value: $seconds, in: 1...60)
-            Stepper("Minimum video length: \(minimum) s", value: $minimum, in: 0...3600, step: 5)
-            Toggle("Play sound", isOn: $sound).amberControl()
-            Toggle("Continue to the next video outside Review Mode", isOn: $advance).amberControl()
-            Text("In Review Mode, short videos play in full. Playback pauses for a decision after the last sample.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
 struct QuickReviewBadge: View {
     @ObservedObject var controller: QuickReview
 

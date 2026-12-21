@@ -134,7 +134,14 @@ struct MediaMove {
         let move = Self(entries: entries,
                         originalFolder: selection.folder,
                         destinationFolder: try MediaIdentity(folder, directory: true), isTrash: false)
-        try move.transfer(reverse: false, validate: validate)
+        try move.transfer(reverse: false) {
+            try validate()
+            guard !subtitles.isEmpty || MediaQueue.videoExtensions.contains(source.pathExtension.lowercased()) else { return }
+            guard try MediaIdentity(folder, directory: true) == move.destinationFolder else { throw MoveError.changed }
+            if let reason = try ReviewCleanup.Destination(folder).archiveConflict(video: source, subtitles: subtitles) {
+                throw ReviewCleanup.Problem(reason)
+            }
+        }
         return move
     }
 
@@ -175,10 +182,22 @@ struct MediaMove {
 }
 
 extension MediaMove {
-    static func restoreReceipt(from destination: URL, to source: URL,
-                               expected: MediaSelection, folder: MediaIdentity) throws {
-        let entry = Entry(source: source, destination: destination, identity: expected.file)
-        try Self(entries: [entry], originalFolder: expected.folder, destinationFolder: folder,
-                 isTrash: false).restore()
+    static func restoreReceipts(_ rows: [CleanupReceipt], family: [CleanupReceipt]) throws {
+        guard let first = rows.first, let folder = first.destinationFolder else { throw MoveError.changed }
+        let entries = try rows.map { row in
+            guard let destination = row.destination, row.destinationFolder == folder,
+                  row.expected.folder == first.expected.folder else { throw MoveError.changed }
+            return Entry(source: row.source, destination: destination, identity: row.expected.file)
+        }.sorted { $0.source == first.videoSource && $1.source != first.videoSource }
+        try Self(entries: entries, originalFolder: first.expected.folder, destinationFolder: folder,
+                 isTrash: false).transfer(reverse: true) {
+            for row in family {
+                if row.canRestore {
+                    guard row.restoreIssue == nil else { throw MoveError.changed }
+                } else if try MediaSelection(row.source) != row.expected { throw MoveError.changed }
+            }
+            var live: [MediaIdentity: ReviewCleanup.Destination] = [:]
+            try CleanupJournal.checkSubtitleOwners(family, cache: &live)
+        }
     }
 }

@@ -9,18 +9,29 @@ struct EditStill: View {
     let item: AVPlayerItem
     let seconds: Double
     var exact = false
-    @State private var still: CGImage?
+    private struct Request: Equatable {
+        let item: ObjectIdentifier
+        let seconds: Double
+        let exact: Bool
+    }
+    @State private var displayed: (item: ObjectIdentifier, image: CGImage)?
+    @State private var failed: Request?
 
     var body: some View {
+        let request = Request(item:ObjectIdentifier(item),seconds:seconds,exact:exact)
         ZStack {
             Color.black
-            if let still {
-                Image(decorative: still, scale: 1).resizable().aspectRatio(contentMode: exact ? .fit : .fill)
-            } else if exact { Text("Frame unavailable").foregroundStyle(.secondary) }
+            if failed == request && exact {
+                Text("Frame unavailable").foregroundStyle(.secondary)
+            } else if let displayed, displayed.item == request.item {
+                Image(decorative: displayed.image, scale: 1).resizable().aspectRatio(contentMode: exact ? .fit : .fill)
+            }
         }
         .clipped()
-        .task(id: seconds) {
-            still = nil
+        .task(id: request) {
+            // Keep the last decoded frame of this same item until its replacement arrives.
+            // A cancelled decode must never erase or overwrite a newer frame.
+            failed = nil
             let generator = AVAssetImageGenerator(asset: item.asset)
             generator.videoComposition = item.videoComposition
             generator.appliesPreferredTrackTransform = item.videoComposition == nil
@@ -29,7 +40,9 @@ struct EditStill: View {
             generator.requestedTimeToleranceBefore = tolerance
             generator.requestedTimeToleranceAfter = tolerance
             let result = try? await generator.image(at: ClipExport.presentationTime(seconds))
-            if !Task.isCancelled { still = result?.image }
+            guard !Task.isCancelled else { return }
+            if let result { displayed = (request.item, result.image) }
+            else { displayed = nil; failed = request }
         }
     }
 }
@@ -44,6 +57,7 @@ struct EditStrip: View {
     var body: some View {
         VStack(spacing: 5) {
             samples
+                .previewScrub { editor.expanded && editor.zoom > 1 ? nil : editor.beginScrub() }
             EditStripClips(editor: editor, state: state)
         }
     }
@@ -140,7 +154,7 @@ struct EditStrip: View {
                 drag = min(l, r) > 15 ? .playhead : (l < r ? .start : .end)
             }
             let t = event.location.x / factor
-            if drag == .playhead { editor.selectedClip = nil; editor.seek(t) }
+            if drag == .playhead { editor.selectedClip = nil; editor.scrubPlayhead(t) }
             else { editor.boundary(drag == .start, t, dragging: true) }
         }.onEnded { _ in
             editor.finishDrag()

@@ -17,7 +17,7 @@ import Foundation
         let catalog = ProjectPreset.standard
         let formats = catalog.filter { $0.production == nil }
         let templates = catalog.filter { $0.production != nil }
-        try check(formats.count == 18 && templates.count == 12 && Set(catalog.map(\.name)).count == 30, "catalog")
+        try check(formats.count == 18 && templates.count == 14 && Set(catalog.map(\.name)).count == 32, "catalog")
         try check(catalog.allSatisfy { $0.builtIn && $0.valid }, "invalid built-in preset")
         let sizes = Set(["1920x1080", "3840x2160", "1080x1920", "2160x3840", "1080x1080", "3840x1600",
                          "1080x1350", "1280x720", "2560x1440", "2048x1080", "4096x2160", "4096x1716",
@@ -38,6 +38,7 @@ import Foundation
             "Short Film": [4096, 2160, 24, 4, 6], "Interview": [3840, 2160, 25, 3, 5],
             "Video Podcast": [1920, 1080, 30, 4, 6], "Multicam": [3840, 2160, 25, 4, 6],
             "Gaming": [2560, 1440, 60, 3, 4], "Sports & Action": [3840, 2160, 60, 3, 4],
+            "Music Video": [3840, 2160, 25, 3, 3], "Freeform": [1920, 1080, 30, 2, 2],
             "Family & Travel": [3840, 2160, 25, 2, 3], "Screen Recording": [2560, 1440, 30, 3, 3]
         ]
         for item in templates {
@@ -50,7 +51,7 @@ import Foundation
             try check(edited.videoNames.starts(with: plan.videoNames) && edited.videoNames.last == "V8" &&
                       edited.audioNames == Array(plan.audioNames.prefix(1)), "changing track count")
         }
-        print("PASS 12 production templates, named tracks and resizing")
+        print("PASS 14 production templates, named tracks and resizing")
 
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -65,6 +66,16 @@ import Foundation
             try check(loaded == wanted && loaded.category == "My Presets", "round trip " + item.name)
             try reject("overwrite") { try item.write(to: good) }
             try check(try ProjectPreset.read(from: good) == wanted, "changed after conflict")
+            try fm.removeItem(at: good)
+        }
+        for channels in [3, 6, 8] {
+            var sound = templates[0]
+            sound.builtIn = false
+            sound.settings.sampleRate = 96_000
+            sound.settings.channels = channels
+            sound.settings.surround = channels == 3 ? nil : true
+            try sound.write(to: good)
+            try check(try ProjectPreset.read(from: good) == sound, "multichannel preset round trip")
             try fm.removeItem(at: good)
         }
         var copy = templates[0]
@@ -94,7 +105,8 @@ import Foundation
         packet["preset"] = payload
         try invalid("media injection", JSONSerialization.data(withJSONObject: packet))
         for change: (inout ProjectPreset) -> Void in [
-            { $0.settings.width = 15 }, { $0.settings.channels = 3 }, { $0.audioTracks = 0 },
+            { $0.settings.width = 15 }, { $0.settings.surround = true }, { $0.settings.channelNames = ["Only one"] },
+            { $0.settings.channels = 9 }, { $0.audioTracks = 0 },
             { $0.videoTracks += 1 }, { $0.production?.workspace = "unknown" }, { $0.production?.delivery = "copy" },
             { $0.production?.videoNames[0] = "" }, { $0.name = "a\nb" }
         ] {

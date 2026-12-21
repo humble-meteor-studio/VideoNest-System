@@ -51,7 +51,8 @@ extension ClipEditor {
         current.player.pause()
         let panel = NSOpenPanel()
         panel.title = template ? "Use Track Layout from Project" : "Open Multitrack Project"
-        panel.message = template ? "Start with the same sequence sizes and track names. Media and edits stay in the original." :
+        if template { panel.prompt = "Use Layout" }
+        panel.message = template ? "Choose a .vnedit project or saved layout to reuse its sequence settings and tracks. Media and edits stay in the original." :
             "Choose a multitrack .vnedit project. Open older projects from Player."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         openManaged(url, template: template)

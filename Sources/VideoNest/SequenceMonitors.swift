@@ -6,10 +6,11 @@ import Combine
 struct SequenceMonitors: View {
     @ObservedObject var model: SequenceEditor
     let player: NLEPlayback
+    @ObservedObject private var displays = VideoDisplays.shared
     @State private var showSource = true
 
     var body: some View {
-        let compare = model.dual && model.mode == .precision && !model.composing
+        let compare = displays.detached != .source && model.dual && model.mode == .precision && !model.composing
         GeometryReader { area in
             let switcher = compare && area.size.width < 700
             VStack(spacing: 0) {
@@ -39,6 +40,7 @@ struct SequenceMonitors: View {
                                     EmptySequence(model: model)
                                 } else {
                                     SequencePreview(player: player, model: model)
+                                        .previewScrub { model.beginSequenceScrub() }
                                 }
                             }
                             SequenceTransport(model: model, player: player,
@@ -139,6 +141,10 @@ private struct SequencePreview: View {
         ZStack {
             EditSurfaceStyle.monitor
             if let error = player.error { Text(error).padding() }
+            if player.blended77 {
+                Text("Optical flow unavailable · frame blending").font(.caption).padding(5)
+                    .background(.black.opacity(0.75)).frame(maxHeight:.infinity,alignment:.top)
+            }
             else if model.checkingMedia {
                 Label("Checking media…", systemImage: "clock")
             } else {
@@ -163,6 +169,14 @@ private struct SequencePreview: View {
     }
 }
 
+private extension SequenceEditor {
+    func beginSequenceScrub() -> PreviewScrub? {
+        guard canPreview else { return nil }
+        if viewer.playing { viewer.pause() }
+        return player.beginScrub(loop:looping, valid:{ [weak self] in self?.canPreview == true })
+    }
+}
+
 private struct SequenceTransport: View {
     @ObservedObject var model: SequenceEditor
     @ObservedObject var player: NLEPlayback
@@ -175,6 +189,7 @@ private struct SequenceTransport: View {
                    in: 0...Double(max(duration - 1, 1)))
                 .controlSize(.mini).tint(EditSurfaceStyle.overlayAccent).accessibilityLabel("Sequence time")
                 .accessibilityValue(EditSurfaceStyle.time(player.position))
+                .previewScrub { model.beginSequenceScrub() }
             HStack(spacing: 8) {
                 Text(EditSurfaceStyle.time(player.position))
                     .accessibilityLabel("Position " + EditSurfaceStyle.time(player.position))

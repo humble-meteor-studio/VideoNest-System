@@ -1,27 +1,24 @@
-# Install VideoNest 8.1.1
+# Install VideoNest 10.2.0 · Build 84
 
-You need a Mac with Apple silicon and macOS 27 or later. No account, additional player or codec pack is required.
-
-**Before you start** — This build is locally signed and has not been notarized by Apple. macOS may block the first launch. Keep this guide open while installing.
+You need a Mac with Apple silicon and macOS 27 or later. This production-profile candidate is signed locally (ad hoc) and has no Apple notarization. Only use a trusted copy. No account, additional player or codec pack is required.
 
 ## Upgrading from an earlier version
 
-VideoNest System is now **VideoNest**. The app is named `VideoNest.app`. Version 8.1.1 keeps the same project formats, settings, review history and export queue as the production 8.1.0 release. No conversion or profile migration is needed.
+1. **Finish exports in the version that queued them.** Check their output paths and save your work. Quit all versions. Keep the earlier app or its installer. Do not run two versions together.
+2. **Make a complete backup before first launch.** Include `~/Library/Application Support/VideoNest System 3` and the preferences for `app.humblemeteor.videonest.system`. A full Mac backup can preserve both. Keep the folder name and contents together, including databases, adjacent files, queues and project backups. Also back up projects, linked originals, Studio media copies, recordings and exported files wherever you saved them.
+3. **Plan for a shared profile.** Production 8.1.1 build 61 and 10.2.0 build 84 use the same local profile. Build 61 cannot read newer queue journals, including version 4 written for a delivery receipt, or VNEDIT 10 projects. Test builds have separate preferences and queues. Opening a production copy does not merge them. See [project compatibility](PROJECTS-8.0.md).
+4. **Try copies first.** After launch, check **VideoNest → About VideoNest** for 10.2.0 (Build 84). Open a duplicate project, use Save As under a new name, then reopen it. Check media, ratings, export destinations and a short rendered sample. Keep the earlier documents unchanged.
+5. Before moving recordings, open **Settings → Media Protection**. Enable **Protect media used in older projects** if appropriate and choose **Add Project Folders…** for each folder containing unregistered documents. Add nested folders separately. Reconnect offline drives before checking.
 
-Quit all versions before switching. Back up your media, projects and local app data. Version 8.1.1 build 61 uses the same production ratings, sessions and preferences as 3.3.0. With the app closed, preserve a copy of the entire `~/Library/Application Support/VideoNest System 3` folder. Do not copy individual database files while the app is running. A direct upgrade from 2.2.0 copies the older review database on first launch.
+## Check the download
 
-If you used a test version, finish exports in that version. Test profiles and export queues stay separate. Before moving files, open **Settings → Studio → Protect Original Media** and decide whether to check earlier project indexes. Add each folder containing project files you want checked. Read the [project compatibility notes](STUDIO-8.1.md#project-compatibility). New transitions, chroma key and masks require VNEDIT 6. Keep your earlier project and its media.
-
-Finder keeps an older version with a different filename. Open **VideoNest.app** from Applications and confirm **VideoNest → About VideoNest** shows 8.1.1 (Build 61). Use only one version at a time. After checking your projects you can keep the earlier app as a backup or move just that app to the Trash. Leave all settings, support folders and project files in place. If needed, update the Dock shortcut and use Open With in Finder.
+Compare the exact package filename and its complete SHA-256 value with the matching entry in the checksums supplied with that build. In Terminal, type `shasum -a 256 ` with a trailing space, drag the unopened DMG or ZIP into the window and press Return. Stop if the values differ. A checksum alone cannot establish the publisher’s identity.
 
 ## Copy the app
 
-1. Open **VideoNest-8.1.1-macOS-arm64.dmg** in Finder. If the disk window stays closed, select **VideoNest 8.1.1** in the Finder sidebar.
-2. Drag the VideoNest icon on the left onto the **Applications** folder on the right. Wait for the copy to finish. If asked to replace an app, check which version is already installed before proceeding.
-3. Click the eject button next to **VideoNest 8.1.1** in the Finder sidebar.
-4. In Finder press **Shift-Command-A** to open Applications. Double-click **VideoNest** there.
-
-If you chose the app ZIP instead, double-click it in Finder, move the extracted app to Applications and continue at step 4. The source ZIP is for building the app yourself.
+1. Open the verified disk image and drag **VideoNest.app** to **Applications**. For an app ZIP, extract it first and move the app there. A source ZIP contains the [build files](README.md#build-and-test).
+2. If Finder asks to replace an app, check its version and make sure you have the earlier copy and backups first. Wait for copying to finish. Eject the disk image if you used one.
+3. In Finder press **Shift-Command-A** and open **VideoNest**. Check About before opening projects. The production app offers Finder handlers. To choose a player for a file type, use **Settings → Playback → Default video player**. This optional change applies to your account.
 
 ## If Apple cannot verify VideoNest
 
@@ -40,20 +37,11 @@ Choose **Help → VideoNest User Guide** for the complete offline guide or **Hel
 
 Choose **File → Open** and select a local video. Try a copy first. Archive moves the original file to a subfolder and Move to Trash sends the original to the Trash. Use Space to play or pause and the up and down arrows to switch files. See [supported formats](FORMATS.md) for playback limits.
 
-## Check the download
-
-Download SHA256SUMS from the same trusted release. Run the following in Terminal if you saved the disk image in Downloads.
-
-```sh
-cd ~/Downloads
-shasum -a 256 VideoNest-8.1.1-macOS-arm64.dmg
-```
-
-Compare the entire result with the matching line in SHA256SUMS. For the app ZIP, change the filename extension to .zip. Checksums help detect changes to a file. They cannot authenticate the publisher.
-
 ## Return to an earlier version
 
-Quit 8.1 before opening the earlier app. If you need the earlier state, preserve a separate copy of the current profile before restoring a complete, known-good backup with every version closed. Restoring an older profile can discard newer ratings and sessions. Use the original project and media with the version that created them. Version 3.3.0 can play a compatible exported movie but cannot open Studio projects.
+1. Finish exports, save new projects separately and quit every version. Preserve the entire newer profile, preferences, documents, recordings and outputs in a **second** backup. Keep the pre-upgrade backup unchanged.
+2. Restore the earlier app and the **complete matching pre-upgrade profile and preferences** with all versions closed. Never combine individual queue journals or database files from two backups. Earlier versions may refuse the updated journal even if every job finished. Restoring an old profile brings back the ratings and sessions from that date.
+3. Open the earlier app with the untouched earlier project and its original media. Check **About**, source links, ratings and pending jobs. Verify destinations against existing output files before resuming anything. Choose fresh names for new exports. To watch a newer cut in an older player, use a compatible rendered movie.
 
 ## Remove VideoNest
 

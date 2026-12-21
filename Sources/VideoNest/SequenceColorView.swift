@@ -65,7 +65,9 @@ struct SequenceColorView: View {
                 if let text = issue ?? renderError {
                     Text(text).foregroundStyle(.orange).lineLimit(3).help(text)
                 } else {
-                    Text("Rec.709 SDR · 8-bit preview. ProRes and HEVC Main 10 support 10-bit SDR output.")
+                    Text(model.sequence.settings.isHLG
+                         ? "Rec.2100 HLG · 10-bit HEVC. SDR LUTs may clip highlights."
+                         : "Rec.709 SDR · 8-bit preview. ProRes and HEVC Main 10 support 10-bit SDR output.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -112,6 +114,15 @@ struct SequenceColorView: View {
         let offline: Bool
     }
 
+    private func comparisonScrub(_ clip: NLEClip, offline: Bool) -> PreviewScrub? {
+        guard !offline, clip.duration > 0 else { return nil }
+        return PreviewScrub.frames(position,in:0..<clip.duration,move:{ tick, _ in
+            guard selected == clip.id else { return }
+            playing = false
+            position = tick
+        })
+    }
+
     private func comparison(_ clip: NLEClip, _ value: Binding<NLEAdjustments>) -> some View {
         let request = Request(tab: model.tabID, sequence: model.sequence.id, source: clip.sourceID,
                               revision: model.generation, id: clip.id, tick: playing ? -1 : position, playing: playing,
@@ -140,6 +151,7 @@ struct SequenceColorView: View {
                     }
                 }
             }.frame(maxHeight: 315)
+                .previewScrub { comparisonScrub(clip, offline:request.offline) }
             HStack {
                 Button(playing ? "Pause" : "Play Comparison") {
                     if !playing && position >= clip.duration - 1 { position = 0 }
@@ -149,12 +161,13 @@ struct SequenceColorView: View {
                     playing = false
                     position = min(clip.duration - 1, Int64(clamping: Int128($0.rounded())))
                 }), in: 0...Double(max(1, clip.duration - 1))).amberControl().accessibilityLabel("Clip time")
+                    .previewScrub { comparisonScrub(clip, offline:request.offline) }
                 Text(SequenceText.timestamp(position)).monospacedDigit()
             }
             HStack {
                 Text("Clip · Adjusted RGB").font(.headline)
                 Spacer()
-                Text("8-bit Rec.709 SDR").font(.caption).foregroundStyle(.secondary)
+                Text(model.sequence.settings.isHLG ? "Tone-mapped · 8-bit Rec.709 SDR" : "8-bit Rec.709 SDR").font(.caption).foregroundStyle(.secondary)
                 if rendering && !playing { ProgressView().controlSize(.small) }
             }
             SwiftUI.Canvas { context, size in

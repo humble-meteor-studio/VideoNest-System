@@ -147,6 +147,6 @@ enum SystemPlaybackEngine {
 
 enum SystemStorage {
     static let folder = Bundle.main.bundleIdentifier == "app.humblemeteor.videonest.system"
-        ? "VideoNest System 3" : (Bundle.main.bundleIdentifier == "app.humblemeteor.videonest.system.dev81"
-            ? "VideoNest System 8.1 Development" : "VideoNest System 8.0 Development")
+        ? "VideoNest System 3" : (Bundle.main.bundleIdentifier == "app.humblemeteor.videonest.system.dev102.b84"
+            ? "VideoNest 10.2 Development 84" : "VideoNest System 8.0 Development")
 }

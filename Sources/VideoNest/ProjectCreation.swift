@@ -5,6 +5,7 @@ import Foundation
 /// Snapshot taken when the user confirms New Project. The UI can offer
 /// cancellation until the exclusive publication of the file or folder.
 nonisolated struct ProjectCreation: Sendable {
+    static let defaultDelivery = NLEExportOptions.Mode.render.rawValue
     let name: String
     let location: URL
     let settings: NLESettings
@@ -43,7 +44,9 @@ nonisolated struct ProjectCreation: Sendable {
         }
         project.sequences[0].tracks = videoRows + audioRows
         project.openingWorkspace = layout?.workspace
-        project.preferredDelivery = layout?.delivery
+        // The default Edit layout has no ProductionPlan. Persist what New
+        // Project showed even then, without changing how older files open.
+        project.preferredDelivery = layout?.delivery ?? defaultDelivery
     }
 
     static func validation(name: String, settings: NLESettings, videoTracks: Int, audioTracks: Int) -> String? {
@@ -61,8 +64,8 @@ nonisolated struct ProjectCreation: Sendable {
         guard [settings.width, settings.height].allSatisfy({ (16...8192).contains($0) && $0.isMultiple(of: 2) }) else {
             return "Choose even dimensions between 16 and 8192 pixels."
         }
-        guard [8, 10].contains(settings.bitDepth), settings.colorSpace == "Rec.709" else {
-            return "Choose an 8- or 10-bit Rec.709 timeline."
+        guard ([8, 10].contains(settings.bitDepth) && settings.colorSpace == "Rec.709") || (settings.isHLG && settings.bitDepth == 10) else {
+            return "Choose a Rec.709 or 10-bit HLG timeline."
         }
         if let bg = settings.background, ![bg.red, bg.green, bg.blue].allSatisfy({ (0...1).contains($0) }) {
             return "Choose a valid timeline background color."
@@ -71,8 +74,11 @@ nonisolated struct ProjectCreation: Sendable {
               ProjectFormat.rates.contains(where: { $0 == (settings.fpsNumerator, settings.fpsDenominator) }) else {
             return "Choose a supported frame rate."
         }
-        guard [44_100, 48_000].contains(settings.sampleRate), (1...2).contains(settings.channels) else {
-            return "Choose mono or stereo at 44.1 or 48 kHz."
+        guard [44_100, 48_000, 96_000].contains(settings.sampleRate), (1...8).contains(settings.channels) else {
+            return "Choose 1–8 channels at 44.1, 48 or 96 kHz."
+        }
+        guard settings.validAudioLayout else {
+            return "Use six or eight channels for surround and enter a name for every custom output."
         }
         return nil
     }

@@ -56,16 +56,30 @@ struct SequenceWorkspace: View {
     @AppStorage("Studio80.inspectorFraction") private var inspectorFraction = 0.23
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showMedia = true
+    @State private var clientReview79 = false
+    @State private var signal79 = false
     @State private var collect = false
     @State private var tracks = false
     @State private var mixer = false
     @State private var initialized = false
+    @ObservedObject private var displays = VideoDisplays.shared
+    @State private var tool = StudioTool.edit
+    @State private var finished = false
+    @State private var check = false
+    @State private var checkPresented = false
+    @State private var showQueueAfterFormats = false
+    @State private var board = false
+    @State private var quotes = false
+    @State private var compare = false
+    @State private var beats = false
+    @State private var quick = false
+    @State private var channels = false
     @State private var desk = StudioDesk.edit
     @State private var assembly = false
     @State private var manager = false
     @State private var namingVersion = false
     @State private var versionTitle = ""
-    @State private var outputMode = NLEExportOptions.Mode.render
+    @State private var outputMode = NLEExportOptions.Mode.mp4
 
     private var specialPanel: Bool { desk == .color || desk == .effects || desk == .deliver }
     private func switchDesk(_ item: StudioDesk) {
@@ -95,37 +109,79 @@ struct SequenceWorkspace: View {
     @State private var sidebarSlots = 2
     @State private var temporarySidebar: Sidebar?
 
+    private func chooseTool(_ item: StudioTool) {
+        guard model.busy == nil, !model.closed else { return }
+        player.pause()
+        model.viewer.pause()
+        switch item {
+        case .relink:
+            if let source = model.project.sources.first(where: { model.offline.contains($0.id) && model.used.contains($0.id) }) {
+                model.chooseMedia(replacing: source)
+            }
+            return
+        case .quick: quick = true; return
+        case .channels: channels = true; return
+        case .settings: sequenceSettings = true; return
+        case .formats: model.compareFormats(); return
+        case .exportFilm:
+            model.reviewExport()
+            if model.exportOptions && tool.phase != .export { chooseTool(.deliver) }
+            return
+        case .start:
+            if !model.showLibrary || model.libraryPicked.isEmpty { model.chooseMedia() }
+            else { model.commitBoard(model.libraryPicked.map { StudioCard(item: $0) }, newSequence: false) }
+            return
+        case .board:
+            if model.storyboard.isEmpty {
+                if model.showLibrary {
+                    let chosen = model.libraryPicked.isEmpty ? model.visibleReferences : model.libraryPicked
+                    model.storyboard = chosen.map { StudioCard(item: $0) }
+                } else {
+                    model.storyboard = model.project.sources.map { StudioCard(source: $0) }
+                }
+            }
+            board = true
+            return
+        case .quotes: quotes = true; return
+        case .compare: compare = true; return
+        case .beats: beats = true; return
+        case .multicam: assembly = true; return
+        case .titles: titles = true; return
+        case .music: guideMusic = true; return
+        case .sync: syncAudio = true; return
+        case .queue: queue = true; return
+        case .finished: finished = true; return
+        case .motion:
+            switchDesk(.edit)
+            panel(.inspector).wrappedValue = true
+            model.motionExpanded = true
+            return
+        default: break
+        }
+        let target: StudioTool = item == .add ? .media : item
+        switchDesk(target.desk)
+        tool = target
+        model.studioPage.tool = target
+        model.studioPage.recent[target.phase.rawValue] = target
+        if item == .check { checkPresented = true; check = true }
+        if item == .add { model.libraryImport = true }
+        if item == .preview, model.canPreview { player.play() }
+    }
+
+    private func rememberPanels() {
+        model.studioPanelState = (showMedia, model.showInspector, sidebarsHidden, mixer)
+    }
+
     private var sequence: NLESequence { model.sequence }
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { area in header(width: area.size.width) }
                 .frame(height: 48).background(EditSurfaceStyle.toolbar)
-            StudioStrip(desk: model.showLibrary ? .media : desk, choose: switchDesk) {
-                player.pause()
-                model.viewer.pause()
-                assembly = true
-            }.disabled(model.busy != nil || editor.openingProject)
-            if model.guideVisible {
-                StudioGuide(model: model) { action in
-                    player.pause()
-                    model.viewer.pause()
-                    switch action {
-                    case .media: model.chooseMedia()
-                    case .cut: switchDesk(.cut)
-                    case .motion:
-                        switchDesk(.edit)
-                        panel(.inspector).wrappedValue = true
-                        model.motionExpanded = true
-                    case .look: switchDesk(.effects)
-                    case .color: switchDesk(.color)
-                    case .titles: titles = true
-                    case .music: guideMusic = true
-                    case .mix: ducking = true
-                    case .save: model.save(asNew: false)
-                    case .export: model.reviewExport()
-                    }
-                }
+            StudioStrip(model: model, current: tool, choose: chooseTool)
                 .disabled(model.busy != nil || editor.openingProject)
+            if model.guideVisible {
+                StudioGuide(model: model, tool: tool, choose: chooseTool)
+                    .disabled(model.busy != nil || editor.openingProject)
             }
             if let warning = model.formatWarning {
                 Label(warning, systemImage: "exclamationmark.triangle")
@@ -138,8 +194,10 @@ struct SequenceWorkspace: View {
                 VStack(spacing: 0) {
                     panels(area.size.width).frame(maxWidth: .infinity, maxHeight: .infinity)
                     if model.mode != .quick || desk == .cut {
-                        timelineHandle(height, area.size.height)
-                        timeline.frame(height: height)
+                        if displays.detached != .timeline {
+                            timelineHandle(height, area.size.height)
+                            timeline.frame(height: height)
+                        }
                     } else if !model.showLibrary {
                         SequenceTimelineTools(model: model, compact: false).frame(height: 38)
                     }
@@ -147,6 +205,39 @@ struct SequenceWorkspace: View {
             }
             status
         }.background(EditSurfaceStyle.base).controlSize(.small)
+        .sheet(isPresented: $finished, onDismiss: {
+            Task { await model.refreshStudioProgress() }
+        }) { StudioHistoryView(project: model.project) }
+        .sheet(isPresented: $check, onDismiss: {
+            checkPresented = false
+            if let next = model.guideJump { model.guideJump = nil; chooseTool(next) }
+        }) { StudioQualityView(model: model) }
+        .sheet(isPresented: $model.previewFormats, onDismiss: {
+            if showQueueAfterFormats { showQueueAfterFormats = false; queue = true }
+        }) {
+            StudioDeliverySet(project: model.project, activeIndex: model.sequenceIndex,
+                              interval: model.verticalInterval, cursor: player.position,
+                              preferredMovie: outputMode, queued: { showQueueAfterFormats = true },
+                              startPortrait: true)
+        }
+        .sheet(isPresented: $board) { StudioBoard(model: model) }
+        .sheet(isPresented: $quotes) { StudioQuotes(model: model) }
+        .sheet(isPresented: $compare) { StudioCompare(model: model) }
+        .sheet(isPresented: $beats) { StudioBeats(model: model) }
+        .sheet(isPresented: $channels) {
+            VStack(alignment: .leading) {
+                HStack {
+                    Text("Review Channel Mapping").font(.title2.bold())
+                    Spacer()
+                    Button("Done") { channels = false }.keyboardShortcut(.cancelAction)
+                }
+                Text("Choose Dual Mono only for two independent microphones. Keep Automatic for stereo.")
+                ScrollView { SequenceAudioInspector(model: model, scope: .selected) }
+            }.padding(16).frame(width: 520, height: 465)
+        }
+        .sheet(isPresented: $quick) {
+            if let source = model.project.sources.first { StudioQuick(url: source.url) }
+        }
         .sheet(isPresented: $ducking) { StudioDucking(model: model) }
         .sheet(isPresented: $collect) { NLEPortableView(model: model) }
         .sheet(isPresented: $tracks) { SequenceTracksView(model: model) }
@@ -154,6 +245,8 @@ struct SequenceWorkspace: View {
         .sheet(isPresented: $syncAudio) { SequenceSyncView(model: model) }
         .sheet(isPresented: $recording) { SequenceRecordingView(model: model) }
         .sheet(isPresented: $titles) { SequenceTitlesView(model: model) }
+        .sheet(isPresented: $clientReview79) { StudioReviewPanel79(model: model) }
+        .sheet(isPresented: $signal79) { HLGMonitor79(model: model) }
         .sheet(isPresented: $grading) { SequenceColorView(model: model) }
         .sheet(isPresented: $queue) { NLEExportQueueView() }
         .sheet(isPresented: $proxies) { SequenceProxyView(model: model) }
@@ -184,7 +277,8 @@ struct SequenceWorkspace: View {
             initialized = true
             if let target = model.initialDelivery { outputMode = target }
             let previousMode = model.mode
-            switchDesk(model.initialWorkspace ?? .edit)
+            tool = model.studioMemory.pages[sequence.id]?.tool ?? StudioTool.initial(model.initialWorkspace ?? .edit)
+            switchDesk(tool.desk)
             if let state = model.studioPanelState {
                 showMedia = state.media
                 model.showInspector = state.inspector
@@ -192,17 +286,38 @@ struct SequenceWorkspace: View {
                 mixer = state.mixer
                 if previousMode == .trim && model.selected != nil { model.mode = .trim }
             }
+            rememberPanels()
         }
         .onDisappear {
-            model.studioPanelState = (showMedia, model.showInspector, sidebarsHidden, mixer)
+            rememberPanels()
+            model.storeStudioPage()
         }
-        .onChange(of: desk) { _, value in model.workspaceChoice = value.rawValue }
+        .onChange(of: model.guideJump) { _, next in
+            if !checkPresented, let next { model.guideJump = nil; chooseTool(next) }
+        }
+        .onChange(of: sequence.id) { _, id in
+            guard let page = model.studioMemory.pages[id] else { return }
+            tool = page.tool
+            switchDesk(tool.desk)
+            showMedia = page.media
+            mixer = page.mixer
+            model.showInspector = page.inspector
+            sidebarsHidden = page.hidden
+            model.selection = page.selection.intersection(sequence.tracks.flatMap(\.clips).map(\.id))
+        }
+        .onChange(of: desk) { _, value in
+            model.workspaceChoice = value.rawValue
+            if tool.desk != value { tool = StudioTool.initial(value) }
+            model.studioPage.tool = tool
+        }
+        .onChange(of: [showMedia, model.showInspector, sidebarsHidden, mixer]) { _, _ in rememberPanels() }
         .onChange(of: model.deliveryChoice) { _, _ in
             if let choice = model.initialDelivery, outputMode != choice { outputMode = choice }
         }
         .onChange(of: outputMode) { _, value in model.deliveryChoice = value.rawValue }
         .onChange(of: model.showLibrary) { _, shown in
             if !shown && desk == .media { switchDesk(.edit) }
+            if shown && desk != .media { switchDesk(.media) }
         }
         .onGeometryChange(for: Int.self) { area in
             area.size.width >= 1_120 ? 2 : area.size.width >= 960 ? 1 : 0
@@ -374,7 +489,11 @@ struct SequenceWorkspace: View {
     }
 
     @ViewBuilder private func sideColumn(media: Bool, left: Bool, width: CGFloat) -> some View {
-        let visible = media ? mediaPanel : (specialPanel || mixerPanel || inspectorPanel)
+        let detached = displays.detached
+        let visible = media ? mediaPanel && detached != .media :
+            (desk == .deliver || (desk == .color && detached != .color) ||
+                (desk == .effects && detached != .effects) ||
+                (!specialPanel && (mixerPanel ? detached != .mixer : detached != .inspector && inspectorPanel)))
         let fraction = media ? $libraryFraction : $inspectorFraction
         let minSize: CGFloat = media ? 204 : 280
         let maxFraction = media ? 0.29 : 0.34
@@ -488,6 +607,7 @@ struct SequenceWorkspace: View {
                 ProjectSaveStatus(model: model, editor: editor)
             }
             Spacer(minLength: 0)
+            DisplayPicker(compact: width < 1300)
             layoutMenu
             panelControls(wide: width >= 1470)
             Button { model.reviewExport() } label: {
@@ -582,7 +702,16 @@ struct SequenceWorkspace: View {
 
     private var projectMenu: some View {
         Menu("Project") {
-            Toggle("Guided Edit", isOn: $model.guideVisible)
+            Toggle("Guided", isOn: $model.guideVisible)
+            Menu("Workspace") {
+                ForEach(StudioDesk.allCases, id: \.self) { item in
+                    Button(item.rawValue) { chooseTool(.initial(item)) }
+                }
+            }
+            Button("Quality Control…") { chooseTool(.check) }
+            Button("Compare Versions…") { chooseTool(.compare) }
+            Button("Client Review…") { player.pause(); model.viewer.pause(); clientReview79 = true }.disabled(model.busy != nil || model.running != nil)
+            Button("Storyboard…") { chooseTool(.board) }
             Button("Append Media…") { model.chooseMedia() }.disabled(model.busy != nil)
             Divider()
             Button("Project Manager…") { player.pause(); model.viewer.pause(); manager = true }
@@ -594,6 +723,8 @@ struct SequenceWorkspace: View {
             Divider()
             Toggle("Audio Mixer", isOn: panel(.mixer))
             Button("Titles and Subtitles…") { player.pause(); model.viewer.pause(); titles = true }
+            Button("HLG Monitor & Signal…") { player.pause(); model.viewer.pause(); signal79 = true }
+                .disabled(!model.sequence.settings.isHLG || !model.ready || model.sequence.duration <= 0 || !model.offline.isEmpty)
             Button("Color & Curves…") { player.pause(); model.viewer.pause(); grading = true }
             Button("Sync or Replace Audio…") { player.pause(); syncAudio = true }
             Button("Auto Duck Music…") { player.pause(); model.viewer.pause(); ducking = true }
@@ -611,14 +742,23 @@ struct SequenceWorkspace: View {
             Button("Collect Project Media…") { player.pause(); collect = true }
             Button("New Project…") { editor.requestProject() }
             Button("Open Another Project…") { editor.chooseProjectTab() }
-            Button("New from Template…") { editor.chooseProjectTab(template: true) }
+            Button("Use Layout from Project…") { editor.chooseProjectTab(template: true) }
             Button("Save Layout as Template…") { editor.saveLayout() }
             Divider()
             Button("Save Project     ⌘S") { model.save(asNew: false) }
             Button("Save Project As…     ⇧⌘S") { model.save(asNew: true) }
             Divider()
             Button("Export…     ⌘E") { model.reviewExport() }.disabled(!model.canReviewExport)
-            Button("Export Multitrack Cuts as OTIO…") { model.saveOTIO() }.disabled(!model.ready)
+            Button("Import OTIO or FCPXML as New Project…") { editor.importExchange() }
+                .disabled(model.busy != nil || editor.openingProject)
+            Button("Export Multitrack Cuts as OTIO…") { model.saveExchange(.otio) }.disabled(!model.ready)
+            Button("Export Multitrack Cuts as FCPXML…") { model.saveExchange(.fcpxml) }.disabled(!model.ready)
+            Menu("Export AAF Audio (Beta)") {
+                Button("Printed Tracks + Reference…") { model.exportAAF78() }
+                ForEach([1, 2, 5, 10], id: \.self) { seconds in
+                    Button("Dry Clips · \(seconds) s Handles + Reference…") { model.exportAAF78(handles: seconds) }
+                }
+            }.disabled(!model.ready)
             Button("Export Video Cuts as EDL…") { model.saveEDL() }.disabled(!model.ready)
             Button("Export as Separate Clips…") { model.export(separate: true) }
                 .disabled(!model.canReviewExport)
@@ -647,7 +787,11 @@ struct SequenceWorkspace: View {
             if let active = model.running {
                 ProgressView(value: model.progress).frame(width: 96)
                 Button("Cancel Export") { Task { await active.cancel() } }
-            } else if let status = model.busy { ProgressView().controlSize(.mini); Text(status) }
+            } else if let status = model.busy {
+                ProgressView().controlSize(.mini)
+                Text(status)
+                if status.hasPrefix("Timeline exchange") { Button("Cancel") { model.work?.cancel() } }
+            }
             else {
                 let detail = [model.notice, model.audioSaveNote].compactMap { $0 }.joined(separator: " · ")
                 Text(detail.isEmpty ? "Originals protected · ⌘S Save Project" : detail)

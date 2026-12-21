@@ -58,7 +58,7 @@ import SwiftUI
 
     /// Opt-in, editor-only. Do not retry failed/cancelled or undone jobs in a loop.
     func consider(_ model: SequenceEditor) {
-        guard model.project.autoProxies ?? automatic, !model.closed else { return }
+        guard !model.sequence.settings.isHLG, model.project.autoProxies ?? automatic, !model.closed else { return }
         guard activity == nil else { pending = model; return }
         let tried = model.autoProxyAttempts
         generate(missing(model).filter { !tried.contains($0.id) }, model: model)
@@ -206,6 +206,10 @@ struct SequenceProxyView: View {
             Text("Preview Proxies").font(.title2.bold())
             Text("Edit can use smaller H.264 pictures up to 960 px on the long edge. Audio uses the source. Final export needs the verified original or an explicitly selected repair.")
                 .fixedSize(horizontal: false, vertical: true)
+            if model.sequence.settings.isHLG {
+                Text("HLG sequences use original pictures. Automatic proxy generation resumes in SDR sequences.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Toggle("Use verified proxies in the timeline", isOn: Binding(get: { model.proxyEnabled }, set: {
                 model.proxyEnabled = $0
                 model.verify(at: model.player.position)

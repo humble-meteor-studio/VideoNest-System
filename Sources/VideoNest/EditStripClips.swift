@@ -82,6 +82,10 @@ struct EditStripClips: View {
                         }
                     }.scrollTargetLayout()
                 }
+                .previewScrub {
+                    guard (layout.frames.last?.maxX ?? 0) <= area.size.width + 0.5 else { return nil }
+                    return editor.beginScrub()
+                }
                 .scrollPosition($position)
                 .scrollIndicators(.hidden)
                 .onChange(of: selected, initial: true) { position.scrollTo(id: selected) }

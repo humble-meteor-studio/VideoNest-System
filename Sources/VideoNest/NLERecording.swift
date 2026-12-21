@@ -45,6 +45,12 @@ import Combine
     let destination: URL
     private let root: URL
     private let input: any NLERecordingInput
+    func selectMic(_ mic: StudioMic?, channel: Int) {
+        guard !running, let hardware = input as? NLEMicrophone else { return }
+        hardware.selected = mic
+        hardware.channel = channel
+        inputName = hardware.name
+    }
     private var operation: Task<Void, Never>?
     private let interval: Duration
     private var stopRequested = false
@@ -183,10 +189,13 @@ import Combine
 /// Creating the sheet only reads a device name. No recorder exists until the
 /// permission check and three-second countdown have completed.
 @MainActor final class NLEMicrophone: NSObject, NLERecordingInput, AVAudioRecorderDelegate {
+    fileprivate var selected: StudioMic?
+    fileprivate var channel = 0
+    private var capture: StudioCapture?
     private var recorder: AVAudioRecorder?
     private var deviceID: String?
     private var interrupted = false
-    var name: String { AVCaptureDevice.default(for: .audio)?.localizedName ?? "No input available" }
+    var name: String { selected?.name ?? AVCaptureDevice.default(for: .audio)?.localizedName ?? "No input available" }
 
     func request() async throws {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -195,11 +204,23 @@ import Combine
             guard await AVCaptureDevice.requestAccess(for: .audio) else { throw NLERecording.Failure.denied }
         default: throw NLERecording.Failure.denied
         }
+        if let selected {
+            guard StudioMic.list().contains(selected) else { throw NLERecording.Failure.unavailable }
+            return
+        }
         guard let device = AVCaptureDevice.default(for: .audio) else { throw NLERecording.Failure.unavailable }
         deviceID = device.uniqueID
     }
 
     func start(_ temporary: URL) throws {
+        if let selected {
+            guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+                  StudioMic.list().contains(selected) else { throw NLERecording.Failure.unavailable }
+            let queue = StudioCapture(selected,channel:channel)
+            try queue.start(temporary)
+            capture = queue
+            return
+        }
         guard let deviceID, AVCaptureDevice.default(for: .audio)?.uniqueID == deviceID,
               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         else { throw NLERecording.Failure.unavailable }
@@ -215,6 +236,7 @@ import Combine
     }
 
     func poll() throws -> (seconds: Double, peak: Float) {
+        if let capture { return try capture.read() }
         guard !interrupted, let recorder, recorder.isRecording,
               AVCaptureDevice.default(for: .audio)?.uniqueID == deviceID
         else { throw NLERecording.Failure.interrupted }
@@ -223,6 +245,7 @@ import Combine
     }
 
     func stop() {
+        capture?.stop(); capture = nil
         recorder?.delegate = nil
         recorder?.stop()
         recorder = nil
@@ -231,4 +254,117 @@ import Combine
     nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
         Task { @MainActor [weak self] in self?.interrupted = true }
     }
+}
+
+import CoreAudio
+import AudioToolbox
+
+struct StudioMic: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let channels: Int
+    static func list() -> [StudioMic] {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var a = AudioObjectPropertyAddress(mSelector:kAudioHardwarePropertyDevices,mScope:kAudioObjectPropertyScopeGlobal,mElement:kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system,&a,0,nil,&size) == noErr, size > 0 else { return [] }
+        var ids = [AudioObjectID](repeating:0,count:Int(size)/MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system,&a,0,nil,&size,&ids) == noErr else { return [] }
+        return ids.compactMap { device in
+            var prop = AudioObjectPropertyAddress(mSelector:kAudioDevicePropertyStreamConfiguration,mScope:kAudioDevicePropertyScopeInput,mElement:kAudioObjectPropertyElementMain)
+            var bytes: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(device,&prop,0,nil,&bytes) == noErr,
+                  bytes >= MemoryLayout<AudioBufferList>.size else { return nil }
+            let raw = UnsafeMutableRawPointer.allocate(byteCount:Int(bytes),alignment:MemoryLayout<AudioBufferList>.alignment)
+            defer { raw.deallocate() }
+            guard AudioObjectGetPropertyData(device,&prop,0,nil,&bytes,raw) == noErr else { return nil }
+            let channels = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to:AudioBufferList.self)).reduce(0) { $0 + Int($1.mNumberChannels) }
+            guard (1...32).contains(channels) else { return nil }
+            func label(_ selector: AudioObjectPropertySelector) -> String? {
+                var address = AudioObjectPropertyAddress(mSelector:selector,mScope:kAudioObjectPropertyScopeGlobal,mElement:kAudioObjectPropertyElementMain)
+                var value: Unmanaged<CFString>?
+                var length = UInt32(MemoryLayout.size(ofValue:value))
+                guard AudioObjectGetPropertyData(device,&address,0,nil,&length,&value) == noErr, let value else { return nil }
+                return value.takeRetainedValue() as String
+            }
+            guard let uid = label(kAudioDevicePropertyDeviceUID), let name = label(kAudioObjectPropertyName) else { return nil }
+            return StudioMic(id:uid,name:name,channels:channels)
+        }
+    }
+}
+
+/// Separate input queue for an explicitly selected device. Never changes the
+/// default macOS route and never connects live microphone input to speakers.
+private final class StudioCapture: @unchecked Sendable {
+    private var queue: AudioQueueRef?
+    private var file: AudioFileID?
+    private let lock = NSLock()
+    private var failed = false
+    private var count: Int64 = 0
+    private var peak: Float = -160
+    let mic: StudioMic
+    let channel: Int
+    init(_ mic: StudioMic, channel: Int) { self.mic = mic; self.channel = channel }
+
+    func start(_ url: URL) throws {
+        let bytes = UInt32(2*mic.channels)
+        var pcm = AudioStreamBasicDescription(mSampleRate:48000,mFormatID:kAudioFormatLinearPCM,
+            mFormatFlags:kAudioFormatFlagIsPacked | kAudioFormatFlagIsSignedInteger,mBytesPerPacket:bytes,
+            mFramesPerPacket:1,mBytesPerFrame:bytes,mChannelsPerFrame:UInt32(mic.channels),mBitsPerChannel:16,mReserved:0)
+        var mono = pcm
+        mono.mChannelsPerFrame = 1; mono.mBytesPerFrame = 2; mono.mBytesPerPacket = 2
+        let error = NLERecording.Failure.unavailable
+        let status = AudioQueueNewInput(&pcm, { context, q, buffer, _, _, _ in
+            guard let context else { return }
+            let capture = Unmanaged<StudioCapture>.fromOpaque(context).takeUnretainedValue()
+            capture.consume(q,buffer)
+        },Unmanaged.passUnretained(self).toOpaque(),nil,nil,0,&queue)
+        guard status == noErr, let queue else { throw error }
+        let deviceUID = mic.id as CFString
+        defer { withExtendedLifetime(deviceUID) {} }
+        var uid = Unmanaged.passUnretained(deviceUID)
+        let size = UInt32(MemoryLayout.size(ofValue:uid))
+        guard (0..<mic.channels).contains(channel),
+              AudioQueueSetProperty(queue,kAudioQueueProperty_CurrentDevice,&uid,size) == noErr,
+              AudioFileCreateWithURL(url as CFURL,kAudioFileWAVEType,&mono,[],&file) == noErr else { throw error }
+        for _ in 0..<4 {
+            var buffer: AudioQueueBufferRef?
+            guard AudioQueueAllocateBuffer(queue,bytes*1024,&buffer) == noErr,let buffer,
+                  AudioQueueEnqueueBuffer(queue,buffer,0,nil) == noErr else { throw error }
+        }
+        guard AudioQueueStart(queue,nil) == noErr else { throw error }
+    }
+    private func consume(_ queue: AudioQueueRef, _ buffer: AudioQueueBufferRef) {
+        lock.lock(); defer { lock.unlock() }
+        guard let file,!failed else { return }
+        let samples = buffer.pointee.mAudioData.assumingMemoryBound(to:Int16.self)
+        let frames = Int(buffer.pointee.mAudioDataByteSize)/(2*mic.channels)
+        var level: Float = 0
+        for i in 0..<frames {
+            let value = samples[i*mic.channels+channel]
+            samples[i] = value
+            level = max(level,abs(Float(value)/32768))
+        }
+        peak = 20*log10(max(level,0.00000001))
+        var bytes = UInt32(frames*2)
+        if frames > 0 {
+            guard AudioFileWriteBytes(file,false,count*2,&bytes,samples) == noErr, bytes == frames*2 else { failed = true; return }
+            count += Int64(frames)
+        }
+        if AudioQueueEnqueueBuffer(queue,buffer,0,nil) != noErr { failed = true }
+    }
+    func read() throws -> (Double,Float) {
+        guard let queue else { throw NLERecording.Failure.interrupted }
+        var running: UInt32 = 0, size: UInt32 = 4
+        guard AudioQueueGetProperty(queue,kAudioQueueProperty_IsRunning,&running,&size) == noErr,
+              running != 0 else { throw NLERecording.Failure.interrupted }
+        lock.lock(); defer { lock.unlock() }
+        guard !failed else { throw NLERecording.Failure.interrupted }
+        return (Double(count)/48000,peak)
+    }
+    func stop() {
+        if let queue { AudioQueueStop(queue,true); AudioQueueDispose(queue,true); self.queue = nil }
+        if let file { AudioFileClose(file); self.file = nil }
+    }
+    deinit { stop() }
 }

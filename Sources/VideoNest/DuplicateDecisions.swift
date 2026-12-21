@@ -81,6 +81,10 @@ struct DuplicateDecisions {
         !file.linked && facts[file.url]?.current == true
     }
 
+    func needsRescan(_ group: DuplicateGroup) -> Bool {
+        group.files.contains { facts[$0.url]?.current != true }
+    }
+
     func suggestion(_ rule: DuplicateRule, files: [DuplicateFile], folder: String? = nil,
                     preferred: Set<URL> = []) -> DuplicateDecision? {
         guard files.count > 1, files.allSatisfy({ eligibleKeeper($0) && facts[$0.url]?.rating != nil }) else { return nil }
@@ -124,6 +128,7 @@ struct DuplicateDecisions {
         var items = [DuplicateCleanup.Item]()
         for (index, group) in groups.enumerated() {
             guard let choice = choices[index], choice.state == .reviewed, !choice.remove.isEmpty,
+                  !needsRescan(group),
                   let keeper = group.files.first(where: { choice.keep.contains($0.url) && eligibleKeeper($0) }) else { continue }
             let exact = index < exactCount
             for file in group.files where choice.remove.contains(file.url) {

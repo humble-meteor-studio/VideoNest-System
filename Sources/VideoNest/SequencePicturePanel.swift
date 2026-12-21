@@ -24,6 +24,7 @@ struct SequencePicturePanel: View {
     @State private var applyToLayer = false
     @State private var copiedGrade: NLEAdjustments?
     @State private var copiedEffects: [PictureEffect]?
+    @State private var tools77 = false
     @State private var gradeSheet = false
     @State private var titles = false
     @State private var analyzing = false
@@ -40,6 +41,14 @@ struct SequencePicturePanel: View {
         let selected = clips
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let clip = selected.first {
+                    Button("Motion & Color Match…", systemImage:"viewfinder") {
+                        model.player.pause()
+                        tools77 = true
+                    }.sheet(isPresented:$tools77) {
+                        MotionPanel77(model:model,clip:clip,items:selected,color:color)
+                    }
+                }
                 if color {
                     PictureScopes(player: model.player).id(model.sequence.id)
                     Text("8-bit preview · Check final bit depth in Deliver")
@@ -77,7 +86,7 @@ struct SequencePicturePanel: View {
                         model.player.pause()
                         titles = true
                     }.disabled(model.sequence.duration == 0)
-                    PictureLibrary(player: model.player) { add($0, to: selected) }
+                    PictureLibrary(model: model, player: model.player) { add($0, to: selected) }
                         .id(model.tabID)
                         .disabled(applyToLayer ? start >= end : selected.isEmpty)
                     if applyToLayer {
@@ -146,8 +155,19 @@ struct SequencePicturePanel: View {
             Button("Paste Stack") { edit(items) { $0.pictureEffects = copiedEffects } }
                 .disabled(copiedEffects == nil).help("Replace the effect stack only. Masks and chroma key stay in place.")
         }
+        Picker("Clip blend", selection: Binding(get: { clip.blendMode ?? .normal }, set: { mode in
+            edit(items) { $0.blendMode = mode == .normal ? nil : mode }
+        })) {
+            ForEach(PictureEffect.Blend.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }.help("Combine this picture with the visible tracks below.")
         if items.count == 1 {
             let stack = clip.pictureEffects ?? []
+            PictureRecipes77(effects: stack, blend: clip.blendMode, limit: 8, label: "Replace Stack With…") { recipe in
+                edit([clip]) {
+                    $0.pictureEffects = recipe.effects
+                    $0.blendMode = recipe.clipBlend
+                }
+            }
             if !stack.isEmpty {
                 Button("Reset Effect Stack") { edit([clip]) { $0.pictureEffects = nil } }
             }
@@ -183,10 +203,32 @@ struct SequencePicturePanel: View {
         let stack = model.sequence.pictureLayers ?? []
         Divider()
         Text("Adjustment Layers · \(stack.count)").font(.headline)
+        PictureRecipes77(effects: stack.map(\.effect), blend: nil, limit: start < end ? 16 - stack.count : 0,
+                         label: "Add Combination at In–Out…") { recipe in
+            model.player.pause()
+            model.update { doc, index in
+                guard start < end, (doc.sequences[index].pictureLayers ?? []) == stack,
+                      stack.count + recipe.effects.count <= 16 else { throw NLEDocument.Failure.conflict }
+                doc.sequences[index].pictureLayers = stack + recipe.effects.map {
+                    PictureLayer(start: start, end: end, effect: $0)
+                }
+            }
+        }
+        Text("Combinations use the current In–Out range. Up to 16 layers.").font(.caption).foregroundStyle(.secondary)
         ForEach(stack.indices, id: \.self) { i in
             let layer = stack[i]
             Text(SequenceText.timestamp(layer.start) + " – " + SequenceText.timestamp(layer.end))
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Button("Set Layer to In–Out") {
+                model.player.pause()
+                model.update { doc,index in
+                    guard var list = doc.sequences[index].pictureLayers, list == stack,
+                          start < end else { throw NLEDocument.Failure.conflict }
+                    list[i].start = start
+                    list[i].end = end
+                    doc.sequences[index].pictureLayers = list
+                }
+            }.disabled(start >= end || (layer.start == start && layer.end == end))
             PictureEffectRow(value: layer.effect, index: i) { action in
                 model.player.pause()
                 model.update { doc, index in
@@ -319,6 +361,20 @@ private struct PictureEffectRow: View {
                     .labelStyle(.iconOnly).disabled(index == 0).help("Move earlier in processing order")
                 Button("Remove", systemImage: "xmark.circle") { perform(.delete) }.labelStyle(.iconOnly)
             }
+            Picker("Blend", selection: Binding(get: { value.blendMode ?? .normal }, set: { mode in
+                var next = value
+                next.blendMode = mode == .normal ? nil : mode
+                perform(.change(next))
+            })) {
+                ForEach(PictureEffect.Blend.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.disabled(!value.enabled)
+            if value.kind == .directional {
+                PictureSlider(name: "Angle °", value: value.degrees ?? 30, range: -180...180) { degrees in
+                    var next = value
+                    next.degrees = degrees
+                    perform(.change(next))
+                }.disabled(!value.enabled)
+            }
             PictureSlider(name: "Intensity", value: value.intensity, range: 0...1) { amount in
                 var next = value
                 next.intensity = amount
@@ -434,6 +490,36 @@ private struct EffectComparison: View {
 }
 
 private struct PictureLibrary: View {
+    @ObservedObject var model: SequenceEditor
+    @State private var query = ""
+    @State private var category: PictureEffect.Category?
+    @State private var favoritesOnly = false
+    @State private var motion: PictureEffect.Kind?
+    @AppStorage("Studio10.pictureFavorites") private var saved = ""
+    private var favorites: Set<String> { Set(saved.components(separatedBy: "|")) }
+    private var visible: [PictureEffect.Kind] {
+        PictureEffect.Kind.allCases.filter { kind in
+            (!favoritesOnly || favorites.contains(kind.rawValue)) &&
+            (category == nil || kind.category == category) &&
+            (query.isEmpty || kind.rawValue.localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    private func controls(_ kind: PictureEffect.Kind) -> some View {
+        let favorite = favorites.contains(kind.rawValue)
+        return HStack {
+            Button {
+                var values = favorites
+                if favorite { values.remove(kind.rawValue) } else { values.insert(kind.rawValue) }
+                saved = values.filter { !$0.isEmpty }.sorted().joined(separator: "|")
+            } label: { Image(systemName: favorite ? "star.fill" : "star") }
+                .foregroundStyle(favorite ? EditSurfaceStyle.accent : .primary)
+                .help(favorite ? "Remove from favorites" : "Add to favorites")
+            Button { motion = motion == kind ? nil : kind } label: {
+                Image(systemName: motion == kind ? "xmark.circle" : "play.circle")
+            }.disabled(frame == nil || player.playing).help("Preview this effect on Program")
+        }.buttonStyle(.plain)
+    }
     @ObservedObject var player: NLEPlayback
     var add: (PictureEffect.Kind) -> Void
     @State private var images: [PictureEffect.Kind: CGImage] = [:]
@@ -446,8 +532,21 @@ private struct PictureLibrary: View {
             Text(player.playing ? "Pause for samples" : (frame == nil ? "Waiting for Program" :
                 (sampled === frame ? "Sampled from Program · 8-bit SDR" : "Sampling Program…")))
                 .font(.caption).foregroundStyle(.secondary)
+            TextField("Find effect", text: $query)
+            HStack {
+                Picker("Category", selection: $category) {
+                    Text("All Effects").tag(Optional<PictureEffect.Category>.none)
+                    ForEach(PictureEffect.Category.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                }.labelsHidden()
+                Toggle("Favorites", isOn: $favoritesOnly).amberControl()
+            }
+            if let motion, !player.playing, visible.contains(motion) {
+                PictureMotionSample77(model: model, player: player, kind: motion)
+            }
+            if visible.isEmpty { Text("No matching effects").foregroundStyle(.secondary) }
             LazyVGrid(columns: [.init(.adaptive(minimum: 105), spacing: 8)], spacing: 8) {
-                ForEach(PictureEffect.Kind.allCases, id: \.self) { kind in
+                ForEach(visible, id: \.self) { kind in
+                    VStack(spacing: 4) {
                     Button { add(kind) } label: {
                         VStack(spacing: 4) {
                             Color.black.aspectRatio(16/9, contentMode: .fit).overlay {
@@ -460,6 +559,8 @@ private struct PictureLibrary: View {
                             Text(kind.rawValue)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).help("Add " + kind.rawValue)
+                    controls(kind)
+                    }
                 }
             }
         }

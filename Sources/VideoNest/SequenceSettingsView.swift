@@ -156,17 +156,25 @@ struct SequenceSettingsView: View {
                         Text(choice.label).tag(choice.key)
                     }
                 }
-                Picker("Rec.709 SDR", selection: $settings.bitDepth) {
-                    Text("8-bit").tag(8)
-                    Text("10-bit · HEVC Main 10 or ProRes").tag(10)
+                Picker("Color", selection: $settings.signal) {
+                    ForEach(NLESettings.Signal.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                Picker("Audio sample rate", selection: $settings.sampleRate) {
-                    Text("44.1 kHz").tag(44100)
-                    Text("48 kHz").tag(48000)
+                if settings.isHLG {
+                    Text("HDR uses originals and HEVC Main 10. Monitoring and stills are tone-mapped to SDR.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                Picker("Channels", selection: $settings.channels) {
-                    Text("Mono").tag(1)
-                    Text("Stereo").tag(2)
+                LabeledContent("Audio Settings") { StudioSoundSettings(settings:$settings) }
+                if settings.channels > 2 && settings.surround != true {
+                    DisclosureGroup("Channel names") {
+                        ForEach(settings.outputNames.indices, id: \.self) { i in
+                            TextField("Output "+String(i+1),text:Binding(get:{
+                                settings.outputNames.indices.contains(i) ? settings.outputNames[i] : ""
+                            },set:{ value in
+                                var names = settings.outputNames
+                                if names.indices.contains(i) { names[i] = value; settings.channelNames = names }
+                            }))
+                        }
+                    }
                 }
             }
             Text("Changing the frame rate keeps edit times and resamples pictures on export.").font(.caption)
@@ -178,6 +186,10 @@ struct SequenceSettingsView: View {
                           [settings.width, settings.height].allSatisfy({ (16...8192).contains($0) && $0.isMultiple(of: 2) }),
                           settings.frameDuration != nil else {
                         error = "Enter a name and even dimensions between 16 and 8192."
+                        return
+                    }
+                    guard settings.validAudioLayout else {
+                        error = "Enter a name for every output channel."
                         return
                     }
                     model.update { doc, i in

@@ -24,52 +24,11 @@ extension SequenceEditor {
     }
 
     var initialDelivery: NLEExportOptions.Mode? {
+        if sequence.settings.isHLG { return deliveryChoice == "audio" ? .audio : .hevc }
         guard let raw = deliveryChoice ?? project.preferredDelivery,
               let value = NLEExportOptions.Mode(rawValue: raw),
               value.rendered || (deliveryChoice != nil && value == .audio) else { return nil }
         return value
-    }
-}
-
-struct StudioStrip: View {
-    @State private var hovered: StudioDesk?
-    let desk: StudioDesk
-    let choose: (StudioDesk) -> Void
-    let assemble: () -> Void
-    var body: some View {
-        GeometryReader { area in
-            let wide = area.size.width >= 960
-            HStack(spacing: 1) {
-                ForEach(StudioDesk.allCases, id: \.self) { item in
-                    Button { choose(item) } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: item.icon).font(.system(size: 15, weight: .medium))
-                            if wide || area.size.width >= 750 { Text(item.rawValue) }
-                        }
-                        .frame(width: wide ? 108 : 91, height: 39).contentShape(Rectangle())
-                        .foregroundStyle(item == desk ? EditSurfaceStyle.accent : EditSurfaceStyle.inactiveTab)
-                        .background(item == desk ? EditSurfaceStyle.accent.opacity(EditSurfaceStyle.activeTabFill) : Color.primary.opacity(hovered == item ? 0.07 : 0))
-                        .overlay(alignment: .bottom) {
-                            if item == desk { Rectangle().fill(EditSurfaceStyle.accent).frame(height: 3) }
-                        }
-                    }
-                    .buttonStyle(.plain).help(item.rawValue)
-                    .onHover { inside in
-                        if inside { hovered = item } else if hovered == item { hovered = nil }
-                    }
-                    .accessibilityLabel(item.rawValue)
-                    .accessibilityAddTraits(item == desk ? .isSelected : [])
-                }
-            }.frame(maxWidth: .infinity)
-                .overlay(alignment: .trailing) {
-                    Button(action: assemble) {
-                        Image(systemName: "square.on.square").frame(width: 30, height: 30)
-                    }.buttonStyle(.plain).padding(.trailing, 10)
-                    .help("Compound clips, nested sequences and multicam")
-                    .accessibilityLabel("Compound clips and multicam")
-                }
-        }
-        .frame(height: 39).font(EditSurfaceStyle.command).background(EditSurfaceStyle.nav)
     }
 }
 
@@ -94,8 +53,10 @@ struct StudioDeliveryPanel: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 7) {
-                    ForEach(profiles, id: \.self) { item in card(item, format: format) }
-                    if format.bitDepth == 10 && (mode == .render || mode == .mp4) {
+                    ForEach(format.isHLG ? [.hevc, .audio] : profiles, id: \.self) { item in card(item, format: format) }
+                    if format.isHLG {
+                        Text("HDR · HEVC Main 10. Preview is tone-mapped to SDR.")
+                    } else if format.bitDepth == 10 && (mode == .render || mode == .mp4) {
                         Text("H.264 reduces the output to 8-bit. Choose HEVC or ProRes for 10-bit SDR.").foregroundStyle(.orange)
                     }
                     Text("Review range, size, rate, quality and file names before queueing.").foregroundStyle(EditSurfaceStyle.secondary)
@@ -116,13 +77,13 @@ struct StudioDeliveryPanel: View {
     }
 
     private func card(_ item: NLEExportOptions.Mode, format: NLESettings) -> some View {
-        let selected = item == mode
+        let selected = item == (format.isHLG ? (model.initialDelivery ?? .hevc) : mode)
         let icon = item == .audio ? "waveform" : item.professional ? "film.stack" : item == .mp4 ? "play.rectangle" : "film"
         let depth = item.outputDepth(format)
         let sound = model.sequence.tracks.contains { $0.kind == .audio && !$0.clips.isEmpty }
         let audio = sound ? (item == .mp4 ? "AAC" : "PCM") : "No audio"
         let detail = item == .audio ? (sound ? "\(format.channels) ch · \(format.sampleRate) Hz" : "Add audio first")
-                                   : "\(depth)-bit SDR · \(audio)"
+                                   : (format.isHLG ? "10-bit HLG · \(audio)" : "\(depth)-bit SDR · \(audio)")
         return Button {
             mode = item
             model.deliveryChoice = item.rawValue

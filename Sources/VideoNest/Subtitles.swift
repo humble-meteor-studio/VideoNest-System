@@ -3,11 +3,56 @@
 
 import Foundation
 
+/// A language suffix can also be part of a second movie's name.
+/// Index the folder once, then check only the prefixes of each sidecar.
+struct SubtitleOwners: Sendable {
+    private var byStem: [String: [URL]] = [:]
+
+    init(_ files: [URL], protectAudio: Bool = false) {
+        let extensions = protectAudio ? MediaQueue.supportedExtensions : MediaQueue.videoExtensions
+        for file in files where extensions.contains(file.pathExtension.lowercased()) || MediaQueue.isCamera(file) {
+            byStem[file.deletingPathExtension().lastPathComponent.lowercased(), default: []].append(file)
+        }
+    }
+
+    func otherOwner(of track: URL, besides video: URL) -> URL? {
+        for stem in SubtitleTrack.ownerStems(of: track) {
+            if let other = byStem[stem.lowercased()]?.first(where: { $0.lastPathComponent != video.lastPathComponent }) {
+                return other
+            }
+        }
+        return nil
+    }
+
+    func archiveConflict(video: URL, subtitles: [URL]) -> String? {
+        for track in subtitles {
+            if let other = otherOwner(of: track, besides: video) {
+                return "Archive paused. \(track.lastPathComponent) also matches \(other.path). Resolve the conflict in Finder and refresh."
+            }
+        }
+        return nil
+    }
+}
+
 struct SubtitleTrack: Sendable {
     let url: URL
     let title: String
     let language: String?
-    fileprivate static let playbackFormats: Set<String> = ["srt", "vtt", "webvtt", "ass", "ssa"]
+    var requiresManualSelection = false
+    static let playbackFormats: Set<String> = ["srt", "vtt", "webvtt", "ass", "ssa"]
+
+    // Only the last component can be a language tag. Episode.01.sv-SE
+    // can match Episode.01 or Episode.01.sv-SE, never Episode.
+    static func ownerStems(of track: URL) -> [String] {
+        let name = track.deletingPathExtension().lastPathComponent
+        guard let dot = name.lastIndex(of: "."),
+              isLanguageSuffix(String(name[name.index(after: dot)...])) else { return [name] }
+        return [name, String(name[..<dot])]
+    }
+
+    fileprivate static func isLanguageSuffix(_ code: String) -> Bool {
+        code.range(of: #"^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})*$"#, options: .regularExpression) != nil
+    }
 
     static func alongside(_ media: URL, languages: [String] = Locale.preferredLanguages) -> [SubtitleTrack] {
         let folder = media.deletingLastPathComponent()
@@ -33,7 +78,7 @@ struct SubtitleTrack: Sendable {
             if name == stem { return (SubtitleTrack(url: url, title: "Default", language: nil), -1) }
             guard name.hasPrefix(stem + ".") else { return nil }
             let code = String(name.dropFirst(stem.count + 1))
-            guard code.range(of: #"^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})*$"#, options: .regularExpression) != nil else { return nil }
+            guard isLanguageSuffix(code) else { return nil }
             let label = Locale(identifier: "en").localizedString(forIdentifier: code) ?? code
             return (SubtitleTrack(url: url, title: label.capitalized, language: code), languageRank(code))
         }
@@ -49,15 +94,22 @@ struct SubtitleTrack: Sendable {
 /// Playback only. File operations always enumerate the live directory via alongside().
 actor SubtitleDirectory {
     static let shared = SubtitleDirectory()
-    private var snapshot: (folder: URL, stamp: CacheStamp, names: [String: [URL]])?
+    private var snapshot: (folder: URL, stamp: CacheStamp, names: [String: [URL]], owners: SubtitleOwners)?
 
     func tracks(for media: URL) -> [SubtitleTrack] {
         guard !Task.isCancelled else { return [] }
         let folder = media.deletingLastPathComponent()
         let stem = media.deletingPathExtension().lastPathComponent
+        func matches(_ names: [String: [URL]], _ owners: SubtitleOwners) -> [SubtitleTrack] {
+            var tracks = SubtitleTrack.matching(media, in: names[stem] ?? [], languages: Locale.preferredLanguages)
+            for i in tracks.indices {
+                tracks[i].requiresManualSelection = owners.otherOwner(of: tracks[i].url, besides: media) != nil
+            }
+            return tracks
+        }
         let stamp = CacheStamp(folder)
         if let snapshot, snapshot.folder == folder, snapshot.stamp == stamp {
-            return SubtitleTrack.matching(media, in: snapshot.names[stem] ?? [], languages: Locale.preferredLanguages)
+            return matches(snapshot.names, snapshot.owners)
         }
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: [], options: .skipsHiddenFiles
@@ -66,14 +118,12 @@ actor SubtitleDirectory {
         for file in files {
             if Task.isCancelled { return [] }
             guard SubtitleTrack.playbackFormats.contains(file.pathExtension.lowercased()) else { continue }
-            let name = file.deletingPathExtension().lastPathComponent
-            names[name, default: []].append(file)
-            if let dot = name.lastIndex(of: ".") {
-                names[String(name[..<dot]), default: []].append(file)
-            }
+            for stem in SubtitleTrack.ownerStems(of: file) { names[stem, default: []].append(file) }
         }
-        if let stamp, CacheStamp(folder) == stamp { snapshot = (folder, stamp, names) }
-        return SubtitleTrack.matching(media, in: names[stem] ?? [], languages: Locale.preferredLanguages)
+        let owners = SubtitleOwners(names.isEmpty ? [] : files)
+        guard !Task.isCancelled, CacheStamp(folder) == stamp else { return [] }
+        if let stamp { snapshot = (folder, stamp, names, owners) }
+        return matches(names, owners)
     }
 }
 

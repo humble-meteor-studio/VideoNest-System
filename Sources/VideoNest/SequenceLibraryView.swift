@@ -5,11 +5,15 @@ import AVFoundation
 
 struct SequenceLibraryView: View {
     @ObservedObject var model: SequenceEditor
+    @State private var sourceSearch = false
     @AppStorage("Studio80.list") private var list = false
     @State private var library = SequenceLibrary()
     @State private var selection: UUID?
     @State private var group: UUID?
     @State private var filter = SequenceLibrary.Filter.all
+    @State private var proxyOnly = false
+    @State private var savingFilter = false
+    @State private var smartName = ""
     @State private var stars = 0
     @State private var search = ""
     @State private var hash = false
@@ -30,9 +34,14 @@ struct SequenceLibraryView: View {
         let urls: [URL]
     }
 
-    private var results: [SequenceLibrary.Row] {
-        library.results(query: search, filter: filter, group: group, stars: stars)
+    private var rule: StudioMemory.Collection {
+        .init(name: smartName, search: search, filter: filter.rawValue,
+            stars: stars, group: group, proxyOnly: proxyOnly)
     }
+    private var results: [SequenceLibrary.Row] {
+        rule.matches(library, project: model.project, labels: model.studioMemory.labels)
+    }
+    @FocusState private var searching: Bool
 
     var body: some View {
         let rows = results
@@ -41,15 +50,16 @@ struct SequenceLibraryView: View {
             HStack {
                 Label("Media Library", systemImage: "photo.on.rectangle.angled").font(.title2.bold())
                 Spacer()
+                Button("Source Search…", systemImage: "text.magnifyingglass") { preview.stop(); sourceSearch = true }.disabled(task != nil)
                 Button(list ? "Grid" : "List", systemImage: list ? "square.grid.2x2" : "list.bullet") { list.toggle() }
                     .help("Switch between grid and list")
-                Button("Import References…") { choose(nil) }.disabled(task != nil)
+                Button("Add to Library…") { choose(nil) }.disabled(task != nil)
                 Button("Rebuild Index") { run(.rebuild) }.disabled(task != nil)
                     .help("Check imported directories again and rebuild search. Ratings and groups are preserved.")
                 Button("Done") { model.showLibrary = false }.keyboardShortcut(.cancelAction).disabled(task != nil)
             }
             HStack {
-                TextField("Search files, paths, groups or clips", text: $search)
+                TextField("Search files, tags, cameras or clips", text: $search).focused($searching)
                 Picker("Filter", selection: $filter) {
                     ForEach(SequenceLibrary.Filter.allCases, id: \.self) { Text($0.rawValue) }
                 }.frame(width: 205)
@@ -58,6 +68,7 @@ struct SequenceLibraryView: View {
                     ForEach(1...5, id: \.self) { Text("\($0)★ or higher").tag($0) }
                 }.frame(width: 162)
             }
+            selectionTools(rows)
             Divider()
             HStack(alignment: .top, spacing: 12) {
                 sidebar.frame(width: 156, alignment: .leading)
@@ -70,7 +81,16 @@ struct SequenceLibraryView: View {
                     ScrollView {
                         LazyVGrid(columns: [list ? GridItem(.flexible()) : GridItem(.adaptive(minimum: 165), spacing: 12)], spacing: 12) {
                             ForEach(rows) { row in
-                                Button { selection = row.id } label: {
+                                Button {
+                                    selection = row.id
+                                    if row.available {
+                                        if NSEvent.modifierFlags.contains(.command) {
+                                            if let i = model.libraryPicked.firstIndex(where: { $0.id == row.id }) {
+                                                model.libraryPicked.remove(at: i)
+                                            } else { model.libraryPicked.append(row.item) }
+                                        } else { model.libraryPicked = [row.item] }
+                                    } else { model.libraryPicked = [] }
+                                } label: {
                                     if list {
                                         HStack {
                                             Image(systemName: row.item.favorite ? "heart.fill" : "film")
@@ -85,7 +105,13 @@ struct SequenceLibraryView: View {
                                         LibraryCard(row: row, preview: preview, selected: selection == row.id,
                                                     duration: model.project.sources.first(where: { $0.url == row.item.url })?.duration)
                                     }
-                                }.buttonStyle(.plain).accessibilityAddTraits(selection == row.id ? .isSelected : []).draggable(row.item.url)
+                                }.buttonStyle(.plain)
+                                .overlay(alignment: .topTrailing) {
+                                    if let number = model.libraryPicked.firstIndex(where: { $0.id == row.id }) {
+                                        Text(String(number + 1)).font(.caption.bold()).foregroundStyle(.black)
+                                            .padding(4).background(EditSurfaceStyle.accent, in: Circle()).allowsHitTesting(false)
+                                    }
+                                }.accessibilityAddTraits(selection == row.id ? .isSelected : []).draggable(row.item.url)
                             }
                         }.padding(3)
                     }
@@ -114,16 +140,19 @@ struct SequenceLibraryView: View {
         .onAppear {
             selection = model.librarySelection
             search = model.libraryQuery
-            filter = model.libraryFilter
+            filter = model.studioPage.tool == .review ? .unrated : model.libraryFilter
+            proxyOnly = model.libraryProxyOnly
             group = model.libraryGroup
             stars = model.libraryRating
             model.player.pause()
             run(.load)
         }
+        .sheet(isPresented: $sourceSearch) { StudioSourceSearch(model: model) }
         .onDisappear {
             model.librarySelection = selection
             model.libraryQuery = search
             model.libraryFilter = filter
+            model.libraryProxyOnly = proxyOnly
             model.libraryGroup = group
             model.libraryRating = stars
             task?.cancel(); watches.removeAll(); preview.stop()
@@ -136,6 +165,22 @@ struct SequenceLibraryView: View {
             }
         }
         .interactiveDismissDisabled(task != nil)
+        .onChange(of: model.studioPage.tool, initial: true) { _, step in
+            if step == .review { filter = .unrated; stars = 0 }
+            if step == .organize { searching = true }
+        }
+        .onChange(of: model.libraryImport, initial: true) { _, flag in
+            if flag && task == nil { model.libraryImport = false; choose(nil) }
+        }
+        .onChange(of: rows.map(\.id), initial: true) { _, _ in publish(rows) }
+        .alert("Save Smart Collection", isPresented: $savingFilter) {
+            TextField("Collection name", text: $smartName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                model.studioMemory.collections.append(rule)
+                model.studioMemory.save(model.project)
+            }.disabled(smartName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
         .onChange(of: model.offline) { _, _ in refresh() }
         .onChange(of: model.project) { _, _ in refresh() }
         .alert("Name Group", isPresented: Binding(get: { pendingGroup != nil },
@@ -152,7 +197,7 @@ struct SequenceLibraryView: View {
             case .repair:
                 if let url = value.urls.first { SequenceRescueView(url: url, model: model) }
             case .analysis:
-                SceneAnalysisView(urls: value.urls) { url, start, end, name in
+                SceneAnalysisView(urls: value.urls, addToBoard: addScene) { url, start, end, name in
                     guard start >= 0, end > start, end.isFinite,
                           let row = library.rows.first(where: { NLEReference.key($0.item.url) == NLEReference.key(url) })
                     else { return }
@@ -161,6 +206,80 @@ struct SequenceLibraryView: View {
                 }
             }
         }
+    }
+
+    private func addScene(_ url: URL, _ start: Double, _ end: Double, _ name: String) -> Bool {
+        guard start >= 0, end > start, end.isFinite,
+              let row = library.rows.first(where: { NLEReference.key($0.item.url) == NLEReference.key(url) }),
+              row.item.available,
+              !model.storyboard.contains(where: { $0.item.id == row.id && $0.range == (start..<end) }) else { return false }
+        model.storyboard.append(StudioCard(item: row.item, range: start..<end, label: name))
+        return true
+    }
+
+    private func publish(_ rows: [SequenceLibrary.Row]) {
+        let items = rows.filter(\.available).map(\.item)
+        model.visibleReferences = items
+        model.libraryCount = items.count
+        model.libraryUnrated = items.filter { $0.rating == 0 && !$0.favorite }.count
+        model.libraryOnlyPhotos = !items.isEmpty && items.allSatisfy(\.image)
+        let available = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        model.libraryPicked = model.libraryPicked.compactMap { available[$0.id] }
+    }
+
+    private func selectionTools(_ rows: [SequenceLibrary.Row]) -> some View {
+        HStack {
+            Menu("Smart") {
+                Button("Save Current Filter…") { smartName = search; savingFilter = true }
+                ForEach(model.studioMemory.collections) { rule in
+                    Button(rule.name) {
+                        search = rule.search; filter = SequenceLibrary.Filter(rawValue: rule.filter) ?? .all
+                        group = rule.group; stars = rule.stars; proxyOnly = rule.proxyOnly
+                    }
+                }
+                Menu("Forget Collection") {
+                    ForEach(model.studioMemory.collections) { rule in
+                        Button(rule.name) {
+                            model.studioMemory.collections.removeAll { $0.id == rule.id }
+                            model.studioMemory.save(model.project)
+                        }
+                    }
+                }
+            }.fixedSize()
+            Toggle("Proxy", isOn: $proxyOnly)
+            Spacer()
+            Text("⌘-click to select in order").font(.caption).foregroundStyle(.secondary)
+            Button("Select Visible") { model.libraryPicked = rows.filter(\.available).map(\.item) }
+            if !model.storyboard.isEmpty && !model.libraryPicked.isEmpty {
+                Button("Add to Board") {
+                    let existing = Set(model.storyboard.filter { $0.range == nil }.map { $0.item.id })
+                    model.storyboard += model.libraryPicked.filter { !existing.contains($0.id) }.map { StudioCard(item: $0) }
+                    model.guideJump = .board
+                }
+            }
+            Button(model.storyboard.isEmpty ? "Storyboard…" : "Storyboard (\(model.storyboard.count))") {
+                model.guideJump = .board
+            }.disabled(model.storyboard.isEmpty && model.visibleReferences.isEmpty)
+            if !model.guideVisible {
+                Button("Start Editing") { model.guideJump = .start }.disabled(model.libraryPicked.isEmpty)
+            }
+        }.disabled(task != nil || model.busy != nil)
+    }
+
+    private func labels(_ item: SequenceLibrary.Item) -> some View {
+        let info = Binding<StudioMemory.LabelInfo>(
+            get: { model.studioMemory.labels[item.url.path] ?? StudioMemory.LabelInfo() },
+            set: { model.studioMemory.labels[item.url.path] = $0 })
+        return VStack(alignment: .leading) {
+            TextField("Recording day", text: info.day)
+            TextField("Camera", text: info.camera)
+            TextField("Tags", text: info.tags)
+            Toggle("Contains dialogue", isOn: info.dialogue)
+            Toggle("Two microphones", isOn: info.dual)
+            if let source = model.project.sources.first(where: { $0.url == item.url }) {
+                Text(source.variants.contains { $0.kind == .proxy } ? "Proxy attached" : "Original only")
+            }
+        }.font(.caption)
     }
 
     private var sidebar: some View {
@@ -190,6 +309,7 @@ struct SequenceLibraryView: View {
             Text(item.name).font(.headline).textSelection(.enabled)
             Text(item.url.path).font(.caption).textSelection(.enabled)
             if !row.available { Label("Missing or changed", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            labels(item)
             Toggle("Favorite", isOn: Binding(get: { item.favorite }, set: { value in
                 var copy = item; copy.favorite = value; run(.edit(copy))
             }))
@@ -254,6 +374,10 @@ struct SequenceLibraryView: View {
         task = Task {
             defer {
                 task = nil
+                if model.libraryImport && !Task.isCancelled {
+                    model.libraryImport = false
+                    choose(nil)
+                }
                 if pendingRefresh && !Task.isCancelled { pendingRefresh = false; refresh() }
             }
             do {
@@ -266,7 +390,18 @@ struct SequenceLibraryView: View {
                     if case .relink = request { model.verify(at: model.player.position) }
                 }
                 library = next
+                if case .relink(let item, let url) = request, let label = model.studioMemory.labels.removeValue(forKey: item.url.path) {
+                    model.studioMemory.labels[url.path] = label
+                }
+                publish(results)
                 switch request {
+                case .include(let urls, _):
+                    // Respect explicit picker order and never silently use hidden references.
+                    let byPath = Dictionary(model.visibleReferences.map { (NLEReference.key($0.url), $0) },
+                                            uniquingKeysWith: { first,_ in first })
+                    model.libraryPicked = urls.compactMap { byPath[NLEReference.key($0)] }
+                    selection = model.libraryPicked.first?.id
+                    message = next.skipped > 0 ? "\(next.skipped) unavailable or unsupported" : "In library · Not inserted"
                 case .refresh: break
                 case .append: message = "Appended to \(model.sequence.name)"
                 case .relink: message = "Original verified"
@@ -374,5 +509,21 @@ private struct LibraryDuration: View {
                       !Task.isCancelled else { return }
                 measured = duration.convertScale(CMTimeScale(NLETime.scale), method: .default).value
             }
+    }
+}
+
+extension StudioMemory.Collection {
+    func matches(_ library: SequenceLibrary, project: NLEProject,
+                 labels: [String: StudioMemory.LabelInfo]) -> [SequenceLibrary.Row] {
+        guard let mode = SequenceLibrary.Filter(rawValue: filter) else { return [] }
+        let proxies = Set(project.sources.filter { $0.variants.contains { $0.kind == .proxy } }.map(\.url))
+        let words = search.lowercased().split(whereSeparator: \.isWhitespace)
+        return library.results(query: "", filter: mode, group: group, stars: stars).filter { row in
+            guard !proxyOnly || proxies.contains(row.item.url) else { return false }
+            guard !words.isEmpty else { return true }
+            let label = labels[row.item.url.path] ?? StudioMemory.LabelInfo()
+            let text = [row.search, label.day, label.camera, label.tags].joined(separator: " ").lowercased()
+            return words.allSatisfy { text.contains($0) }
+        }
     }
 }

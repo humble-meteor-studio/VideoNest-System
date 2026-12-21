@@ -93,11 +93,13 @@ struct DuplicateView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .onAppear {
+            VideoDisplays.shared.comparison = comparison
             review.returning = false
             review.refreshRatings(playback.reviews)
             review.shortcut = handle
         }
         .onDisappear {
+            VideoDisplays.shared.comparison = nil
             review.shortcut = nil
             comparison.stop()
         }
@@ -127,7 +129,7 @@ struct DuplicateView: View {
                 title = "Scan Again"
             case .archive, .trash:
                 let location = request == .trash ? "the Trash" : "the “\(FolderOptions.current.archive)” folder next to each original"
-                text = "Move \(count) selected videos to \(location). Separate subtitles stay in place. Canceling during cleanup keeps completed moves."
+                text = "Move \(DuplicateText.count(count, "selected video")) to \(location). Separate subtitles stay in place. Canceling during cleanup keeps completed moves."
                 title = request == .trash ? "Move to Trash" : "Archive"
             }
             return Alert(title: Text(request.rawValue), message: Text(text),
@@ -157,7 +159,7 @@ struct DuplicateView: View {
             if review.work == nil {
                 if review.page == .groups {
                     Menu {
-                        Toggle("Advance after group decisions", isOn: $advance).help("Remove always advances when only one copy remains.")
+                        Toggle("Advance after group decisions", isOn: $advance).help("Move to Trash always advances when only one copy remains.")
                         Toggle("Resume after restart", isOn: Binding(get: { review.remembered }, set: review.remember))
                         Divider()
                         Button("New Scan…") { review.page = .setup }
@@ -218,7 +220,7 @@ struct DuplicateView: View {
                     .amberPrimary(emphasized: !review.available)
                     .disabled(currentScope.root == nil && playback.visibleVideoCount < 2)
             }
-            Text("Mark (X) stages a video for Review Cleanup. Remove moves it to Trash immediately.")
+            Text("Mark (X) selects a video for later review. Move to Trash acts immediately.")
                 .font(.callout)
             Text("Enable Resume after restart in Options to save results, paths and decisions locally.").font(.caption).foregroundStyle(.secondary)
         }
@@ -244,15 +246,15 @@ struct DuplicateView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(review.scope).lineLimit(1).truncationMode(.middle).help(review.scope)
             if let result = review.scan {
-                Text("\(result.videoCount) videos checked")
-                if result.skippedFolders > 0 { Text("\(result.skippedFolders) unavailable folders") }
-                if result.skipped > 0 { Text("\(result.skipped) files skipped") }
+                Text("\(DuplicateText.count(result.videoCount, "video")) checked")
+                if result.skippedFolders > 0 { Text(DuplicateText.count(result.skippedFolders, "unavailable folder")) }
+                if result.skipped > 0 { Text("\(DuplicateText.count(result.skipped, "file")) skipped") }
                 if let count = result.visualCandidates {
-                    Text("\(count - result.unavailableSamples) of \(count) visual samples · \(result.deepVisual == true ? "Deep" : "Fast")")
+                    Text("\(count - result.unavailableSamples) of \(DuplicateText.count(count, "visual sample")) · \(result.deepVisual == true ? "Deep" : "Fast")")
                         .help(result.deepVisual == true ? "All sampled groups indexed. The best 24 candidates per orientation are checked." :
                             "Latest 4,096 sampled groups. Up to 48 hits per band and 12 candidates per orientation.")
                 }
-                if result.unavailableSamples > 0 { Text("\(result.unavailableSamples) inconclusive samples") }
+                if result.unavailableSamples > 0 { Text(DuplicateText.count(result.unavailableSamples, "inconclusive sample")) }
             }
         }.font(.caption).foregroundStyle(.secondary)
     }
@@ -281,6 +283,17 @@ struct DuplicateView: View {
     private var navigation: some View {
         VStack(alignment: .leading, spacing: 10) {
             scanInfo
+            if !review.recheck.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("Decisions reset", systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline).foregroundStyle(.orange)
+                    Text("A copy changed or is now protected. Check the remaining files.")
+                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    Button("Recheck \(DuplicateText.count(review.recheck.count, "group"))") {
+                        review.nextRecheck()
+                    }.help("Go to the next group with a reset decision.")
+                }
+            }
             Divider()
             ScrollViewReader { reader in
                 ScrollView {
@@ -311,12 +324,14 @@ struct DuplicateView: View {
     private func groupButton(_ i: Int) -> some View {
         let group = review.groups[i]
         let state = review.choices[i]?.state ?? .pending
+        let reset = review.recheck.contains(i)
         let amount = ByteCountFormatter.string(fromByteCount: group.possibleSavings, countStyle: .file)
         return Button { review.show(i) } label: {
             HStack {
-                Image(systemName: state == .reviewed ? "checkmark.circle.fill" : state == .skipped ? "forward.circle" : "circle")
-                    .foregroundStyle(state == .reviewed ? Color.green : .secondary)
-                    .accessibilityLabel(state.rawValue)
+                Image(systemName: reset ? "exclamationmark.triangle.fill" :
+                        state == .reviewed ? "checkmark.circle.fill" : state == .skipped ? "forward.circle" : "circle")
+                    .foregroundStyle(reset ? Color.orange : state == .reviewed ? Color.green : .secondary)
+                    .accessibilityLabel(reset ? "Decision reset" : state.rawValue)
                 if let file = group.files.first { DuplicateThumbnail(file: file) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(group.files.first?.url.lastPathComponent ?? "").lineLimit(1).truncationMode(.middle)
@@ -385,10 +400,26 @@ struct DuplicateView: View {
                     }
                 }
                 Button("Open in Player") { open() }.disabled(review.selected == nil)
-                Button { review.undo(playback) } label: { Image(systemName: "arrow.uturn.backward") }
-                    .disabled(!review.canUndo).help("Undo decision (⌘Z)").accessibilityLabel("Undo decision")
+                if let receipt = review.pendingTrashUndo, playback.duplicateUndoID == receipt {
+                    Button("Undo Move to Trash", systemImage: "arrow.uturn.backward") {
+                        guard review.pendingTrashUndo == receipt else { return }
+                        review.undo(playback)
+                    }
+                    .fixedSize().amberPrimary().help("Restore the last video moved to Trash (⌘Z).")
+                } else {
+                    Button { review.undo(playback) } label: { Image(systemName: "arrow.uturn.backward") }
+                        .disabled(!review.canUndo).help("Undo last action (⌘Z)").accessibilityLabel("Undo last action")
+                }
             }
-            if review.group?.files.count == 1 {
+            if review.needsRescan && review.group?.files.count != 1 {
+                HStack {
+                    Label("File changed or unavailable. Scan again to move files.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange).help(DuplicateReview.rescanMessage)
+                    Spacer()
+                    Button("Scan Again…") { review.page = .setup }
+                        .fixedSize().help("Check the search location and options before replacing these results.")
+                }
+            } else if review.group?.files.count == 1 {
                 Text("One video remains in this group.")
             } else if review.exact {
                 Text(review.choice.reason ?? "Same file contents. Compare the locations and separate subtitles before choosing.")
@@ -431,10 +462,12 @@ struct DuplicateView: View {
                 Button("Keep All") { review.keepAll(advance: advance) }
                 if review.exact {
                     Button("Keep This Copy") { review.keepThis(advance: advance) }
-                        .help("Keep the selected copy and protected files. Mark other copies for cleanup.")
+                        .disabled(review.needsRescan)
+                        .help(review.needsRescan ? DuplicateReview.rescanMessage : "Keep the selected copy and protected files. Mark other copies for cleanup.")
                 }
                 Button("Confirm Group") { review.confirm(advance: advance) }
-                    .amberPrimary().help("Confirm marks without moving files (Return)")
+                    .amberPrimary().disabled(review.needsRescan)
+                    .help(review.needsRescan ? DuplicateReview.rescanMessage : "Confirm marks without moving files (Return)")
             }
         }.controlSize(.regular)
     }
@@ -447,15 +480,15 @@ struct DuplicateView: View {
             Text("Review Cleanup").font(.title.bold())
             HStack(spacing: 20) {
                 Text("\(review.scan?.videoCount ?? 0) checked")
-                Text("\(Set(items.map(\.keeper.url)).count) protected keepers")
-                Text("\(review.groups.count - review.reviewed) groups outstanding")
+                Text(DuplicateText.count(Set(items.map(\.keeper.url)).count, "protected keeper"))
+                Text("\(DuplicateText.count(review.groups.count - review.reviewed, "group")) outstanding")
                 Text("\(items.count) selected · \(visual) visual")
                 Text("Up to \(ByteCountFormatter.string(fromByteCount: space, countStyle: .file))").bold()
             }.monospacedDigit()
             Text("Only the selected videos below will move. Separate subtitles stay in place. Archiving saves no space. Shared storage can reduce savings to zero.")
                 .font(.callout).foregroundStyle(.secondary)
             if review.excludedMarks > 0 {
-                Text("\(review.excludedMarks) additional marks excluded by Keep choices or file protection.")
+                Text("\(DuplicateText.count(review.excludedMarks, "additional mark")) excluded by Keep choices or file protection.")
                     .foregroundStyle(.secondary)
             }
             if visual > 0 {
@@ -613,7 +646,7 @@ private struct DuplicateChoiceRow: View {
             parts.append(rating.rawValue)
         }
         if let fact = review.decisions.facts[file.url], !fact.sidecars.isEmpty {
-            parts.append("\(fact.sidecars.count) separate subtitle(s)")
+            parts.append(DuplicateText.count(fact.sidecars.count, "separate subtitle"))
         }
         return parts.joined(separator: " · ")
     }
@@ -647,8 +680,9 @@ private struct DuplicateChoiceRow: View {
                     }
                     review.remove(file.url, playback: playback)
                 } label: {
-                    Label("Remove", systemImage: "trash").foregroundStyle(locked == nil ? Color.red : Color.secondary)
+                    Label("Move to Trash", systemImage: "trash").foregroundStyle(locked == nil ? Color.red : Color.secondary)
                 }
+                .fixedSize()
                 .disabled(locked != nil)
                 .help(locked ?? "Move this video to Trash immediately. Undo with ⌘Z.")
             }

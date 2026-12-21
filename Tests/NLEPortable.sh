@@ -17,7 +17,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
 mkdir home tmp originals away
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/" NSUnbufferedIO=YES
-files=("$src"/NLE{Model,Import,RevisionFile,Document,Portable}.swift "$tests"/NLEPortableChecks.swift)
+files=("$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,RevisionFile,Document,Portable}.swift "$tests"/NLEPortableChecks.swift)
 shasum -a 256 "${files[@]}" "$tests/NLEPortable.sh"
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 \
     -module-cache-path "$scratch/modules" "${files[@]}" -o check

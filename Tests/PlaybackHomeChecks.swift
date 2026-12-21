@@ -43,6 +43,8 @@ import AVFoundation
         let store = NLEDocumentStore(directory: ReviewStore.storageDirectory)
         let example = root.appending(path: "Example.vnedit")
         let project = try await ProjectLaunch.selection([a])
+        let additional = (1...3).map { root.appending(path: "Recent-\($0).vnedit") }
+        for file in additional { try store.save(project, to: file) }
         let doc = try store.save(project, to: example)
         let model = GraphiteModel()
         model.previewsHidden = false
@@ -51,6 +53,17 @@ import AVFoundation
         precondition(model.primaryAction == .project(example))
         precondition(model.recent.first?.detail.contains("fps") == true)
         precondition(model.recent.first?.modified != nil && model.recent.first?.image != nil)
+        precondition(model.recent.count == 4 && model.studioPoster == additional.first)
+        model.section = .watch
+        precondition(model.studioPoster == nil)
+        model.section = .studio
+        model.busy = true
+        precondition(model.studioPoster == nil)
+        model.busy = false
+        await model.loadStudioPoster()
+        precondition(model.recent.allSatisfy { $0.image != nil } && model.studioPoster == nil)
+        for file in additional { try store.removeRecent(file) }
+        print("PASS Studio hero plus three real recent posters, fourth scoped to idle Studio")
         model.previewsHidden = true
         await model.refresh(playback: p)
         precondition(model.recent.isEmpty && model.primaryAction == .newProject && GraphiteModel().previewsHidden)

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AVFoundation
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import CoreText
 import CryptoKit
 import ImageIO
@@ -18,7 +19,7 @@ actor NLEPicture {
             switch self {
             case .missingLUT(let name): "Relink or remove this missing or changed LUT: \(name)."
             case .motion(let reason): reason
-            case .format: "Choose an even-sized 8- or 10-bit Rec.709 sequence with a supported frame rate."
+            case .format: "Choose an even-sized Rec.709 or 10-bit HLG sequence with a supported frame rate."
             case .picture: "The requested source picture could not be decoded at its indexed time."
             case .output: "The preview, still or movie could not be rendered completely."
             }
@@ -34,7 +35,11 @@ actor NLEPicture {
     private let tracksByTime: [UUID: NLETrackIndex]
     private let bounds: CGRect
     private let space: CGColorSpace
-    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let outputSpace: CGColorSpace
+    private let context: CIContext
+    private var following77 = [UUID: UUID]()
+    private var computedFlow77: (UUID, Int64, CIImage)?
+    private(set) var flowFallback77 = false
     private var cursors = [UUID: Cursor]()
     private var reverseFrames = [UUID: [Int64: CIImage]]()
     private var stills = [UUID: CIImage]()
@@ -51,18 +56,28 @@ actor NLEPicture {
         guard let sequence = project.sequences.first(where: { $0.id == sequenceID }),
               sequence.duration > 0 else { throw Failure.format }
         let format = sequence.settings
-        guard format.colorSpace == "Rec.709", [8, 10].contains(format.bitDepth),
+        guard format.colorSpace == "Rec.709" || format.isHLG, [8, 10].contains(format.bitDepth),
               let space = CGColorSpace(name: CGColorSpace.itur_709),
               (16...8192).contains(format.width), (16...8192).contains(format.height),
               format.width.isMultiple(of: 2), format.height.isMultiple(of: 2),
               let step = format.frameDuration, step > 0
         else { throw Failure.format }
+        if format.isHLG {
+            guard let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
+                  let hlg = CGColorSpace(name: CGColorSpace.itur_2100_HLG) else { throw Failure.format }
+            outputSpace = hlg
+            context = CIContext(options: [.workingColorSpace: linear, .workingFormat: CIFormat.RGBAh,
+                                          .cacheIntermediates: false])
+        } else {
+            outputSpace = space
+            context = CIContext(options: [.cacheIntermediates: false])
+        }
         self.sequence = sequence
         duration = sequence.duration
         tracksByTime = Dictionary(uniqueKeysWithValues: sequence.tracks.filter { $0.kind == .video }.map { ($0.id, NLETrackIndex($0)) })
         frameTicks = step
         var inputs = Dictionary(uniqueKeysWithValues: project.sources.map { ($0.id, $0) })
-        for (id, proxy) in proxies {
+        for (id, proxy) in proxies where !format.isHLG {
             guard let source = inputs[id], proxy.id == id, proxy.duration == source.duration,
                   source.presentationTimes == proxy.presentationTimes,
                   source.variants.contains(where: {
@@ -75,9 +90,29 @@ actor NLEPicture {
         self.space = space
     }
 
+    // Monitor and scopes are SDR. Only the display branch compresses HLG
+    // headroom; rendering a movie reads directly from the linear composite.
+    private func monitor(_ source: CIImage) -> CIImage {
+        guard sequence.settings.isHLG else { return source }
+        let filter = CIFilter.toneMapHeadroom()
+        filter.inputImage = source
+        filter.sourceHeadroom = 5
+        filter.targetHeadroom = 1
+        return filter.outputImage ?? source
+    }
+
+    func outputFrame(at tick: Int64, reference: Bool) async throws -> CGImage {
+        guard reference && sequence.settings.isHLG else { return try await frame(at: tick) }
+        let scene = try await compose(at: tick)
+        guard let frame = context.createCGImage(scene, from: bounds, format: .RGBAh, colorSpace: outputSpace),
+              let tagged = CGImageCreateCopyWithContentHeadroom(5,frame)
+        else { throw Failure.output }
+        return tagged
+    }
+
     func frame(at tick: Int64) async throws -> CGImage {
         let scene = try await compose(at: tick)
-        guard let image = context.createCGImage(scene, from: bounds, format: .BGRA8, colorSpace: space)
+        guard let image = context.createCGImage(monitor(scene), from: bounds, format: .BGRA8, colorSpace: space)
         else { throw Failure.output }
         return image
     }
@@ -99,14 +134,15 @@ actor NLEPicture {
         let scene = try await compose(at: tick)
         guard previewOffline.isEmpty else { throw Failure.picture }
         let pixels = try pool.makeMutablePixelBuffer()
+        let hlg = sequence.settings.isHLG
         pixels.withUnsafeBuffer { buffer in
             CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey,
-                                  kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+                                  hlg ? kCVImageBufferColorPrimaries_ITU_R_2020 : kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
             CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey,
-                                  kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+                                  hlg ? kCVImageBufferTransferFunction_ITU_R_2100_HLG : kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
             CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey,
-                                  kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
-            context.render(scene, to: buffer, bounds: bounds, colorSpace: space)
+                                  hlg ? kCVImageBufferYCbCrMatrix_ITU_R_2020 : kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+            context.render(scene, to: buffer, bounds: bounds, colorSpace: outputSpace)
         }
         return CVReadOnlyPixelBuffer(pixels)
     }
@@ -114,6 +150,7 @@ actor NLEPicture {
     private func compose(at tick: Int64) async throws -> CIImage {
         try Task.checkCancellation()
         guard tick >= 0, tick < duration else { throw Failure.picture }
+        flowFallback77 = false
         let background = sequence.settings.background ?? NLEBackground()
         let color = CGColor(srgbRed: background.red, green: background.green, blue: background.blue, alpha: 1)
         var scene = CIImage(color: CIColor(cgColor: color)).cropped(to: bounds)
@@ -133,8 +170,11 @@ actor NLEPicture {
                 else { throw Failure.picture }
                 let tail = try await prepared(previous, at: tick, continuation: continuation)
                 active.insert(previous.id)
-                let incoming = try surface(current, clip, backdrop: needsBackdrop)
-                let outgoing = try surface(tail, previous, backdrop: needsBackdrop)
+                let incomingSurface = try surface(current, clip, backdrop: needsBackdrop)
+                let outgoingSurface = try surface(tail, previous, backdrop: needsBackdrop)
+                let layered = clip.blendMode != nil || previous.blendMode != nil
+                let incoming = layered ? (clip.blendMode ?? .normal).mix(incomingSurface, over: scene) : incomingSurface
+                let outgoing = layered ? (previous.blendMode ?? .normal).mix(outgoingSurface, over: scene) : outgoingSurface
                 let samePanel = !needsBackdrop && previous.transform?.panel == clip.transform?.panel
                 let region = samePanel ? panelBounds(clip.transform?.panel) : bounds
                 let mix = try blend(outgoing, incoming, transition,
@@ -142,16 +182,19 @@ actor NLEPicture {
                 scene = mix.composited(over: scene)
                 if tail != nil || current != nil { needsBackdrop = false }
             } else if let current, clip.opacity > 0 {
-                scene = try surface(current, clip, backdrop: needsBackdrop).composited(over: scene)
+                let image = try surface(current, clip, backdrop: needsBackdrop)
+                scene = (clip.blendMode ?? .normal).mix(image, over: scene)
                 needsBackdrop = false
             }
         }
-        cursors = cursors.filter { active.contains($0.key) }
+        following77 = following77.filter { active.contains($0.key) }
+        let readers = active.union(following77.values)
+        cursors = cursors.filter { readers.contains($0.key) }
         stills = stills.filter { active.contains($0.key) }
         keyTables = keyTables.filter { active.contains($0.key) }
         reverseFrames = reverseFrames.filter { active.contains($0.key) }
         for layer in sequence.pictureLayers ?? [] where layer.start <= tick && tick < layer.end {
-            scene = layer.effect.applied(to: scene.cropped(to: bounds))
+            scene = layer.effect.applied(to: scene.cropped(to: bounds), at: tick)
         }
         let marks = sequence.marks(at: tick).filter { $0.isTitle && !$0.text.isEmpty }
         let legacy = marks.filter { $0.title == nil && $0.subtitle != true }.map(\.text).joined(separator: "  ")
@@ -183,7 +226,7 @@ actor NLEPicture {
         }
         let fitted = layer.transformed(by: .init(a: sx, b: 0, c: 0, d: sy, tx: -box.minX*sx, ty: -box.minY*sy))
         let rect = CGRect(x: 0, y: 0, width: width, height: height)
-        guard let image = context.createCGImage(fitted, from: rect, format: .BGRA8, colorSpace: space) else {
+        guard let image = context.createCGImage(monitor(fitted), from: rect, format: .BGRA8, colorSpace: space) else {
             throw Failure.output
         }
         return (image, box)
@@ -208,7 +251,7 @@ actor NLEPicture {
             if let cached = stills[clip.id] { image = cached }
             else {
                 guard let frame = CIImage(contentsOf: source.url, options: [
-                    .applyOrientationProperty: true, .toneMapHDRtoSDR: true
+                    .applyOrientationProperty: true, .toneMapHDRtoSDR: !sequence.settings.isHLG
                 ]) else { throw Failure.picture }
                 image = frame
                 stills[clip.id] = image
@@ -222,6 +265,33 @@ actor NLEPicture {
         // through a later transform, stabilization, blur or transition tail.
         var covered = image
         for mask in clip.masks ?? [] { covered = try mask.apply(to: covered, source: clip.frozenAt ?? time) }
+        if let ramp = clip.ramp?.multiPoint, source.isStill != true, clip.frozenAt == nil,
+           ramp.method != .pick || ramp.blur > 0 {
+            let times = source.presentationTimes
+            var lo = 0, hi = times.count
+            while lo < hi {
+                let mid = lo + (hi-lo)/2
+                if times[mid] <= pts { lo = mid+1 } else { hi = mid }
+            }
+            if lo < times.count, times[lo] < clip.sourceOut, time > pts || ramp.blur > 0 {
+                let next = times[lo]
+                let alternate = following77[clip.id] ?? UUID()
+                following77[clip.id] = alternate
+                var second = try await decode(source.url, clip: alternate, at: next)
+                for mask in clip.masks ?? [] { second = try mask.apply(to: second, source: next) }
+                var vectors: CIImage?
+                if ramp.method == .flow && clip.masks == nil {
+                    if let cache = computedFlow77, cache.0 == clip.id, cache.1 == pts { vectors = cache.2 }
+                    else if let result = try? Ramp77.flow(covered,second) {
+                        vectors = result
+                        computedFlow77 = (clip.id,pts,result)
+                    }
+                }
+                if ramp.method == .flow && vectors == nil { flowFallback77 = true }
+                let fraction = Double(time-pts)/Double(next-pts)
+                covered = ramp.interpolate(covered,second,fraction,flow:vectors)
+            }
+        }
         return (covered, pts)
     }
 
@@ -232,7 +302,7 @@ actor NLEPicture {
               let (image, _) = try await maskedSource(clip, at: tick) else { throw Failure.picture }
         let scale = min(1, 640 / max(image.extent.width, image.extent.height))
         let preview = image.transformed(by: .init(scaleX: scale, y: scale))
-        guard let result = context.createCGImage(preview, from: preview.extent, format: .BGRA8, colorSpace: space)
+        guard let result = context.createCGImage(monitor(preview), from: preview.extent, format: .BGRA8, colorSpace: space)
         else { throw Failure.output }
         return result
     }
@@ -240,7 +310,8 @@ actor NLEPicture {
     private func prepared(_ clip: NLEClip, at tick: Int64, continuation: Int64? = nil) async throws -> CIImage? {
         guard let (covered, pts) = try await maskedSource(clip, at: tick, continuation: continuation) else { return nil }
         let fixed = clip.stabilization?.correct(covered, at: pts) ?? covered
-        let cropped = try orientedCrop(fixed, clip.transform ?? NLETransform())
+        let motion = clip.motion77?.process(fixed, at:pts, dest:bounds) ?? fixed
+        let cropped = try orientedCrop(motion, clip.transform ?? NLETransform())
         var foreground = cropped
         var matte: CIImage?
         if let key = clip.chromaKey {
@@ -251,8 +322,8 @@ actor NLEPicture {
             matte = try tables.lookup(cropped, data: tables.matte)
             if let spill = tables.spill { foreground = try tables.lookup(cropped, data: spill) }
         }
-        var output = try grade(foreground, clip: clip)
-        for effect in clip.pictureEffects ?? [] { output = effect.applied(to: output) }
+        var output = try grade(clip.match77?.apply(foreground) ?? foreground, clip: clip)
+        for effect in clip.pictureEffects ?? [] { output = effect.applied(to: output, at: tick) }
         if let matte {
             output = output.applyingFilter("CIBlendWithAlphaMask", parameters: [
                 kCIInputMaskImageKey: matte,
@@ -344,7 +415,7 @@ actor NLEPicture {
         let target = CGRect(x: 0, y: 0, width: max(1, round(bounds.width * ratio)),
                             height: max(1, round(bounds.height * ratio)))
         let transform = CGAffineTransform(scaleX: target.width / bounds.width, y: target.height / bounds.height)
-        guard let image = context.createCGImage(scene.transformed(by: transform), from: target,
+        guard let image = context.createCGImage(monitor(scene.transformed(by: transform)), from: target,
                                                  format: .BGRA8, colorSpace: space) else { throw Failure.output }
         return image
     }
@@ -372,15 +443,52 @@ actor NLEPicture {
         }
         let eased = t * t * (3 - 2 * t)
         switch transition.kind {
-        case .iris:
+        case .curtain, .blinds:
+            let count = transition.kind == .curtain ? 1 : 8
+            let band = region.width / CGFloat(count)
+            var matte = CIImage(color: .black).cropped(to: region)
+            for i in 0..<count {
+                let x = region.minX + CGFloat(i) * band
+                let rect = CGRect(x: x, y: region.minY, width: band, height: region.height)
+                let reveal = rect.insetBy(dx: band * (1 - eased) / 2, dy: 0)
+                matte = CIImage(color: .white).cropped(to: reveal).composited(over: matte)
+            }
+            return reveal(matte)
+        case .pushDown, .whipPan:
+            let horizontal = transition.kind == .whipPan
+            let extent = horizontal ? region.width : region.height
+            let split = region.divided(atDistance: extent * eased, from: horizontal ? .maxXEdge : .maxYEdge)
+            func shifted(_ image: CIImage, _ amount: Double) -> CIImage {
+                image.transformed(by: .init(translationX: horizontal ? amount : 0, y: horizontal ? 0 : amount))
+            }
+            let incoming = shifted(second, extent * (1 - eased)).cropped(to: split.slice)
+            let outgoing = shifted(first, -extent * eased).cropped(to: split.remainder)
+            let joined = incoming.composited(over: outgoing).cropped(to: region)
+            guard horizontal else { return joined }
+            return joined.clampedToExtent().applyingFilter("CIMotionBlur", parameters: [
+                kCIInputAngleKey: 0, kCIInputRadiusKey: min(96, extent * 0.075) * sin(.pi * t)
+            ]).cropped(to: region)
+        case .spinFade:
+            func spin(_ image: CIImage, _ amount: Double) -> CIImage {
+                let angle = amount * 0.17
+                let ratio = max(region.width / region.height, region.height / region.width)
+                let scale = cos(angle) + ratio * abs(sin(angle))
+                let xf = CGAffineTransform(translationX: region.midX, y: region.midY)
+                    .rotated(by: angle).scaledBy(x: scale, y: scale)
+                    .translatedBy(x: -region.midX, y: -region.midY)
+                return image.transformed(by: xf).cropped(to: region)
+            }
+            return mix(spin(first, eased), spin(second, eased - 1), eased)
+        case .iris, .irisClose:
             let feather = min(region.width, region.height) * 0.06
-            let outer = (hypot(region.width, region.height) / 2 + feather) * eased
+            let closing = transition.kind == .irisClose
+            let outer = (hypot(region.width, region.height) / 2 + feather) * (closing ? 1 - eased : eased)
             guard let gradient = CIFilter(name: "CIRadialGradient", parameters: [
                 "inputCenter": CIVector(x: region.midX, y: region.midY),
                 "inputRadius0": max(0, outer - feather), "inputRadius1": outer,
                 "inputColor0": CIColor.white, "inputColor1": CIColor.black
             ])?.outputImage else { throw Failure.output }
-            return reveal(gradient)
+            return reveal(closing ? gradient.applyingFilter("CIColorInvert") : gradient)
         case .softSweep, .diagonal:
             let dx = region.width, dy = transition.kind == .diagonal ? -region.height : 0
             let edge: CGFloat = transition.kind == .diagonal ? 0.012 : 0.15
@@ -447,7 +555,7 @@ actor NLEPicture {
     }
 
     /// Input has already been oriented, cropped and converted from HDR when
-    /// necessary. Work in linear light except for display-referred Rec.709
+    /// necessary. Work in linear light except for display-referred sequence
     /// curves and a user-supplied Rec.709 lookup table. Mix before track alpha.
     private func grade(_ source: CIImage, clip: NLEClip) throws -> CIImage {
         guard let a = clip.adjustments, a.intensity > 0 else { return source }
@@ -474,7 +582,7 @@ actor NLEPicture {
                 curveData[clip.id] = curves
             }
             image = image.applyingFilter("CIColorCurves", parameters: [
-                "inputCurvesData": curves, "inputCurvesDomain": CIVector(x: 0, y: 1), "inputColorSpace": space
+                "inputCurvesData": curves, "inputCurvesDomain": CIVector(x: 0, y: 1), "inputColorSpace": outputSpace
             ])
         }
         if let cube = a.cube {
@@ -650,7 +758,7 @@ actor NLEPicture {
             let transform = CGAffineTransform(a: matrix.a, b: -matrix.b, c: -matrix.c, d: matrix.d, tx: 0, ty: 0)
             let info = NLEImport.ColorInfo(try await track.load(.formatDescriptions))
             let pixelFormat: OSType
-            if info.alpha { pixelFormat = kCVPixelFormatType_32BGRA }
+            if info.alpha { pixelFormat = sequence.settings.isHLG ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA }
             else if info.hdr || info.highDepth { pixelFormat = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange }
             else if info.nativeYUV { pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange }
             else { pixelFormat = kCVPixelFormatType_32BGRA }
@@ -677,7 +785,7 @@ actor NLEPicture {
                 // Use the sequence's exact transfer curve for explicitly tagged
                 // Rec.709 input. An inferred profile can brighten near-black on
                 // each export/reimport cycle. Keep other sources color managed.
-                let options: [CIImageOption: Any] = cursor.rec709 ? [.colorSpace: space] : [.toneMapHDRtoSDR: true]
+                let options: [CIImageOption: Any] = cursor.rec709 ? [.colorSpace: space] : [.toneMapHDRtoSDR: !sequence.settings.isHLG]
                 cursor.image = sample.withUnsafeSampleBuffer { buffer in
                     buffer.imageBuffer.map { CIImage(cvPixelBuffer: $0, options: options) }
                 }
@@ -710,10 +818,21 @@ actor NLEPicture {
             }.first ?? mark.start
         }
         let local = time - mark.start
-        let position = style.sample(.position, at: local)
-        let scale = style.sample(.scale, at: local).value
-        let layer = scale == 1 ? image : image.transformed(by: .init(scaleX: scale, y: scale))
+        var position = style.sample(.position, at: local)
+        if style.follows77 == true, case .clip(let id) = mark.anchor,
+           let clip = sequence.tracks.lazy.flatMap(\.clips).first(where: { $0.id == id }),
+           let motion = clip.motion77, let source = clip.sourceTime(at:tick) {
+            let offset = motion.offset(source,bounds)
+            position.value += offset.x
+            position.y += offset.y
+        }
         let u = Double(local) / Double(mark.end - mark.start)
+        let fraction = style.transitionFraction ?? 0.2
+        let arrival = u < fraction
+        let transition = arrival ? style.entrance : style.exit
+        let edgeProgress = NLETitle.Curve.ease.sample(min(1, (arrival ? u : 1 - u) / fraction))
+        let scale = style.sample(.scale, at: local).value * (transition == .iris ? 0.72 + 0.28 * edgeProgress : 1)
+        let layer = scale == 1 ? image : image.transformed(by: .init(scaleX: scale, y: scale))
         let edge = min(1, max(0, 5 * min(u, 1-u)))
         var y = bounds.midY - layer.extent.midY
         var alpha = 1.0
@@ -726,9 +845,25 @@ actor NLEPicture {
         case "roll": y = -layer.extent.height + u*(bounds.height + layer.extent.height)
         default: break
         }
-        let move = CGAffineTransform(translationX: round(bounds.midX - layer.extent.midX + position.value),
-                                     y: round(y - position.y))
-        return opacity(alpha * style.sample(.opacity, at: local).value, of: layer).transformed(by: move)
+        var x = bounds.midX - layer.extent.midX + position.value
+        var output = layer
+        switch transition ?? .none {
+        case .none: break
+        case .fade, .iris: alpha *= edgeProgress
+        case .lift:
+            y += (arrival ? -1 : 1) * (1 - edgeProgress) * style.size
+            alpha *= edgeProgress
+        case .slide:
+            x += (arrival ? -1 : 1) * (1 - edgeProgress) * style.size * 2
+            alpha *= edgeProgress
+        case .wipe:
+            if edgeProgress <= 0 { return CIImage(color: .clear).cropped(to: bounds) }
+            let w = layer.extent.width * edgeProgress
+            output = layer.cropped(to: CGRect(x: arrival ? layer.extent.minX : layer.extent.maxX - w,
+                                            y: layer.extent.minY, width: w, height: layer.extent.height))
+        }
+        let move = CGAffineTransform(translationX: round(x), y: round(y - position.y))
+        return opacity(alpha * style.sample(.opacity, at: local).value, of: output).transformed(by: move)
     }
 
     /// Cache one glyph image per active title. Position and opacity remain
@@ -746,17 +881,10 @@ actor NLEPicture {
             attributes[.init(kCTStrokeWidthAttributeName as String)] = -100 * style.stroke / style.size
             attributes[.init(kCTStrokeColorAttributeName as String)] = CGColor(gray: 0, alpha: 1)
         }
-        let rows = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        guard !rows.isEmpty, rows.count <= 4096 else { throw Failure.output }
-        let lines = rows.map { row in
-            CTLineCreateWithAttributedString(NSAttributedString(string: String(row), attributes: attributes))
-        }
-        let widths = lines.map { CTLineGetTypographicBounds($0, nil, nil, nil) }
-        let lineHeight = ceil(max(style.size*1.2, CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)))
-        let padding = ceil(max(3, style.size*0.22 + style.stroke))
-        let width = ceil((widths.max() ?? 0) + padding*2)
-        let height = ceil(lineHeight*Double(lines.count) + padding*2)
-        let scale = min(1, bounds.width * 0.96 / width)
+        let layout = try GraphicLayout77(text, style: style, canvas: bounds.size, font: font, attributes: attributes)
+        let lines = layout.lines, widths = layout.widths
+        let lineHeight = layout.lineHeight, padding = layout.padding
+        let width = layout.width, height = layout.height, scale = layout.scale
         let w = ceil(width * scale), h = ceil(height * scale)
         guard w.isFinite, h.isFinite, w > 0, h > 0, h <= 16384, w*h <= 16_777_216,
               let bitmap = CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8,
@@ -814,13 +942,67 @@ actor NLEPicture {
     }
 }
 
+extension PictureEffect.Blend {
+    func mix(_ image: CIImage, over base: CIImage) -> CIImage {
+        if self == .normal { return image.composited(over: base) }
+        let filter = "CI" + rawValue.replacingOccurrences(of: " ", with: "") + "BlendMode"
+        return image.applyingFilter(filter, parameters: [kCIInputBackgroundImageKey: base]).cropped(to: base.extent)
+    }
+}
+
 extension PictureEffect {
-    func applied(to source: CIImage) -> CIImage {
+    // A repeatable tile gives the same grain for a frame regardless of seek
+    // order, playback rate or when an export leaves the queue.
+    private static let grainTile: CIImage = {
+        var seed: UInt32 = 0x37a292
+        var data = Data()
+        for _ in 0..<(192 * 192) {
+            seed = 1664525 &* seed &+ 1013904223
+            data.append(96 + UInt8(seed >> 26))
+        }
+        return CIImage(bitmapData: data, bytesPerRow: 192, size: CGSize(width: 192, height: 192),
+                       format: .L8, colorSpace: nil)
+    }()
+
+    func applied(to source: CIImage, at tick: Int64 = 0) -> CIImage {
         guard enabled, intensity > 0 else { return source }
         let box = source.extent
         let radius = min(box.width, box.height)
         let result: CIImage
         switch kind {
+        case .noir: result = source.applyingFilter("CIPhotoEffectNoir")
+        case .instant: result = source.applyingFilter("CIPhotoEffectInstant")
+        case .silver: result = source.applyingFilter("CIPhotoEffectTonal")
+        case .ink: result = source.clampedToExtent().applyingFilter("CIComicEffect")
+        case .poster: result = source.applyingFilter("CIColorPosterize", parameters: ["inputLevels": 5])
+        case .sharp:
+            result = source.clampedToExtent().applyingFilter("CIUnsharpMask", parameters: [
+                kCIInputRadiusKey: min(8, radius * 0.0045), kCIInputIntensityKey: 1.65
+            ])
+        case .halation, .rays:
+            let highlights = source.applyingFilter("CIColorControls", parameters: [
+                kCIInputSaturationKey: 0, kCIInputContrastKey: 2, kCIInputBrightnessKey: -0.22
+            ]).applyingFilter("CIColorClamp")
+            let light: CIImage
+            if kind == .halation {
+                light = highlights.applyingFilter("CIColorMatrix", parameters: [
+                    "inputGVector": CIVector(x: 0, y: 0.22, z: 0, w: 0),
+                    "inputBVector": CIVector(x: 0, y: 0, z: 0.055, w: 0)
+                ]).applyingGaussianBlur(sigma: min(38, radius * 0.021))
+            } else {
+                light = highlights.applyingFilter("CIMotionBlur", parameters: [
+                    kCIInputAngleKey: 0, kCIInputRadiusKey: min(128, radius * 0.16)
+                ])
+            }
+            result = PictureEffect.Blend.screen.mix(light.cropped(to: box), over: source)
+        case .splitTone, .dusk:
+            let cool = kind == .dusk
+            result = source.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: cool ? 0.69 : 1.12, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: cool ? 0.81 : 0.94, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: cool ? 1.05 : 0.72, w: 0),
+                "inputBiasVector": CIVector(x: 0, y: 0.023, z: cool ? 0.085 : 0.057, w: 0)
+            ])
         case .mono: result = source.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
         case .sepia: result = source.applyingFilter("CISepiaTone", parameters: [kCIInputIntensityKey: 1])
         case .warm, .cool:
@@ -832,6 +1014,52 @@ extension PictureEffect {
             result = source.applyingFilter("CIColorControls", parameters: [
                 kCIInputSaturationKey: 0.65, kCIInputContrastKey: 0.78, kCIInputBrightnessKey: 0.05
             ])
+        case .grain:
+            let frame = tick / (NLETime.scale / 120) % 192
+            let noise = Self.grainTile.applyingFilter("CIAffineTile").transformed(by: CGAffineTransform(
+                translationX: CGFloat((frame * 67) % 192), y: CGFloat((frame * 101) % 192)
+            )).cropped(to: box)
+            result = PictureEffect.Blend.softLight.mix(noise, over: source)
+        case .leak, .flare:
+            let seconds = Double(tick) / Double(NLETime.scale)
+            let x = kind == .leak ? -0.07 + 0.13 * sin(seconds) : 0.75 + 0.07 * sin(seconds * 0.8)
+            let y = kind == .leak ? 0.52 + 0.25 * cos(seconds) : 0.75 + 0.05 * cos(seconds)
+            func spot(_ factor: Double, _ size: Double, _ color: CIColor) -> CIImage {
+                let center = CIVector(x: box.midX + box.width * (x - 0.5) * factor,
+                                      y: box.midY + box.height * (y - 0.5) * factor)
+                return CIFilter(name: "CIRadialGradient", parameters: [
+                    kCIInputCenterKey: center, "inputRadius0": 0, "inputRadius1": radius * size,
+                    "inputColor0": color, "inputColor1": CIColor.clear
+                ])?.outputImage?.cropped(to: box) ?? CIImage(color: .clear).cropped(to: box)
+            }
+            if kind == .leak {
+                let wash = spot(1, 0.94, CIColor(red: 1, green: 0.12, blue: 0.025, alpha: 0.78))
+                let core = spot(1, 0.38, CIColor(red: 1, green: 0.79, blue: 0.37, alpha: 0.84))
+                result = PictureEffect.Blend.screen.mix(core.composited(over: wash), over: source)
+            } else {
+                let glow = spot(1, 0.32, CIColor(red: 1, green: 0.65, blue: 0.25, alpha: 0.55))
+                let core = spot(1, 0.09, .white)
+                let ghost = spot(-0.75, 0.13, CIColor(red: 0.15, green: 0.76, blue: 1, alpha: 0.48))
+                let flare = core.composited(over: glow).composited(over: ghost)
+                result = PictureEffect.Blend.screen.mix(flare, over: source)
+            }
+        case .directional:
+            result = source.clampedToExtent().applyingFilter("CIMotionBlur", parameters: [
+                kCIInputRadiusKey: min(94, radius * 0.047), kCIInputAngleKey: (degrees ?? 30) * .pi / 180
+            ])
+        case .shadow:
+            // Inset the foreground so the full cast shadow fits even on
+            // opaque full-frame media. Transparent pixels retain their shape.
+            let shrink = CGAffineTransform(translationX: box.midX * 0.1, y: box.midY * 0.1).scaledBy(x: 0.9, y: 0.9)
+            let small = source.transformed(by: shrink)
+            let black = CIFilter(name: "CIColorMatrix", parameters: [kCIInputImageKey: small,
+                "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0)
+            ])?.outputImage ?? small
+            let shadow = black.transformed(by: .init(translationX: radius*0.018, y: -radius*0.024))
+                .applyingGaussianBlur(sigma: radius * 0.013)
+            result = small.composited(over: shadow).composited(over: source)
         case .chrome: result = source.applyingFilter("CIPhotoEffectChrome")
         case .fade: result = source.applyingFilter("CIPhotoEffectFade")
         case .vignette:
@@ -849,7 +1077,8 @@ extension PictureEffect {
                 kCIInputScaleKey: max(2, radius / 28), kCIInputCenterKey: CIVector(x: box.midX, y: box.midY)
             ])
         }
-        let image = result.cropped(to: box)
+        let filtered = result.cropped(to: box)
+        let image = blendMode?.mix(filtered, over: source) ?? filtered
         guard intensity < 1 else { return image }
         return source.applyingFilter("CIDissolveTransition", parameters: [
             kCIInputTargetImageKey: image, kCIInputTimeKey: intensity
@@ -1032,10 +1261,18 @@ extension PictureMask {
                 kCIInputCenterKey: CIVector(x: x, y: y)
             ])
         case .cover: result = CIImage(color: .black)
+        case .saturation77: result = image.applyingFilter("CIColorControls",parameters:[kCIInputSaturationKey:strength*2])
         case .mono: result = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
         }
         var matte: CIImage
         switch shape {
+        case .object79:
+            if let outline = placement.contour79 {
+                matte = try outline.alpha(in:rect)
+            } else {
+                // Flagged frames retain a protective box, never a clear matte.
+                matte = CIImage(color:.white).cropped(to:rect).composited(over:CIImage(color:.clear))
+            }
         case .rectangle:
             matte = CIImage(color: .white).cropped(to: rect).composited(over: CIImage(color: .clear))
         case .oval:
@@ -1048,9 +1285,201 @@ extension PictureMask {
             ])?.outputImage else { throw NLEPicture.Failure.output }
             matte = circle.transformed(by: .init(a: w/(2*radius), b: 0, c: 0, d: h/(2*radius), tx: x, ty: y))
         }
+        if let angle = placement.rotation79, angle != 0 {
+            matte = matte.transformed(by: CGAffineTransform(translationX:x,y:y)
+                .rotated(by:-angle * .pi / 180).translatedBy(x:-x,y:-y))
+        }
         if feather > 0 { matte = matte.applyingGaussianBlur(sigma: min(100, size*0.14*feather)) }
         return result.cropped(to: frame).applyingFilter("CIBlendWithAlphaMask", parameters: [
             kCIInputMaskImageKey: matte.cropped(to: frame), kCIInputBackgroundImageKey: image
         ]).cropped(to: frame)
+    }
+}
+
+/// One typesetting pass for renderer and inspector. Hard line breaks are
+/// preserved. Word wrapping and fitting apply only when opted into by the style.
+struct GraphicLayout77 {
+    let lines: [CTLine]
+    let widths: [Double]
+    let lineHeight, padding, width, height, scale: Double
+    init(_ text: String, style: NLETitle, canvas: CGSize, font: CTFont,
+         attributes: [NSAttributedString.Key: Any]) throws {
+        padding = ceil(max(3, style.size * 0.22 + style.stroke))
+        lineHeight = ceil(max(style.size * 1.2, CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)))
+        let safeWidth = max(1, canvas.width * 0.8 - abs(style.x) * 2)
+        let safeHeight = max(1, canvas.height * 0.8 - abs(style.y) * 2)
+        let maxWidth = max(style.size * 3, safeWidth - padding * 2)
+        var output = [CTLine]()
+        for row in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let string = NSAttributedString(string: String(row), attributes: attributes)
+            if style.wrap == true && string.length > 0 {
+                let setter = CTTypesetterCreateWithAttributedString(string)
+                var start = 0
+                while start < string.length {
+                    var n = CTTypesetterSuggestLineBreak(setter, start, maxWidth)
+                    if n == 0 { n = CTTypesetterSuggestClusterBreak(setter, start, maxWidth) }
+                    guard n > 0, output.count < 4096 else { throw NLEPicture.Failure.output }
+                    output.append(CTTypesetterCreateLine(setter, CFRange(location: start, length: n)))
+                    start += n
+                }
+            } else {
+                guard output.count < 4096 else { throw NLEPicture.Failure.output }
+                output.append(CTLineCreateWithAttributedString(string))
+            }
+        }
+        guard !output.isEmpty else { throw NLEPicture.Failure.output }
+        lines = output
+        widths = output.map { CTLineGetTypographicBounds($0, nil, nil, nil) }
+        width = ceil((widths.max() ?? 0) + padding * 2)
+        height = ceil(lineHeight * Double(lines.count) + padding * 2)
+        if style.wrap == true {
+            let w = safeWidth > 1 ? safeWidth : canvas.width * 0.8
+            let h = safeHeight > 1 ? safeHeight : canvas.height * 0.8
+            scale = min(1, w / width, style.animation == "roll" ? 1 : h / height)
+        } else {
+            scale = min(1, canvas.width * 0.96 / width)
+        }
+    }
+
+    static func warning(_ text: String, style: NLETitle, settings: NLESettings) -> String? {
+        guard style.valid, text.utf8.count <= 32768 else { return "Check text length and style values." }
+        let font = CTFontCreateWithName(style.font as CFString, style.size, nil)
+        let canvas = CGSize(width: settings.width, height: settings.height)
+        let attributes: [NSAttributedString.Key: Any] = [.init(kCTFontAttributeName as String): font]
+        guard let layout = try? GraphicLayout77(text, style: style, canvas: canvas, font: font, attributes: attributes)
+        else { return "Too many lines to render." }
+        var x = abs(style.x), y = abs(style.y), factor = style.scale ?? 1
+        for key in style.keys ?? [] {
+            if key.channel == .position {
+                x = max(x, abs(key.value))
+                y = max(y, abs(key.y))
+            }
+            if key.channel == .scale { factor = max(factor, key.value) }
+        }
+        let w = ceil(layout.width * layout.scale), h = ceil(layout.height * layout.scale)
+        if h > 16384 || w * h > 16_777_216 { return "Text exceeds the render limit. Shorten it or reduce its size." }
+        let dx = x + w * factor / 2
+        let dy = style.animation == "roll" ? 0 : y + h * factor / 2
+        if dx > canvas.width / 2 || dy > canvas.height / 2 { return "Text may extend outside the picture." }
+        if dx > canvas.width * 0.4 + 1 || dy > canvas.height * 0.4 + 1 { return "Text may cross the 10% safe margin." }
+        if layout.scale < 0.6 { return "Text is reduced to fit. Shorten it or split it into more titles." }
+        return nil
+    }
+}
+
+extension NLEPicture {
+    func analyze77(_ clip:NLEClip, draft:StudioMotion77, camera:Bool, anchor:Int64, range:ClosedRange<Int64>) async throws -> StudioMotion77 {
+        guard let source = sources[clip.sourceID], source.isStill != true, clip.frozenAt == nil,
+              let stamp = NLEImport.identity(source.url) else { throw Failure.motion("Choose a moving clip with available media.") }
+        try await NLEMedia.verify(source)
+        let first = source.presentationTime(at:clip.sourceIn) ?? clip.sourceIn
+        let times = source.presentationTimes.filter { $0 >= first && $0 < clip.sourceOut }
+        guard (2...120000).contains(times.count) else { throw Failure.motion("Select between 2 and 120,000 source frames.") }
+        var result = draft
+        func read(_ t:Int64) async throws -> [UInt8] {
+            try Task.checkCancellation()
+            let frame = try await decode(source.url,clip:clip.id,at:t)
+            return try Analysis77.raster(frame,context:context)
+        }
+        let firstImage = try await decode(source.url,clip:clip.id,at:first)
+        result.aspect = firstImage.extent.width/firstImage.extent.height
+        if camera {
+            var solver = Analysis77.Camera()
+            result.camera = []
+            for t in times {
+                let pixels = try await read(t)
+                result.camera.append(solver.next(pixels,time:t,aspect:result.aspect))
+            }
+            if result.camera.dropFirst().allSatisfy(\.lost) { throw Failure.motion("Too little detail. Try another shot.") }
+        } else {
+            var map = Dictionary(uniqueKeysWithValues:draft.subject.map { ($0.time,$0) })
+            let seed = source.presentationTime(at:anchor) ?? anchor
+            guard let lock = map[seed], lock.locked else { throw Failure.motion("Click the subject to lock a starting point.") }
+            func subjectFrame(_ t: Int64) async throws -> SubjectTracker78.Frame {
+                try Task.checkCancellation()
+                let frame = try await decode(source.url, clip: clip.id, at: t)
+                return try SubjectTracker78.Frame(frame, context: context)
+            }
+            let start = try await subjectFrame(seed)
+            var back = SubjectTracker78()
+            _ = back.next(start,time:seed,lock:lock)
+            var front = SubjectTracker78()
+            _ = front.next(start,time:seed,lock:lock)
+            // Decode reverse requests in forward chunks to bound seeks and memory.
+            let earlier = times.filter { $0 < seed && range.contains($0) }
+            var end = earlier.count
+            while end > 0 {
+                let begin = max(0,end-12)
+                var blocks = [SubjectTracker78.Frame]()
+                for time in earlier[begin..<end] { blocks.append(try await subjectFrame(time)) }
+                for j in (begin..<end).reversed() {
+                    let t = earlier[j]
+                    map[t] = back.next(blocks[j-begin],time:t,lock:map[t]?.locked == true ? map[t] : nil)
+                }
+                end = begin
+            }
+            for t in times where t > seed && range.contains(t) {
+                let pixels = try await subjectFrame(t)
+                map[t] = front.next(pixels,time:t,lock:map[t]?.locked == true ? map[t] : nil)
+            }
+            result.subject = times.map { map[$0] ?? .init(time:$0,x:lock.x,y:lock.y,lost:true) }
+            result.analyzedEnd = clip.sourceOut
+        }
+        try Task.checkCancellation()
+        guard NLEImport.identity(source.url) == stamp else { throw NLEImport.Failure.changed }
+        return result
+    }
+}
+
+extension NLEPicture {
+    /// Resolve the tracked point against independent, frame-local instance
+    /// maps. Instance IDs can be reassigned by Vision between any two frames.
+    func outline79(_ clip: NLEClip, motion: StudioMotion77, mask: PictureMask,
+                   range: ClosedRange<Int64>) async throws -> (StudioMotion77, PictureMask) {
+        guard let source = sources[clip.sourceID], let stamp = NLEImport.identity(source.url),
+              !motion.subject.isEmpty, motion.subject.count <= PictureMask.maximumKeys else {
+            throw Failure.motion("Use an online shot up to 4,096 frames long for a subject mask.")
+        }
+        try await NLEMedia.verify(source)
+        var path = motion, result = mask
+        result.shape = .object79
+        result.keys = []
+        let existing = Dictionary(uniqueKeysWithValues:mask.keys.map { ($0.source,$0.box) })
+        var detected = 0
+        var previous: PictureMask.Box?
+        for (i,s) in motion.subject.enumerated() {
+            try Task.checkCancellation()
+            var box: PictureMask.Box?
+            if range.contains(s.time) && !s.lost {
+                let frame = try await decode(source.url,clip:clip.id,at:s.time)
+                box = try autoreleasepool {
+                    guard let image = try SubjectTracker78.Frame(frame,context:context).image else { throw Failure.picture }
+                    return try ObjectMask79.detect(image,pin:s.point)
+                }
+                if box != nil { detected += 1 }
+            } else if let saved = existing[s.time], saved.contour79?.pinX == s.x, saved.contour79?.pinY == s.y {
+                box = saved
+            }
+            if let found = box {
+                if let p = previous, !s.locked {
+                    let ratio = (found.width*found.height)/(p.width*p.height)
+                    if !(0.5...2).contains(ratio) || hypot(p.x-found.x,p.y-found.y) > 0.15 {
+                        path.subject[i].lost = true
+                    }
+                }
+                previous = found
+                result.keys.append(.init(source:s.time, box:found))
+            } else {
+                var fallback = mask.box
+                fallback.contour79 = nil
+                fallback.x = s.x; fallback.y = s.y
+                path.subject[i].lost = true
+                result.keys.append(.init(source:s.time,box:fallback))
+            }
+        }
+        try Task.checkCancellation()
+        guard detected > 0 else { throw Failure.motion("No foreground shape at this point. Click inside a clear subject or use an oval.") }
+        guard NLEImport.identity(source.url) == stamp else { throw NLEImport.Failure.changed }
+        return (path,result)
     }
 }

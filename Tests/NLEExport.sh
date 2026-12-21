@@ -15,7 +15,7 @@ export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/t
     -f lavfi -i sine=f=440:r=48000:d=3 -c:v libx264 -threads 2 -g 25 -bf 2 -ac 2 -c:a pcm_s16le source.mov
 shasum -a 256 source.mov > before.sha256
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 \
-    "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer}.swift "$src"/Camera/ExportDestination.swift \
+    "$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer}.swift "$src"/Camera/ExportDestination.swift \
     "$tests/NLEExportChecks.swift" -o check
 ./check
 for movie in audio.mov render.mov; do

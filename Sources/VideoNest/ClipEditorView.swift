@@ -35,9 +35,10 @@ struct ClipEditorView: View {
                         HStack(spacing: 10) {
                             focusFrame(state, first: true)
                             focusFrame(state, first: false)
-                        }.padding().id(editor.revision)
+                        }.padding().id(editor.player.currentItem.map(ObjectIdentifier.init))
                     } else {
                         EditSurface(editor: editor)
+                            .previewScrub { editor.beginScrub() }
                         if !editor.expanded { dock(state) }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -97,9 +98,12 @@ struct ClipEditorView: View {
             VStack(spacing: 12) {
                 Text("Export Preview").font(.headline)
                 VideoPlayer(player: editor.outputPreview).frame(minWidth: 480, minHeight: 270)
+                    .previewScrub { PreviewScrub.movie(editor.outputPreview) }
                 HStack {
                     Text("Preview uses your edit settings before encoding.").foregroundStyle(.secondary)
                     Spacer()
+                    Button("Replay", systemImage:"arrow.counterclockwise") { editor.replayOutput() }
+                        .help("Play the preview again from the beginning")
                     Button("Done") { editor.endOutputPreview() }.amberPrimary().keyboardShortcut(.cancelAction)
                 }
             }.padding()
@@ -191,7 +195,7 @@ struct ClipEditorView: View {
                     }.labelStyle(.iconOnly).help("Toggle Precision Timeline")
                 }
             }.monospacedDigit()
-            if !editor.focus { EditStrip(editor: editor, state: t).id(editor.revision) }
+            if !editor.focus { EditStrip(editor: editor, state: t).id(editor.player.currentItem.map(ObjectIdentifier.init)) }
             HStack(spacing: 8) {
                 if !editor.focus {
                     Button("Previous frame", systemImage: "backward.end.fill") { editor.step(-1) }
@@ -234,11 +238,10 @@ struct ClipEditorView: View {
                     Menu("Project") {
                         Button("Continue in Studio…") { editor.multitrack() }
                             .help("Create a multitrack copy and keep this edit open")
-                        Button("Save Project  ⌘S") { editor.saveProject() }
-                        Button("Save Project As…  ⇧⌘S") { editor.saveProject() }
+                        Button(editor.projectSaveLabel + "  ⌘S") { editor.saveProject() }
                         SequenceRecents(editor: editor)
                     }.fixedSize()
-                        .help(editor.projectURL?.path ?? "Save an edit project (⇧⌘S)")
+                        .help(editor.projectURL?.path ?? "Save an edit project (⌘S)")
                     Button("Export Options…") { editor.stop(); options = true }
                 }
             }
@@ -335,8 +338,7 @@ struct ClipEditorView: View {
         }
         if flags == .command || flags == [.command, .shift] {
             if key == "z" { if !event.isARepeat { editor.undo(redo: flags.contains(.shift)) }; return true }
-            if key == "s", flags.contains(.shift) { if !event.isARepeat { editor.saveProject() }; return true }
-            if key == "s", flags == .command { if !event.isARepeat { editor.saveProject() }; return true }
+            if key == "s" { if !event.isARepeat { editor.saveProject() }; return true }
             if key == "e", editor.timeline != nil {
                 if !event.isARepeat {
                     if flags.contains(.shift) { editor.stop(); options = true }
@@ -392,9 +394,9 @@ private struct EditSurface: NSViewRepresentable {
     final class Surface: NSView {
         weak var editor: ClipEditor?
         override func scrollWheel(with event: NSEvent) {
-            guard let editor, editor.busy == nil, let time = editor.timeline?.time,
+            guard !event.hasPreciseScrollingDeltas, let editor, editor.busy == nil, let time = editor.timeline?.time,
                   abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { super.scrollWheel(with: event); return }
-            editor.seek(time + event.scrollingDeltaX * (event.hasPreciseScrollingDeltas ? 0.02 : 0.2))
+            editor.seek(time + event.scrollingDeltaX * 0.2)
         }
     }
     func makeNSView(context: Context) -> Surface {
@@ -404,7 +406,19 @@ private struct EditSurface: NSViewRepresentable {
         let layer = AVPlayerLayer(player: editor.player)
         layer.videoGravity = .resizeAspect
         view.layer = layer
+        let overlay = CALayer()
+        overlay.frame = layer.bounds
+        overlay.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        overlay.contentsGravity = .resizeAspect
+        overlay.zPosition = 1
+        layer.addSublayer(overlay)
+        editor.scrubFrames.overlay = overlay
         return view
+    }
+    static func dismantleNSView(_ view: Surface, coordinator: ()) {
+        guard let frames = view.editor?.scrubFrames, frames.overlay?.superlayer === view.layer else { return }
+        frames.clear()
+        frames.overlay = nil
     }
     func updateNSView(_ view: Surface, context: Context) {}
 }

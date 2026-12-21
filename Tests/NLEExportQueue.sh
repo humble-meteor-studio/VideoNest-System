@@ -15,7 +15,7 @@ export VIDEONEST_REGRESSION_DIR="$scratch/home"
 "$ff" -nostdin -loglevel error -n -f lavfi -i testsrc2=s=384x192:r=25:d=3 \
     -f lavfi -i sine=f=440:r=48000:d=3 -c:v libx264 -threads 2 -g 25 -bf 2 -ac 2 -c:a pcm_s16le source.mov
 shasum -a 256 source.mov > before.sha256
-files=("$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer,Document,RevisionFile,ExportQueue}.swift
+files=("$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer,Document,RevisionFile,ExportQueue}.swift
        "$src"/Camera/ExportDestination.swift "$tests/NLEExportQueueChecks.swift")
 shasum -a 256 "${files[@]}"
 xcrun swiftc -Onone -D NLE_QUEUE_TEST -swift-version 6 -target arm64-apple-macosx27.0 "${files[@]}" -o check

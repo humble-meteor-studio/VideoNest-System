@@ -1,22 +1,26 @@
 # Software bill of materials
 
-**VideoNest 8.1.1 · Build 61 · Production profile**
+**VideoNest 10.2.0 · Build 84 · Production profile**
 
 This source inventory describes the inputs selected by `./build.sh`. Verify an actual application separately with [the audit procedure](README.md#build-and-test).
 
 | Component | Origin and version | Use | License or terms |
 | --- | --- | --- | --- |
-| VideoNest, Nest360, Sphere shader, AVIDecoder wrapper | This source tree, 8.1.1 | Main executable, 360° support, separate helper | [GPL-3.0-or-later](LICENSE) |
-| Offline guide | [Manual](Manual) | Local HTML, styles, scripts and synthetic test images from the studio | [GPL-3.0-or-later](LICENSE) |
-| App icon | [Brand](Brand) | Copied by the build script | Studio asset. Confirm redistribution rights with the package review. |
+| VideoNest, Nest360, Sphere shader, AVIDecoder wrapper | This source tree, 10.2.0 | Main executable, 360° support, separate helper | [GPL-3.0-or-later](LICENSE) |
+| Offline guide | [Manual](Manual) | Local HTML with embedded styles, scripts and screenshots from isolated app views and test media | [GPL-3.0-or-later](LICENSE) |
+| App icon | [AppIcon.icns](Brand/AppIcon.icns) and [drawing source](Brand/GenerateIcon.swift) | Bundled icon | Studio artwork. Generator under GPL-3.0-or-later. |
+| About window | [cinema-skargard.jpg](Brand/cinema-skargard.jpg) | Local copy of the generated archipelago illustration from the approved Cinema design | Project artwork |
+| Home examples | [Brand/Home](Brand/Home) | 13 JPEGs from the five start screen designs. Watch, cabin, three road images, seven surf images and Studio. | Project artwork |
 | FFmpeg | 8.0.4, local helper build `8.0.4-videonest-local` | Static subsets of libavformat, libavcodec, libswresample and libavutil in AVIDecoder | [LGPL-2.1-or-later](Decoder/FFmpeg-LGPL-2.1.txt) and [notices](THIRD_PARTY_NOTICES.md) |
-| Apple frameworks, system libraries and runtime | Provided by the target Mac | Includes SwiftUI, AppKit, AVFoundation, AVKit, Core Media, Core Video, Core Image, Core Text, Image I/O, VideoToolbox, Speech, Metal, Accelerate, CryptoKit, SQLite and Swift runtime services | Platform terms. No separate installer in this project. |
+| Apple frameworks, system libraries and runtime | Provided by the target Mac | Includes SwiftUI, AppKit, AVFoundation, AVKit, Core Media, Core Video, Core Image, Core Text, Image I/O, VideoToolbox, Speech, Vision, AudioToolbox, Core Audio, Metal, Accelerate, CryptoKit, SQLite and Swift runtime services | Platform terms. No separate installer in this project. |
 
-[Package.swift](Package.swift) declares local targets only. The Edit paths for picture grading, titles, mixing, voice recording, proxy creation and export use project code and macOS services. The production build has no step to include a third-party model, LUT pack, font collection, external player, FFmpeg command-line tool or FFmpeg encoder. Test tools for generating fixtures are separate.
+[Package.swift](Package.swift) declares local targets only. Source Search, Client Review, AAF, FCPXML and OTIO exchange, picture grading, titles, mixing, voice recording, proxy creation and export use project code and macOS services. The production build has no step to include a third-party model, LUT pack, font collection, external player, FFmpeg command-line tool or FFmpeg encoder. Test tools for generating fixtures are separate. Optional Audio Unit effects are installed on the user’s Mac and enabled locally. No third-party Audio Unit is bundled. Each effect retains its own terms.
+
+The build copies the icon and all 14 JPEGs without conversion. The Home scenes are examples. Personal history previews come from the user's Mac. See [guide image provenance](Manual/README.md) for bundled UI examples.
 
 ## Decoder provenance
 
-The [release inventory](Decoder/release.txt) lists AVI and Matroska/WebM demuxers and MPEG-4 Part 2, VP8, MP3 float, Opus, Vorbis and little-endian 16-bit PCM decoders. No protocols are registered. Developer preview and baseline inventories describe other builds. [Build](Decoder/build.sh) and [link](Decoder/link.sh) scripts select components and compare the helper inventory.
+The [upstream archive](https://ffmpeg.org/releases/ffmpeg-8.0.4.tar.xz) provides libavformat 62.3.104, libavcodec 62.11.104, libswresample 6.1.104 and libavutil 60.8.104. The [release inventory](Decoder/release.txt) lists AVI and Matroska/WebM demuxers and MPEG-4 Part 2, VP8, MP3 float, Opus, Vorbis and little-endian 16-bit PCM decoders. No protocols are registered. Developer preview and baseline inventories describe other builds. [Build](Decoder/build.sh) and [link](Decoder/link.sh) scripts select components and compare the helper inventory.
 
 | Input in Decoder | SHA-256 |
 | --- | --- |

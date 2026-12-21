@@ -1,6 +1,6 @@
-# Editing in VideoNest 8.1
+# Editing in VideoNest 10.2.0 · Build 84
 
-Start with [the creative editing walkthrough](STUDIO-8.1.md).
+Start with [your first Studio movie](Manual/index.html#first-movie).
 
 See [project recovery and version compatibility](PROJECTS-8.0.md) and [Speed & Ramping](SPEED-RAMPING.md) before editing a project from another version.
 
@@ -17,13 +17,13 @@ See [project recovery and version compatibility](PROJECTS-8.0.md) and [Speed & R
 
 ## Studio workspaces
 
-Use the strip below the project toolbar. Moving to a workspace pauses transport and retains the project, playhead and selection. Apply any pending mixer or inspector changes before switching. The Quick Edit task on Home still works on a single video.
+Use the five numbered stages and the tool menu beside them. Switch between Guided and Free to show or hide suggestions. Apply or discard pending changes before switching tools. Use the same sequence throughout.
 
-1. **Media** opens Media Library. In **Cut**, make fast cuts on the timeline. Return to **Edit** for source and program monitors, track targeting, precision tools and the inspector. Use the trim control for a selected edit.
-2. **Effects** shows a gallery sampled from Program. Select picture clips to apply effects, adjust strength and order, or choose Adjustment Layer for the fixed In–Out range. Up to eight effects per clip and sixteen sequence layers are supported. Layers act on the composite before titles and stay at their time positions when you move a clip. Stabilization estimates horizontal and vertical translation over 5–1,800 source frames, with up to 6% cropping on each edge. Check pans and cuts before keeping the result.
-3. **Color** provides shadows, midtones and highlights, grade copying, curves and LUT controls. Waveform, RGB Parade and Vectorscope sample the SDR program preview. The display is intended for visual checks, not calibrated HDR mastering.
-4. **Audio → Master** provides EQ, high-pass filtering, linked compression and limiting. Compare the dry and processed mix, use Analyze Mix to estimate loudness, then apply the settings. Recheck after limiting. The peak reading uses sample peaks. Loudness is an estimate. Mono and stereo are supported.
-5. **Deliver** selects the format. Review the export, check framing and queue a new output file. In New Project → Custom or Sequence Settings, choose 10-bit Rec.709 for HEVC Main 10. MOV ProRes 422 and 422 HQ use 10-bit output. H.264, stills and the program preview are 8-bit. HDR is tone-mapped to SDR. No format recovers detail lost upstream.
+1. **01 Media** opens the [Media Library](Manual/index.html#sources). Add references, review footage and choose ranges. Use Source Search to index speech and text locally. Check suggested matches against the recordings.
+2. **02 Edit** includes Precision Edit, Cut, [Storyboard](Manual/index.html#storyboard), [Edit from Text](Manual/index.html#quotes), version comparison, multicam and motion. Build a rough cut and check both sides of each join. Use the selection and timeline tools below for precise adjustments.
+3. **03 Enhance** includes [Effects](Manual/index.html#effects), [Color](Manual/index.html#color), Audio, Titles & Captions, music, sync and beat markers. Review object masks through motion and obstructions before sharing. A linked graphic updates its copies when you apply an update from the master. Check each aspect ratio.
+4. **04 Check** previews the cut and runs [Quality Control](Manual/index.html#check) against the intended output. Resolve blockers and repeat checks after changes. Use **Project → Client Review…** to prepare a movie with an offline page. Send both together and import the returned JSON against its review ID. Comments stay in this local profile. Reopen the matching edit if time jumps are disabled.
+5. **05 Export** groups Output, comparison, Queue and Finished. Choose Output to open Deliver. For 10-bit SDR use HEVC Main 10 or ProRes. For Rec.2100 HLG use HEVC Main 10 MOV. The SDR preview and scopes cannot validate HDR appearance. Compare a short render on the target display.
 
 ### Managing and protecting projects
 
@@ -31,12 +31,13 @@ Open Project Manager from Studio on Home or the Project menu. Search by file nam
 
 Save a project first. **Project → Save Named Version…** records the current edits separately from ordinary saves and autosave drafts. **Restore as Copy…** creates a new project from a named version or the previous save. **Duplicate…** starts from the saved file. Both commands keep references to the original media. Use a portable copy if the media must travel too. Local versions are associated with the project ID. Use distinct version names.
 
-**Compatibility.** New transitions, chroma key and masks require [VNEDIT 6](STUDIO-8.1.md#project-compatibility). Studio opens VNEDIT 2 and 3 as sources for a new file. Ordinary saves use VNEDIT 4. A multi-stage speed ramp requires VNEDIT 5 and a new file when upgrading a v4 project. Build 55 cannot read v5. Complete or remove multi-stage queue jobs in 56 before returning to 55. Before editing a project needed by 6.2, make an independent copy and keep the original unchanged. Opening alone does not upgrade the file.
+**Compatibility.** Keep earlier projects and media unchanged. Use Save As for an independent document and follow the [format table and rollback procedure](PROJECTS-8.0.md). Studio reads VNEDIT 2 through 10. Returning to an older version can also require the earlier export queue and preferences.
 
 ### Compounds, nested sequences and multicam
 
-- Select a group of clips and choose **Compound & Multicam… → Compound Clips → Create Compound**. Include both sides of any transition. To insert a separate master, choose Add at Playhead or Append at End. The destination uses grouped copies on tracks. Use **Open Master** to edit the source. **Refresh Group…** explicitly replaces the grouped edits. Detach Group leaves normal editable clips. Refresh needs compatible timing, tracks and mix. Keep sequence-level titles, markers, adjustment layers and master processing in the destination.
-- In **New Multicam**, choose two to four imported camera sources. The first is the reference. Suggest Audio Sync searches within five seconds. Review the offsets and correct them as needed. Create the sequence and use **Switch Angles** to step or scrub to a cut and pick a camera. The reference audio continues through picture cuts. This is frame-based switching. Finish switching before applying effects or retiming camera clips.
+- Select a group of clips and choose **02 Edit → Multicam & Compound Clips → Compound Clips → Create Compound**. Include both sides of any transition. To insert a separate master, choose Add at Playhead or Append at End. The destination uses grouped copies on tracks. Use **Open Master** to edit the source. **Refresh Group…** explicitly replaces the grouped edits. Detach Group leaves normal editable clips. Refresh needs compatible timing, tracks and mix. Keep sequence-level titles, markers, adjustment layers and master processing in the destination.
+- In **New Multicam**, choose two to four angles. A continuous camera A sets duration. Use **+ Restart** for additional takes on B, C or D. Select a sound master. Read compatible QuickTime timecode or set approximate starts, then try **Suggest Audio Sync** within 15 seconds of those estimates. Check a clap at the beginning and end before applying drift corrections.
+- In **Live Multicam**, press 1–4 to cut or Shift with the number to cue, then Return to take the shot. Use **Apply Cuts** and review the final mix. The live monitor uses the raw master. Finish switching before applying effects or retiming shots. See the [camera walkthrough](Manual/index.html#assembly).
 
 ## Start in Studio
 
@@ -44,7 +45,7 @@ Press ⌘N on Home, in the player or in a multitrack edit. Choose a project name
 
 - **Automatic** matches the first supported video, even if you import it later into an empty timeline. Advanced Settings controls track counts, sound, proxies and recovery.
 - **From Preset** searches the entire catalog. Use the star to add a favorite. Recent shows up to ten choices from projects you created. A frame size changes the canvas. A production template sets up the tracks and workflow too. Check the preview and the rate before creating the project.
-- **Custom** accepts even dimensions and can swap width and height. Choose 1–8 video tracks and 1–8 audio tracks, mono or stereo at 44.1 or 48 kHz, and a background color or blur. Save as Preset keeps settings without media.
+- **Custom** accepts even dimensions and can swap width and height. Choose 1–8 video tracks and 1–8 audio tracks, mono, stereo, 5.1, 7.1 or 3–8 discrete audio channels at 44.1, 48 or 96 kHz, and a background color or blur. For MP4 use mono or stereo at 44.1 or 48 kHz. Save as Preset keeps settings without media.
 
 If a selected format differs from the first supported video, choose **Keep Project Settings**, **Match Video** or **Cancel**. Matching changes the frame size and rate. A later clip never reformats an existing edit. **Auto-save and back up** writes recovery drafts while editing. Creating or saving the project also updates a separate local snapshot. **Project Manager → Restore Backup as Copy…** restores it under a new name. Backups contain edit decisions and references. Protect your original media separately. Keep independent copies if you also edit with 7.0, which can discard newer settings when saving.
 
@@ -75,11 +76,11 @@ All templates start with 48 kHz stereo, Rec.709 SDR and recovery enabled. Docume
 
 Under **Options**, use the last settings or set defaults for future projects. **Skip This Dialog Next Time** opens one empty, unsaved project with the previous settings. It never repeats an import. Kept-video selections always show setup. Manage this shortcut and reset defaults under **Settings → Studio**.
 
-**From Template…** reads a multitrack project to start a separate layout without the source clips. With a recent project displayed, use its options menu for **New from Template…** or **Recover Edit…**.
+**Templates → Browse Project Presets…** opens the same library as **New Project → From Preset**. **Templates → Use Layout from Project…** reads a multitrack project to start a separate layout without the source clips. With a recent project displayed, use its options menu for **Use Layout from Project…** or **Recover Edit…**.
 
 For a single cut, choose **Quick Edit** on Home. To continue with multiple tracks use **Project → Continue in Studio…**. To assemble a selection instead, rate videos in Review, then use **Create Project from Kept Videos…**. Choose visible kept videos or all eligible kept videos. Check the count. If Studio cannot read a file, check its path and reason. Reconnect originals and check again, or explicitly continue with the compatible subset in the original order. Excluded clips and ranges retain their Review decisions. If a source has changed, verify it in Review before trying again. Closing the edit returns to its starting workspace. Save changes first to keep them.
 
-## Compare a cutaway in 6.0
+## Compare a cutaway
 
 1. Choose **Add to Edit…** in Player. Name a scene, set its range and save it. Repeat in other folders. In **Edit → Scene Collection…**, use **Move Earlier** or **Move Later** to tell the story in a new order. The duration is an estimate until import. **Open in Edit** creates a multitrack project.
 2. In **Precision Edit**, select a single picture clip and place the playhead inside it. **Match Frame** opens its verified original in Source. **Return to Sequence** or Escape returns to the saved frame. At a cut, the first frame after the cut belongs to the incoming clip.
@@ -129,6 +130,8 @@ Use **Project → Titles and Subtitles…** to add titles or import timed SRT or
 
 ## Sound and narration
 
+Open **03 Enhance → Audio** to check levels and routing. Separate two microphones with [Dual Mono](Manual/index.html#channels), center the speakers and check each input alone. Clear Solo before listening to the whole sequence. Use [automation](Manual/index.html#enhance) to ride levels and [groups and sends](Manual/index.html#routing) for shared processing. Compare the dry and processed mix, check sample peaks and apply the intended changes before export. Test external Audio Units on the destination Mac.
+
 **Project → Audio Mixer** controls track levels. Check which tracks are audible. Use the Inspector for clip settings. Listen across fades and sound edits before export.
 
 - **Sync or Replace Audio…** accepts an external recording. Pick a reference clip and use **Suggest Sync** or enter an offset. Positive values delay the recording. The suggestion compares up to 18 seconds within a ±5 second search. Silence or repetition can make the result ambiguous. Choose **Review**, compare **Original** and **Preview Mix**, and inspect gaps and trims before **Apply**.
@@ -161,7 +164,7 @@ Enable curves to add a key by clicking or adjust its position and value by dragg
 
 In **Project → Preview Proxies…**, enable automatic generation to prepare missing proxies as media is checked. Save after verification. Use **Relink Offline Media by Folder…** to search the chosen folder and its subfolders. Matching requires the filename and content hash. Ambiguous matches stay offline.
 
-**Export Multitrack Cuts as OTIO…** writes picture and sound cuts, gaps and absolute paths to originals. Review paths before sharing. Reconnect media in the receiving editor. This is a cut list. It omits media, titles, transitions, effects and mix automation. Simplify retimes, freezes, audio offsets and alternate tracks before export. Keep the VideoNest project for further work and render a reference movie to check the result.
+**OTIO and FCPXML** carry ordinary video and audio cuts, gaps and absolute file references. Review the report before sharing. **Render & Export…** creates separate files for affected clips with no extra handles. Ordinary links can expose unmasked originals. Keep the new folder in place. Compare against a checked reference movie after import. AAF audio in beta supports printed tracks or dry clips at 48 kHz. Check extra audio in the handles before sharing. See [timeline exchange](Manual/index.html#exchange).
 
 
 1. In **Project → Preview Proxies…**, select video and choose **Generate Proxy**. Work continues when you dismiss the panel. Enable proxy preview and check the source indicator. Save the project after the verified link appears. Generated copies use H.264 and at most 960 pixels on the long side. Audio still comes from the source. Transparent video needs the original.
@@ -180,9 +183,11 @@ These shortcuts apply to the multitrack timeline. Finish text entry and dismiss 
 | Space or J / K / L | Toggle playback or play backward silently / pause / play forward |
 | ← / → | Step one sequence frame or adjust the active Focus Trim boundary |
 | Tab or ⇧Tab | Switch the active Focus Trim boundary |
+| ⌥← / ⌥→ | Jump to the previous or next cut in Precision Edit |
+| F | Match Frame for one selected picture clip under the playhead |
 | I / O | Start a new selection / end just after the current frame |
 | M | Add a sequence range and advance In |
-| S / Delete | Split / delete the selected material |
+| S / Delete | Split / lift the selection and leave a gap |
 | ⌘C / ⌘V / ⌘D | Copy clips in the editor / paste at the playhead / duplicate after the selection |
 | ⌘Z / ⇧⌘Z | Undo / redo |
 | ⌘S / ⇧⌘S | Save / Save As |

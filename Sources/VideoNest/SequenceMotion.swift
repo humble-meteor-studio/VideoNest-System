@@ -132,6 +132,10 @@ struct SequenceMotion: View {
         case .splitOpen: "Split Open"
         case .pushUp: "Push Up"
         case .zoomDissolve: "Zoom Dissolve"
+        case .pushDown: "Push Down"
+        case .irisClose: "Iris Close"
+        case .whipPan: "Whip Pan"
+        case .spinFade: "Spin Fade"
         default: kind.rawValue.capitalized
         }
     }

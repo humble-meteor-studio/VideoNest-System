@@ -7,7 +7,7 @@ struct SequenceMixer: View {
     @ObservedObject var player: NLEPlayback
     var hidden = false
     let close, sync, record: () -> Void
-    enum Panel: String, CaseIterable { case tracks = "Tracks", effects = "Clip FX", master = "Master" }
+    enum Panel: String, CaseIterable { case effects = "Enhance", tracks = "Mix", master = "Master" }
     @State private var panel = Panel.tracks
     @State private var listening = ""
     @State private var ducking = false
@@ -35,8 +35,11 @@ struct SequenceMixer: View {
             Picker("Mixer section", selection: $panel) {
                 ForEach(Panel.allCases, id: \.self) { Text($0.rawValue) }
             }.pickerStyle(.segmented).amberControl().labelsHidden()
+            let output = model.sequence.settings
+            Text(output.audioName + " Master → " + (output.channels > 2 ? "Stereo downmix" : output.audioName) + " monitor · " + output.audioName + " export")
+                .font(.caption).foregroundStyle(.secondary)
             if panel != .tracks {
-                SequenceMeters(player: preview ?? player, channels: model.sequence.settings.channels)
+                SequenceMeters(names: output.outputNames, player: preview ?? player, channels: model.sequence.settings.channels)
             }
             if model.audioDrafts.count > 0 { previews }
             switch panel {
@@ -120,49 +123,52 @@ struct SequenceMixer: View {
             let perTrack = (area.size.width - masterWidth) / CGFloat(max(1, tracks.count)) - 8
             let stripWidth = max(124, min(196, floor(perTrack)))
             ScrollView(.vertical) {
-                HStack(alignment: .top, spacing: 8) {
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 8) {
-                            if tracks.isEmpty { Text("Add an audio track to mix.").foregroundStyle(.secondary) }
-                            ForEach(tracks) { track in
-                                let locked = model.sequence.lockedMember(of: track) != nil
-                                MixerStrip(track: track, monitor: player, channels: channels,
-                                           height: height, width: stripWidth, locked: locked) { action in
-                                    if let action {
-                                        model.update { doc, i in try doc.sequences[i].changeTrack(track.id, action) }
-                                    }
-                                    player.useMix(model.sequence)
-                                }.disabled(locked || model.busy != nil)
-                            }
-                        }.padding(.bottom, 12)
+                VStack(alignment: .leading, spacing: 8) {
+                    AudioGroupsPane(model:model).disabled(model.busy != nil)
+                    HStack(alignment: .top, spacing: 8) {
+                        ScrollView(.horizontal) {
+                            LazyHStack(alignment: .top, spacing: 8) {
+                                if tracks.isEmpty { Text("Add an audio track to mix.").foregroundStyle(.secondary) }
+                                ForEach(tracks) { track in
+                                    let locked = model.sequence.lockedMember(of: track) != nil
+                                    MixerStrip(track: track, monitor: player, channels: channels,
+                                               height: height, width: stripWidth, locked: locked) { action in
+                                        if let action {
+                                            model.update { doc, i in try doc.sequences[i].changeTrack(track.id, action) }
+                                        }
+                                        player.useMix(model.sequence)
+                                    }.disabled(locked || model.busy != nil)
+                                }
+                            }.padding(.bottom, 12)
+                        }
+                        VStack(spacing: 7) {
+                            Label("Master", systemImage: "speaker.wave.2").font(EditSurfaceStyle.command)
+                                .foregroundStyle(EditSurfaceStyle.text)
+                            Text(model.sequence.settings.audioName).frame(height: 17)
+                            Text("Output").foregroundStyle(.secondary).frame(height: 16)
+                            ChannelBars(peaks: player.playing ? player.channelPeaks : [],
+                                        channels: channels, label: "Master output")
+                                .frame(height: height)
+                            let trim = model.sequence.mastering
+                            Text(trim?.bypass == true ? "Bypass" : String(format: "%+.1f dB", trim?.trimDB ?? 0))
+                                .font(EditSurfaceStyle.clock)
+                            Button("Master FX") { panel = .master }.controlSize(.mini)
+                        }
+                        .font(.caption).padding(10).frame(width: masterWidth)
+                        .background(EditSurfaceStyle.icon.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(EditSurfaceStyle.icon.opacity(0.4)))
                     }
-                    VStack(spacing: 7) {
-                        Label("Master", systemImage: "speaker.wave.2").font(EditSurfaceStyle.command)
-                            .foregroundStyle(EditSurfaceStyle.text)
-                        Text(channels == 1 ? "Mono" : "Stereo").frame(height: 17)
-                        Text("Output").foregroundStyle(.secondary).frame(height: 16)
-                        ChannelBars(peaks: player.playing ? player.channelPeaks : [],
-                                    channels: channels, label: "Master output")
-                            .frame(height: height)
-                        let trim = model.sequence.mastering
-                        Text(trim?.bypass == true ? "Bypass" : String(format: "%+.1f dB", trim?.trimDB ?? 0))
-                            .font(EditSurfaceStyle.clock)
-                        Button("Master FX") { panel = .master }.controlSize(.mini)
-                    }
-                    .font(.caption).padding(10).frame(width: masterWidth)
-                    .background(EditSurfaceStyle.icon.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(EditSurfaceStyle.icon.opacity(0.4)))
-                }
-                HStack {
-                    if player.overloaded {
-                        Label("Clipping risk · Lower the mix", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                    } else {
-                        Text("Track peaks · Post-fader, pre-master").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(channels == 1 ? "Mono" : "Stereo").foregroundStyle(.secondary)
-                }.font(.caption)
+                    HStack {
+                        if player.overloaded {
+                            Label("Clipping risk · Lower the mix", systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(.orange)
+                        } else {
+                            Text("Track peaks · Post-fader, pre-master").foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(model.sequence.settings.audioName).foregroundStyle(.secondary)
+                    }.font(.caption)
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -196,6 +202,9 @@ struct SequenceMixer: View {
             Picker("Role", selection: changes.role) {
                 ForEach(NLEAudioSettings.Role.allCases, id: \.self) { Text($0.rawValue.capitalized) }
             }
+            SoundMappingView(model:model,clip:clip,settings:changes)
+            StudioRideView(clip:clip,player:player,settings:changes)
+            SoundRackView(settings:changes,rate:model.sequence.settings.sampleRate,model:model,clip:clip)
             number("Low dB", changes.lowDB, -12...12)
             number("High dB", changes.highDB, -12...12)
             number("Pan", changes.pan, -1...1).disabled(model.sequence.settings.channels == 1)
@@ -209,7 +218,7 @@ struct SequenceMixer: View {
             }
             Toggle("Auto level", isOn: changes.autoLevel).amberControl()
             if changes.wrappedValue.autoLevel { number("Target dB", changes.targetDB, -36 ... -6) }
-            Toggle("Noise reduction", isOn: changes.noiseReduction).amberControl()
+            Toggle("Noise Gate", isOn: changes.noiseReduction).amberControl()
             if changes.wrappedValue.noiseReduction { number("Gate dB", changes.noiseFloorDB, -80 ... -20) }
         }.disabled(model.busy != nil)
     }
@@ -261,6 +270,7 @@ private struct MixStatus: View {
 }
 
 private struct SequenceMeters: View {
+    let names: [String]
     @ObservedObject var player: NLEPlayback
     let channels: Int
     var body: some View {
@@ -269,12 +279,13 @@ private struct SequenceMeters: View {
                 let peak = player.playing && player.channelPeaks.indices.contains(ch) ? player.channelPeaks[ch] : 0
                 let db = 20 * log10(max(peak, 0.0001))
                 HStack {
-                    Text(channels == 1 ? "M" : (ch == 0 ? "L" : "R"))
+                    Text(names[ch])
                     ProgressView(value: max(0, min(1, (db + 60) / 60)))
                         .tint(db > 0 ? .red : db > -6 ? .yellow : .green)
                     Text(peak == 0 ? "−∞ dB" : String(format: "%.1f dB", db)).monospacedDigit()
                 }
             }
+            if player.playing { Text(String(format:"Master reduction %.1f dB",player.gainReduction)) }
             if player.overloaded { Text("Clipping risk • Lower the mix").foregroundStyle(.orange) }
         }.font(.caption)
     }
@@ -297,7 +308,7 @@ private struct ChannelBars: View {
             }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 .padding(.bottom, 14).accessibilityHidden(true)
             ForEach(0..<channels, id: \.self) { ch in
-                let channel = channels == 1 ? "M" : (ch == 0 ? "L" : "R")
+                let channel = channels > 2 ? String(ch+1) : channels == 1 ? "M" : (ch == 0 ? "L" : "R")
                 let peak = peaks.indices.contains(ch) ? peaks[ch] : 0
                 let db = 20 * log10(max(peak, 0.0001))
                 let value = peak == 0 ? "Silent" : String(format: "%.1f dBFS", db)
@@ -493,7 +504,8 @@ private struct MasterStrip: View {
             Toggle("Sample peak limiter", isOn: $draft.limiter).amberControl().font(.headline)
             if draft.limiter {
                 slider("Ceiling", $draft.ceilingDB, -12...0)
-                Text("Controls PCM sample peaks. Check the encoded file for intersample peaks.")
+                Toggle("True Peak guard",isOn:Binding(get:{draft.truePeakGuard == true},set:{draft.truePeakGuard = $0 ? true : nil}))
+                Text("Guard reserves extra intersample headroom. Check the encoded file separately.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -511,9 +523,17 @@ private struct MasterStrip: View {
                     Button("Analyze Mix") { analyze() }.disabled(!available)
                 }
             }
+            if work == nil {
+                Button("Check exported audio…") { checkExport() }
+            }
             if let notice { Text(notice).font(.callout).foregroundStyle(.orange) }
             if let report {
                 Text("Integrated   " + display(report.integratedLUFS, " LUFS"))
+                Text("Momentary max   " + display(report.momentaryMax," LUFS"))
+                Text("Short-term max   " + display(report.shortMax," LUFS"))
+                Text("Range   " + display(report.rangeLU," LU"))
+                Text("True peak (est.)   " + display(report.truePeakDB," dBTP"))
+                    .foregroundStyle((report.truePeakDB ?? -99) > draft.ceilingDB ? Color.orange : Color.secondary)
                 Text("Sample peak   " + display(report.samplePeakDB, " dBFS"))
                     .foregroundStyle((report.samplePeakDB ?? -99) > 0 ? Color.orange : Color.secondary)
                 if let gain = report.normalizedTrim(target: target, bus: draft) {
@@ -568,6 +588,26 @@ private struct MasterStrip: View {
         monitor.load(project, sequenceID: model.sequence.id, at: position >= model.sequence.duration ? 0 : position)
         monitor.play()
         preview = monitor
+    }
+
+    private func checkExport() {
+        let open = NSOpenPanel()
+        open.canChooseDirectories = false
+        guard open.runModal() == .OK, let url = open.url else { return }
+        invalidate()
+        let maxDB = draft.ceilingDB
+        work = Task {
+            do {
+                let peak = try await AudioPeakMeter.readFile(url)
+                try Task.checkCancellation()
+                let label = (peak ?? -160) > maxDB ? "Above ceiling" : "Measured"
+                notice = url.lastPathComponent + " · " + label + " · " + display(peak," dBTP (est.)")
+            } catch {
+                if Task.isCancelled { return }
+                notice = error.localizedDescription
+            }
+            work = nil
+        }
     }
 
     private func analyze() {

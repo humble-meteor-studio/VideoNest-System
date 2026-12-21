@@ -11,7 +11,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
 mkdir home tmp
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/" NSUnbufferedIO=YES
-files=("$src"/NLE{Model,Import,Operations,Recording,Portable,Document,RevisionFile,WaveformCache}.swift
+files=("$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,Operations,Recording,Portable,Document,RevisionFile,WaveformCache}.swift
        "$src/Camera/ExportDestination.swift" "$tests/NLERecordingChecks.swift")
 shasum -a 256 "${files[@]}" "$tests/NLERecording.sh"
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 \

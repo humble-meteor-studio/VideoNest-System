@@ -11,6 +11,6 @@ cd "$scratch"
 mkdir home tmp
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/"
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
-    "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer}.swift "$src"/Camera/ExportDestination.swift \
+    "$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer}.swift "$src"/Camera/ExportDestination.swift \
     "$src"/SequenceDeliveryPlan.swift "$tests"/SequenceDeliveryPlanChecks.swift -o check
 ./check

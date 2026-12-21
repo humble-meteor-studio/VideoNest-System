@@ -12,6 +12,7 @@ struct SequenceTitlesView: View {
     @State private var issue: String?
     @State private var job: Task<Void, Never>?
     @State private var overlay = true
+    @State private var guides = true
     @State private var cueAudio = false
     @StateObject private var preview = NLEPlayback()
     @State private var times = [UUID: [String]]()
@@ -60,7 +61,7 @@ struct SequenceTitlesView: View {
                     if let mark = current {
                         let binding = cue(mark)
                         SequenceTitlePreview(project: model.project, sequenceIndex: model.sequenceIndex,
-                                             marks: marks, cue: mark, overlay: overlay,
+                                             marks: marks, cue: mark, overlay: overlay, guides: guides,
                                              offline: !model.used.isDisjoint(with: model.offline),
                                              player: preview, text: binding.text, style: titleBinding(mark))
                             .frame(minHeight: 166, idealHeight: 228, maxHeight: 300)
@@ -75,19 +76,22 @@ struct SequenceTitlesView: View {
                         HStack {
                             timeField("In", mark, 0)
                             timeField("Out", mark, 1)
-                        }
+                        }.disabled(mark.title?.graphic != nil)
                         if diagnostics.invalidTime.contains(mark.id) {
                             Text("Use HH:MM:SS.mmm. Out must follow In.").foregroundStyle(.orange)
                         }
                         TextEditor(text: binding.text).font(.body).frame(minHeight: 66, idealHeight: 96)
                             .accessibilityLabel("Multiline text")
+                            .disabled(mark.title?.graphic != nil)
                             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary) }
                         if mark.start >= 0, mark.start < min(sequence.duration, mark.end) {
                             SequenceTitleLanes(style: titleBinding(mark), player: preview, start: mark.start,
                                 end: min(sequence.duration, mark.end), step: model.tick)
-                                .id(mark.id)
+                                .id(mark.id).disabled(mark.title?.graphic != nil)
                         }
-                        if mark.subtitle == true {
+                        if mark.title?.graphic != nil {
+                            Text("Linked graphic · Edit its master or detach it in Sequence Tools.").font(.caption)
+                        } else if mark.subtitle == true {
                             Toggle("Burn into Movie", isOn: binding.isTitle).amberControl()
                         } else { Text("Titles always render in the picture.").foregroundStyle(.secondary) }
                     } else {
@@ -97,7 +101,10 @@ struct SequenceTitlesView: View {
                 }.frame(minWidth: 354, idealWidth: 420)
                 Divider()
                 ScrollView {
-                    if let current { styleFields(current) }
+                    Toggle("Title-safe guides", isOn: $guides).amberControl()
+                    if let current {
+                        styleFields(current).disabled(current.title?.graphic != nil)
+                    }
                 }.frame(width: 208)
             }
             Divider()
@@ -166,7 +173,7 @@ struct SequenceTitlesView: View {
                     times[marks[i].id] = nil
                     marks.remove(at: i)
                     selected = marks.isEmpty ? nil : marks[min(i, marks.count-1)].id
-                }.disabled(current == nil)
+                }.disabled(current == nil || current?.title?.graphic != nil)
                 Menu("All Subtitles") {
                     Button("Burn into Movie") { burn(true) }
                     Button("Sidecar Only") { burn(false) }
@@ -210,7 +217,14 @@ struct SequenceTitlesView: View {
     private func styleFields(_ mark: NLEMark) -> some View {
         let style = titleBinding(mark)
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Style").font(.headline)
+            Text("Cinema · Style").font(.headline)
+            if NSFont(name: style.wrappedValue.font, size: 12) == nil {
+                Label("Font missing. The system will substitute a typeface.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange).font(.caption)
+            }
+            if let warning = GraphicLayout77.warning(mark.text, style: style.wrappedValue, settings: sequence.settings) {
+                Text(warning).font(.caption).foregroundStyle(.orange)
+            }
             Menu("Apply Template Style") {
                 ForEach(Template.allCases, id: \.self) { template in
                     Button(template.rawValue) {
@@ -226,6 +240,8 @@ struct SequenceTitlesView: View {
                 ForEach(fonts.sorted(), id: \.self) { Text($0).tag($0) }
             }
             TextField("Size", value: style.size, format: .number)
+            Toggle("Wrap and fit", isOn: Binding(get: { style.wrappedValue.wrap == true },
+                                                 set: { style.wrappedValue.wrap = $0 ? true : nil })).amberControl()
             Picker("Align", selection: style.align) {
                 ForEach(["left", "center", "right"], id: \.self) { Text($0.capitalized).tag($0) }
             }
@@ -243,6 +259,7 @@ struct SequenceTitlesView: View {
             Picker("Motion", selection: Binding(get: { style.wrappedValue.animation }, set: { style.wrappedValue.animation = $0 })) {
                 ForEach(["none", "rise", "fade", "roll"], id: \.self) { Text($0.capitalized).tag($0) }
             }
+            GraphicTransitions77(style: style)
             Button("Reset Style") { style.wrappedValue = defaultStyle(mark.subtitle == true) }
             if !style.wrappedValue.valid {
                 Text("Check font size (6–512), outline (0–12), position and #RRGGBB colors.").foregroundStyle(.orange)
@@ -323,6 +340,7 @@ private struct SequenceTitlePreview: View {
     let marks: [NLEMark]
     let cue: NLEMark
     let overlay: Bool
+    let guides: Bool
     let offline: Bool
     @ObservedObject var player: NLEPlayback
     @Binding var text: String
@@ -348,7 +366,13 @@ private struct SequenceTitlePreview: View {
                 Color.black
                 if let frame = player.frame { Image(decorative: frame, scale: 1).resizable().scaledToFit() }
                 if let span, !offline, overlay || cue.isTitle {
-                    canvas(span)
+                    if guides {
+                        let settings = project.sequences[sequenceIndex].settings
+                        Rectangle().strokeBorder(.white.opacity(0.75), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                            .aspectRatio(Double(settings.width) / Double(settings.height), contentMode: .fit)
+                            .scaleEffect(0.8).allowsHitTesting(false)
+                    }
+                    if cue.title?.graphic == nil { canvas(span) }
                 }
                 if let text = issue ?? player.error { Text(text).font(.caption).foregroundStyle(.orange) }
             }
@@ -357,7 +381,7 @@ private struct SequenceTitlePreview: View {
                     Button(editing ? "Finish Text" : "Edit in Picture") {
                         player.pause()
                         editing.toggle()
-                    }.disabled(!overlay && !cue.isTitle)
+                    }.disabled((!overlay && !cue.isTitle) || cue.title?.graphic != nil)
                     Button(player.playing ? "Pause" : "Play Cue") {
                         if player.playing { player.pause() } else { player.play(ranges: [span]) }
                     }
@@ -367,6 +391,10 @@ private struct SequenceTitlePreview: View {
                         .amberControl().disabled(span.count < 2).accessibilityLabel("Cue preview position")
                 }.disabled(offline || issue != nil)
             }
+        }
+        .previewScrub {
+            guard let span, !editing, !offline, issue == nil else { return nil }
+            return player.beginScrub(in:span)
         }
         .task(id: Key(marks: marks, id: cue.id, overlay: overlay, offline: offline)) {
             player.pause()
@@ -519,7 +547,7 @@ private struct SequenceTitleLanes: View {
                     Rectangle().fill(EditSurfaceStyle.playhead).frame(width: 1.5)
                         .offset(x: 7 + width * Double(local) / span)
                     ForEach(keys, id: \.tick) { key in
-                        Image(systemName: key.smooth ? "circle.fill" : "diamond.fill")
+                        Image(systemName: key.interpolation == .linear ? "diamond.fill" : "circle.fill")
                             .foregroundStyle(key.tick == local ? EditSurfaceStyle.accent : .primary)
                             .frame(width: 14, height: 18).contentShape(Rectangle())
                             .onTapGesture { seek(key.tick) }
@@ -547,8 +575,19 @@ private struct SequenceTitleLanes: View {
                 Button("Next Key") {
                     if let tick = keys.map(\.tick).filter({ $0 > local }).min() { seek(tick) }
                 }
-                Button(here?.smooth == true ? "Use Linear" : "Ease In and Out") {
-                    if var key = here { key.smooth.toggle(); style.set(key) }
+                Menu("Curve to Next Key") {
+                    ForEach(NLETitle.Curve.allCases, id: \.self) { curve in
+                        Button {
+                            if var key = here {
+                                key.smooth = curve == .ease
+                                key.curve = [.linear, .ease].contains(curve) ? nil : curve
+                                style.set(key)
+                            }
+                        } label: {
+                            if here?.interpolation == curve { Label(curve.rawValue, systemImage: "checkmark") }
+                            else { Text(curve.rawValue) }
+                        }
+                    }
                 }.disabled(here == nil)
                 Button("Copy Key") { copied = here }.disabled(here == nil)
                 Button("Paste Key") {
@@ -654,6 +693,30 @@ private struct SequenceCaptionSheet: View {
                 issue = "Cannot read the mix. Check the original audio files and sequence settings."
             } catch {
                 if !Task.isCancelled { issue = error.localizedDescription }
+            }
+        }
+    }
+}
+
+private struct GraphicTransitions77: View {
+    @Binding var style: NLETitle
+
+    private func picker(_ name: String, _ path: WritableKeyPath<NLETitle, NLETitle.Transition?>) -> some View {
+        Picker(name, selection: Binding<NLETitle.Transition>(get: { style[keyPath: path] ?? .none },
+            set: { style[keyPath: path] = $0 == .none ? nil : $0 })) {
+                ForEach(NLETitle.Transition.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            picker("Entrance", \.entrance)
+            picker("Exit", \.exit)
+            if style.entrance != nil || style.exit != nil {
+                let fraction = Binding(get: { style.transitionFraction ?? 0.2 }, set: { style.transitionFraction = $0 })
+                Text("Each transition · \(fraction.wrappedValue.formatted(.percent.precision(.fractionLength(0)))) of cue")
+                    .font(.caption)
+                Slider(value: fraction, in: 0.01...0.5).amberControl()
             }
         }
     }

@@ -1,6 +1,36 @@
-# VideoNest 8.1 testing
+# VideoNest 10.2.0 testing
 
-**Production · 8.1.1 build 61 · Apple silicon · macOS 27 or later**
+**Production profile · release candidate build 84 · Apple silicon · macOS 27 or later**
+
+## Test strategy for all future development
+
+Choose checks by the actual impact of the change. The times below are guidelines. Stop once the affected behavior and risks are covered. The procedures below are a reference for selecting checks during development. Reserve broad regression testing for the release candidate.
+
+| Change | Scope | Target |
+| --- | --- | --- |
+| Text, colors or minor design | Build and visually inspect the affected view. | 1–3 min |
+| Buttons, dialogs or settings | Exercise the changed actions and relevant states. | 3–5 min |
+| New features | Check the main workflow, failure cases and nearby regressions. | 5–15 min |
+| Playback engine, export or file operations | Focus on source integrity, crash prevention and performance in affected paths. | 15–30 min |
+| Before publication | Run consolidated regression and release checks on the candidate. | 30–60 min |
+
+Reuse valid results when the relevant code, dependencies and conditions are unchanged. Identify reused evidence separately. Run independent checks in parallel where safe and isolate performance measurements. Use disposable files and profiles for destructive operations. Expand coverage for a concrete risk or failure, explain why, and retest affected paths after fixes. Report unresolved risks. Avoid repeating the whole suite between stages.
+
+### Retest the original workflow before installation
+
+After a fix, repeat the original user task or test on the corrected development build with the same relevant conditions and all reported failure variants. Use isolated profiles and disposable copies. Record the build, prior failure, expected behavior and actual outcome. A build check or a narrower new test alone is insufficient. If the retest fails, fix and repeat the affected checks locally. If blocked, record the gap and hold installation. Keep the existing installation until the original workflow passes and Daniel requests installation.
+
+## Build 84 release checks
+
+The following procedures describe what to verify. Retain the logs from the exact candidate and identify any historical evidence separately. A local signature audit does not establish notarization.
+
+1. Build on Apple silicon with macOS 27 and its SDK or newer. From a clean source copy, run `python3 -B Manual/build.py --check`, `./build.sh` and `zsh Tests/Audit.sh outputs/VideoNest.app`. Repeat the audit on the ZIP and mounted disk image. Check the production identifier, 10.2.0 (84), roles, dependencies, licenses, embedded guide and local signature.
+2. Use disposable profiles and media throughout. Compare against 8.1.1 build 61. Open existing ratings, projects and queued jobs under 84. Preserve source hashes. Add a new project requiring VNEDIT 10 and a completed receipt. Check that the old reader refuses incompatible documents and journals. Test full rollback using the earlier profile and settings backup. Verify output destinations before resuming.
+3. Check all five Home tasks, a small window, keyboard focus, Watch switching and pause after a route change. Exercise Quick Edit trim and replay. Review actual files only on test copies, including duplicate groups changed during comparison, ambiguous subtitles and undo.
+4. Exercise each Studio stage, advanced audio routing, mask review, multicam sync, HDR settings, a sample export, cancellation and verification. Include client comments, both exchange formats and the beta AAF reference. Compare independently decoded outputs and confirm original hashes. Report external editor imports and physical display or sound checks separately.
+5. With Chrome and Node’s playwright-core available, run `node Manual/test-guide.cjs outputs/VideoNest.app`. Check the 20 Help entry pages, 13 Settings links, search, images, annotations and compact layout. Also open Help from the native app in an isolated account. Do not change the default player on a working profile.
+
+Historical procedures below document prior builds. Select those relevant to the risk and recheck paths, profiles and version assertions before reuse.
 
 ## Build 61 checks
 
@@ -66,6 +96,13 @@ SetupLayout checks all three tabs, preview sizing, validation, long labels and R
 
 ## Graphite Home checks
 
+For build 81 run the affected checks only, following AGENTS.md. Use a new directory per run. These tools run locally without installing an app.
+
+- `zsh Tests/HomeViews81.sh outputs/views81 /path/to/VideoNest.app/Contents/Resources` compiles the actual Home SwiftUI sources in a temporary test bundle with the packaged artwork. It checks click routes, private history and finite animation states in nonactivating panels.
+- `zsh Tests/Core80.sh outputs/core81` makes a separate test module from this source tree. Use it with `zsh Tests/StudioHover81.sh outputs/core81/core outputs/hover81` and `zsh Tests/Home80.sh /path/to/ffmpeg outputs/core81/core outputs/flow81` for pointer events, project history and the playback workflow. The fixture encoder needs libx264.
+- `VN_ENTRY_CORE="$PWD/outputs/core81/core" zsh Tests/GraphiteLayout.sh outputs/breakpoints81` checks four sizes using synthetic placeholders. Use HomeViews81 for visual comparison of bundled images.
+
+
 Use a fresh output directory for each report and synthetic media only. Run these on the target Mac.
 
 - `zsh Tests/GraphiteLayout.sh NEW_DIR` checks the five sections, buttons, privacy and resizing with a transparent panel.
@@ -123,7 +160,7 @@ Use disposable material and an isolated profile. Start with the [local build and
 ./Tests/NLEExportQueue.sh "$FFMPEG"
 ```
 
-For the isolated public upgrade check, use a separate, trusted source copy of [3.3.0 build 31](https://github.com/humble-meteor-studio/VideoNest-macOS/tree/videonest-system-v3.3.0). Run the following in the extracted 8.1.1 source directory.
+For the isolated public upgrade check, use a separate, trusted source copy of [3.3.0 build 31](https://github.com/humble-meteor-studio/VideoNest-macOS/tree/videonest-system-v3.3.0). Run the following in the extracted source directory.
 
 ```sh
 ./Tests/ProductionUpgrade.sh --profiles /path/to/VideoNest-System-3.3.0
@@ -137,7 +174,7 @@ For each session, record the app version and build, hardware, OS, profile, task,
 
 1. Open a movie, trim, export and return to the same queue without instructions. Measure active time separately from encoding. The target is under one minute without naming a project.
 2. With a disposable 10,000-item archive, review by keyboard without opening Edit. Compare fresh and resumed sessions, time to usable picture, memory, navigation, filters and responsiveness. Check archive, Trash, undo, duplicates and two-file 360° recordings on copies.
-3. Collect 20 scenes from several folders. Compare and repair disposable samples, create two sequences, combine overlays, transitions, text, mixed sound, voice, color and speed. Compare identical edits with one and two viewers. Check focus, history, position, keyboard, trackpad and spoken VoiceOver in a window and full screen.
+3. Collect 20 scenes from several folders. Compare and repair disposable samples, create two sequences, combine overlays, transitions, text, mixed sound, voice, color and speed. Compare identical edits with one and two viewers. Check focus, history, position, keyboard and trackpad in a window and full screen.
 4. Save, relaunch, move a test source, relink, regenerate a cleared proxy and recover an interrupted draft. Queue a movie, portrait excerpt, separate intervals and audio. Export sidecars. Interrupt and resume, decode independently, inspect every join, listen and verify original hashes. Return to the same archive selection and position.
 
 A separate distribution review covers reproducible building from exported source, bundle contents, signing, installation, privacy, licensing and current security findings. This page makes no claim that those gates or the manual checks have been completed.
@@ -183,3 +220,17 @@ scratch=$(mktemp -d)
 xcrun swiftc -swift-version 6 -parse-as-library Tests/Guide60.swift -o "$scratch/guide" &&
 "$scratch/guide" "$APP/Contents/Resources/UserGuide"
 ```
+
+## Watch switching and audio routes · build 80
+
+Use separate testable PlayerCore builds and a folder of at least four disposable video files with sound. Use the same folder and audio device for both builds. Run without other builds, timing tests or CPU-intensive tasks. The probe mutes its own player, uses an invisible window and isolates profile, home and temporary files. It does not change the Mac's output, volume or mute state.
+
+```sh
+zsh Tests/Core80.sh outputs/probe80
+zsh Tests/CompareWatch80.sh /path/to/reference/core outputs/probe80/core outputs/mp4 outputs/compare-mp4
+zsh Tests/CompareWatch80.sh /path/to/reference/core outputs/probe80/core outputs/media outputs/compare-mov
+```
+
+Choose new result directories each time. The comparison records the output type, device ID, sample rate, device latency and buffer size. It rejects a changed route or file order. It times the navigation call, player attachment and readiness, first and subsequent decoded pictures, and the temporary still attached to the view. Picture timestamps are measured in the test player. Physical scan-out and audible sync require separate observation. A prepared first picture is not evidence that motion has started.
+
+The script flags a median increase greater than both 15% and 10 ms, or a maximum above 1.5 times the reference maximum plus 40 ms. Treat these as diagnostic thresholds. Recheck the affected path and investigate the cause. The script also checks rapid navigation, paused start and interruption. Device-change messages are simulated in the candidate. Verify a real Bluetooth route separately when relevant. For picture handoff, including replacement during preparation, use `zsh Tests/WatchSurface80.sh /path/to/ffmpeg outputs/probe80/core outputs/cover-check` with a disposable new directory.

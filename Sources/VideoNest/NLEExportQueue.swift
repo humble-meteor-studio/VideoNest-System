@@ -27,7 +27,7 @@ actor NLEExportQueue {
         }
     }
 
-    private struct Receipt: Codable, Equatable, Sendable {
+    struct Receipt: Codable, Equatable, Sendable {
         let stamp: NLERevisionFile.Stamp
         let sha256: String
         static func stamp(_ url: URL) throws -> NLERevisionFile.Stamp {
@@ -68,6 +68,113 @@ actor NLEExportQueue {
         // Frozen projects can contain 8.0 effects and source intervals.
         var version = 2
         var batches: [Batch] = []
+        // A separate history shares the same atomic commit as completion.
+        var history: [Delivery]?
+    }
+
+    struct Delivery: Codable, Identifiable, Sendable {
+        let id: UUID
+        let date: Date
+        let projectID: UUID
+        let sequenceID: UUID
+        let name: String
+        let revision: String
+        let profile: String
+        let ranges: [Range<Int64>]
+        let url: URL
+        let receipt: Receipt
+        enum Kind: String, Codable, Sendable { case film, excerpt, audio, subtitles }
+        var kind: Kind?
+        var scopeLabel: String {
+            switch output {
+            case .film: "Full movie"
+            case .audio: "Audio"
+            case .subtitles: "Subtitles"
+            case .excerpt: kind == nil ? "Legacy movie · range unconfirmed" : "Movie excerpt"
+            }
+        }
+        var output: Kind {
+            // A legacy receipt lacks proof of full duration. Never promote it
+            // to a verified full movie based on the filename alone.
+            kind ?? (url.pathExtension.lowercased() == "srt" ? .subtitles :
+                url.pathExtension.lowercased() == "wav" || profile.hasPrefix("PCM audio") ? .audio : .excerpt)
+        }
+        var stillPresent: Bool { (try? Receipt.stamp(url)) == receipt.stamp }
+        func verify() async throws -> Bool { try await Receipt.read(url) == receipt }
+    }
+
+    nonisolated static func contentID(_ sequence: NLESequence) throws -> String {
+        var normalized = sequence
+        normalized.resumePosition = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        // Codable serializes enum-keyed dictionaries as alternating entries.
+        // Process-specific iteration order must not create phantom revisions.
+        let groups = normalized.audioGroups
+        normalized.audioGroups = nil
+        let sends = normalized.audioReturn?.sends
+        normalized.audioReturn?.sends = [:]
+        var bytes = try encoder.encode(normalized)
+        if let sends, !sends.isEmpty {
+            bytes.append(try encoder.encode(Dictionary(uniqueKeysWithValues: sends.map { ($0.key.rawValue, $0.value) })))
+        }
+        if let groups, !groups.isEmpty {
+            bytes.append(try encoder.encode(Dictionary(uniqueKeysWithValues: groups.map { ($0.key.rawValue, $0.value) })))
+        }
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // Compare the unframed edit, not a cropped or resampled delivery variant.
+    // Only stored fingerprints are read here. File contents are verified at export.
+    nonisolated static func editID(_ project: NLEProject, _ sequence: NLESequence) throws -> String {
+        let ids = Set(sequence.tracks.flatMap(\.clips).map(\.sourceID))
+        var digest = SHA256()
+        digest.update(data: Data(try contentID(sequence).utf8))
+        for source in project.sources.filter({ ids.contains($0.id) }).sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
+            digest.update(data: Data((source.id.uuidString + ":" + (source.fingerprint ?? source.url.path)).utf8))
+        }
+        return digest.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private var history: [Delivery] = []
+
+    func deliveries(for project: UUID? = nil) throws -> [Delivery] {
+        try load()
+        return history.filter { project == nil || $0.projectID == project }
+    }
+
+    func studioStatus(projectID: UUID, sequenceID: UUID, revision: String) -> StudioDeliveryStatus {
+        do { try load() } catch { return .unavailable }
+        var pending = false
+        for batch in batches where batch.sequence == sequenceID {
+            guard let project = batch.frozen, project.id == projectID,
+                  let sequence = project.sequences.first(where: { $0.id == sequenceID }),
+                  (batch.options.editRevision ?? (try? Self.editID(project, sequence))) == revision else { continue }
+            for item in batch.items where !item.done {
+                if item.error != nil || item.interrupted == true { return .failed }
+                pending = true
+            }
+        }
+        if pending { return .inQueue }
+        var earlier = false, excerpt: Delivery?, secondary: Delivery?
+        for item in history where item.projectID == projectID && item.sequenceID == sequenceID {
+            guard item.revision == revision else { earlier = true; continue }
+            switch item.output {
+            case .film: return item.stillPresent ? .verified : .unavailable
+            case .excerpt: if excerpt == nil { excerpt = item }
+            case .subtitles, .audio: if secondary == nil { secondary = item }
+            }
+        }
+        if let item = excerpt ?? secondary {
+            guard item.stillPresent else { return .unavailable }
+            return item.output == .excerpt ? .partial : .ancillary
+        }
+        return earlier ? .earlier : .none
+    }
+
+    func clearDeliveries() throws {
+        try load()
+        try save(batches, replacingHistory: [])
     }
 
     struct Row: Identifiable, Sendable {
@@ -107,8 +214,7 @@ actor NLEExportQueue {
     private var started = 0.0
 
     init(directory: URL, freeBytes: @escaping @Sendable (URL) -> Int64? = { url in
-        let values = try? url.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey])
-        return values?.volumeAvailableCapacity.map(Int64.init)
+        NLEExportOptions.availableSpace(at: url)
     }) {
         file = Self.journalURL(directory)
         free = freeBytes
@@ -168,10 +274,21 @@ actor NLEExportQueue {
     private nonisolated static func decoded(_ data: Data) throws -> Journal {
         guard data.count > 32, data.suffix(32).elementsEqual(SHA256.hash(data: data.dropLast(32))),
               let journal = try? JSONDecoder().decode(Journal.self, from: data.dropLast(32)),
-              [1, 2, 3].contains(journal.version) else { throw Failure.journal }
+              [1, 2, 3, 4, 5, 6, 7].contains(journal.version) else { throw Failure.journal }
+        guard (journal.history?.count ?? 0) <= 10000,
+              journal.history?.allSatisfy({ $0.url.isFileURL && $0.url.host()?.isEmpty != false && !$0.url.path.utf8.contains(0) }) != false
+        else { throw Failure.journal }
         var ids = Set<UUID>()
         for batch in journal.batches {
-            if let project = batch.frozen { try NLEDocument.validate(project) }
+            if let project = batch.frozen {
+                try NLEDocument.validate(project)
+                if journal.version < 7 && project.needsV102 { throw Failure.journal }
+                if journal.version < 6 && project.needsV101 { throw Failure.journal }
+                if journal.version < 5 && project.needsV10 { throw Failure.journal }
+                if journal.version < 4 && (project.needsStudioFormat || batch.options.wav != nil || batch.options.sidecar == true) {
+                    throw Failure.journal
+                }
+            }
             for item in batch.items {
                 guard ids.insert(item.id).inserted, ids.count <= 10_000, item.destination.isFileURL,
                       item.done ? item.receipt != nil : batch.frozen != nil,
@@ -193,6 +310,7 @@ actor NLEExportQueue {
         let (data, stamp) = try NLERevisionFile(file, index: true).read(limit: NLEDocument.payloadLimit)
         let journal = try Self.decoded(data)
         remember(data, stamp)
+        history = journal.history ?? []
         batches = journal.batches
         paused = next() != nil
         loaded = true
@@ -200,19 +318,26 @@ actor NLEExportQueue {
     }
 
     /// Keep the live queue unchanged if the journal cannot be committed.
-    private func save(_ updated: [Batch]) throws {
+    private func save(_ updated: [Batch], replacingHistory: [Delivery]? = nil) throws {
         try prepare()
         // Do not let an older writer silently omit a mask in a queued job.
-        let version = updated.contains { $0.frozen?.needsCreativeFormat == true } ? 3 : 2
-        var data = try JSONEncoder().encode(Journal(version: version, batches: updated))
+        let ledger = replacingHistory ?? history
+        let version = updated.contains { $0.frozen?.needsV102 == true } ? 7 : updated.contains { $0.frozen?.needsV101 == true } ? 6 : updated.contains { $0.frozen?.needsV10 == true } ? 5 : !ledger.isEmpty || updated.contains(where: {
+            $0.frozen?.needsStudioFormat == true || $0.options.wav != nil || $0.options.sidecar == true
+        }) ? 4 : (updated.contains { $0.frozen?.needsCreativeFormat == true } ? 3 : 2)
+        var data = try JSONEncoder().encode(Journal(version: version, batches: updated, history: ledger.isEmpty ? nil : ledger))
         guard data.count + 32 <= NLEDocument.payloadLimit,
               updated.reduce(0, { $0 + $1.items.count }) <= 10_000 else { throw Failure.capacity }
         data.append(contentsOf: SHA256.hash(data: data))
         let writer = try NLERevisionFile(file, writing: true, index: true)
         let stamp = try writer.publish(data, replacing: revision)
         remember(data, stamp)
+        history = ledger
         batches = updated
         reserve()
+        Task { @MainActor in
+            NotificationCenter.default.post(name: .studioDeliveryChanged, object: nil)
+        }
     }
 
     private func next() -> (Batch, Item)? {
@@ -226,9 +351,35 @@ actor NLEExportQueue {
         var copy = batches
         guard let b = copy.firstIndex(where: { $0.items.contains { $0.id == id } }),
               let i = copy[b].items.firstIndex(where: { $0.id == id }) else { throw Failure.journal }
+        let wasDone = copy[b].items[i].done
         try mutate(&copy[b].items[i])
+        let batch = copy[b], item = batch.items[i]
+        var ledger = history
+        if !wasDone && item.done {
+            guard let receipt = item.receipt, let project = batch.frozen,
+                  let sequence = project.sequences.first(where: { $0.id == batch.sequence }) else { throw Failure.journal }
+            let format = sequence.settings
+            let ranges = batch.options.ranges.isEmpty ? [item.range] : batch.options.ranges
+            let kind: Delivery.Kind = batch.options.sidecar == true ? .subtitles :
+                batch.options.mode == .audio ? .audio : ranges == [0..<sequence.duration] ? .film : .excerpt
+            let sound = "\(format.channels) ch · \(format.sampleRate) Hz"
+            var profile = batch.options.label
+            switch kind {
+            case .subtitles: break
+            case .audio:
+                if let wav = batch.options.wav { profile += " · \(wav.bits)-bit" }
+                profile += " · " + sound
+            case .film, .excerpt:
+                profile += " · \(format.width)×\(format.height) · \(format.frameRateLabel) · " + sound
+            }
+            let delivery = Delivery(id: id, date: Date(), projectID: project.id, sequenceID: sequence.id,
+                name: sequence.name, revision: try batch.options.editRevision ?? Self.editID(project, sequence), profile: profile,
+                ranges: ranges, url: item.destination, receipt: receipt, kind: kind)
+            ledger.insert(delivery, at: 0)
+            if ledger.count > 10_000 { ledger.removeLast() }
+        }
         if copy[b].items.allSatisfy(\.done) { copy[b].frozen = nil }
-        try save(copy)
+        try save(copy, replacingHistory: ledger)
     }
 
     private static func key(_ url: URL) -> String {
@@ -237,14 +388,42 @@ actor NLEExportQueue {
 
     @discardableResult
     func enqueue(_ job: NLEExportJob) throws -> UUID {
+        guard let id = try enqueueTogether([job]).first else { throw Failure.journal }
+        return id
+    }
+
+    /// Build and reserve the complete set before starting even the first file.
+    @discardableResult
+    func enqueueTogether(_ jobs: [NLEExportJob], checkingCapacity: Bool = false) throws -> [UUID] {
         try load()
+        guard !jobs.isEmpty else { throw Failure.journal }
+        var targets = Set(batches.flatMap { $0.items.filter { !$0.done }.map { Self.key($0.destination) } })
+        let additions = try jobs.map { try prepareBatch($0, targets: &targets) }
+        // Review the full delivery set on each volume before committing any
+        // jobs. A later per-file check still covers changes while waiting.
+        if checkingCapacity {
+            var remaining = [Int64: Int64]()
+            for batch in additions {
+                for item in batch.items {
+                    guard let device = item.folder.first,
+                          let available = remaining[device] ?? free(item.destination) else { continue }
+                    guard available >= item.estimate + 1_048_576 else { throw Failure.space }
+                    remaining[device] = available - item.estimate
+                }
+            }
+        }
+        try save(batches + additions)
+        startWorker()
+        return additions.map(\.id)
+    }
+
+    private func prepareBatch(_ job: NLEExportJob, targets: inout Set<String>) throws -> Batch {
         let plan = job.parts
         var options = job.options
         if plan.count > 1 { options.ranges = [] }
         guard !plan.isEmpty, let sequence = job.project.sequences.first(where: { $0.id == job.sequenceID })
         else { throw Failure.journal }
         try NLEDocument.validate(job.project)
-        var targets = Set(batches.flatMap { $0.items.filter { !$0.done }.map { Self.key($0.destination) } })
         let items: [Item] = try plan.map { part in
             guard targets.insert(Self.key(part.destination)).inserted else {
                 throw Failure.conflict(part.destination.lastPathComponent)
@@ -253,15 +432,13 @@ actor NLEExportQueue {
             let seconds = spans.reduce(0.0) { $0 + Double($1.upperBound - $1.lowerBound) / Double(NLETime.scale) }
             let sound = sequence.tracks.contains { $0.kind == .audio && !$0.clips.isEmpty }
             let bytes = options.estimatedBytes(seconds: seconds, format: sequence.settings, hasAudio: sound)
-            let reserved = bytes + bytes / 20
+            let reserved = NLEExportOptions.requiredSpace(estimate: bytes) - 1_048_576
             return Item(id: UUID(), destination: part.destination, folder: try Self.folder(part.destination),
                         range: part.range, estimate: reserved, fileBytes: bytes)
         }
         let batch = Batch(id: UUID(), sequence: job.sequenceID, name: sequence.name, options: options,
                           inputs: Set(job.sources.map(\.id)), frozen: job.project, items: items)
-        try save(batches + [batch])
-        startWorker()
-        return batch.id
+        return batch
     }
 
     func pause() throws { try load(); paused = true }
@@ -285,7 +462,7 @@ actor NLEExportQueue {
         let target = url.standardizedFileURL
         var info = stat()
         guard target.isFileURL, batches.contains(where: { batch in
-                  batch.options.mode.fileExtension == target.pathExtension.lowercased() &&
+                  batch.options.fileExtension == target.pathExtension.lowercased() &&
                   batch.items.contains { $0.id == id }
               }),
               lstat(target.path, &info) != 0, errno == ENOENT,
@@ -405,7 +582,7 @@ actor NLEExportQueue {
         result.rows = batches.flatMap { batch in
             batch.items.map { item in
                 Row(id: item.id, batch: batch.id, name: batch.name, destination: item.destination,
-                    mode: batch.options.mode.rawValue, done: item.done, error: item.error,
+                    mode: batch.options.wav != nil || batch.options.sidecar == true ? batch.options.label : batch.options.mode.rawValue, done: item.done, error: item.error,
                     interrupted: item.interrupted == true, prepared: item.receipt != nil, estimate: item.fileBytes ?? Int64(Double(item.estimate) / 1.05), bytes: item.receipt?.stamp.size)
             }
         }
@@ -421,5 +598,25 @@ actor NLEExportQueue {
             }
         }
         return result
+    }
+}
+
+extension Notification.Name {
+    static let studioDeliveryChanged = Notification.Name("VideoNest.studioDeliveryChanged")
+}
+
+extension StudioDeliveryStatus {
+
+    var homeLabel: String? {
+        switch self {
+        case .none: nil
+        case .inQueue: "Export queued"
+        case .failed: "Export stopped · review queue"
+        case .verified: "Movie exported"
+        case .earlier: "Edited since export"
+        case .partial: "Review movie range"
+        case .unavailable: "Check export file"
+        case .ancillary: "Audio or subtitles only"
+        }
     }
 }

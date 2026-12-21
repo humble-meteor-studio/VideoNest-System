@@ -63,7 +63,7 @@ import Combine
                     hasAudio = !audio.isEmpty
                     let playback = AVPlayerItem(asset: asset)
                     player.replaceCurrentItem(with: playback)
-                    if let pts = match ?? item.presentationTime(at: input) ?? item.presentationTimes.first {
+                    if let pts = match ?? item.presentationTime(at: input) ?? item.presentationTimes.first ?? (item.audioOnly == true && input > 0 ? input : nil) {
                         let time = CMTime(value: pts, timescale: CMTimeScale(NLETime.scale))
                         let sought = await playback.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
                         try check()

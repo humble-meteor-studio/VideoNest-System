@@ -27,7 +27,7 @@ enum SequenceEDL {
                   clip.sourceOut - clip.sourceIn == clip.duration, clip.opacity == 1, clip.x == 0, clip.y == 0,
                   clip.transform == nil, clip.frozenAt == nil, settings.background == nil,
                   clip.transition == nil, clip.keyframes?.isEmpty != false,
-                  clip.reverse != true, (clip.ramp ?? 0) == 0, clip.adjustments == nil, clip.pictureEffects == nil, clip.stabilization == nil, !clip.hasSelectiveEffects,
+                  clip.reverse != true, (clip.ramp ?? 0) == 0, clip.adjustments == nil, clip.pictureEffects == nil, clip.stabilization == nil, !clip.hasSelectiveEffects, !clip.advancedPicture,
                   clip.scale == 1, source.presentationTimes.first == 0 else {
                 throw SequenceImport.Issue("EDL supports untransformed, normal-speed video cuts only.")
             }
@@ -62,33 +62,5 @@ extension SequenceEditor {
             guard panel.runModal() == .OK, let url = panel.url else { return }
             try Data(text.utf8).write(to: url, options: .withoutOverwriting)
         } catch { report(error) }
-    }
-}
-
-extension SequenceEditor {
-    func saveOTIO() {
-        guard ready else { return }
-        player.pause()
-        let panel = NSSavePanel()
-        panel.title = "Export Multitrack Cuts · OpenTimelineIO"
-        panel.message = "Includes local file paths, clip names, audio and video cuts, gaps and track order. No media, effects, transitions, titles or mix levels. Review paths before sharing."
-        if sequence.tracks.contains(where: { $0.clips.contains { $0.masks != nil } }) {
-            panel.message = "Masks are omitted. These cuts link to unredacted originals and include local file paths. Export a rendered movie to share the masked result."
-        }
-        panel.nameFieldStringValue = "Timeline.otio"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard url.pathExtension.lowercased() == "otio" else { message = "Use an .otio file name."; return }
-        let snapshot = project, id = sequence.id
-        busy = "Exporting timeline…"
-        Task {
-            defer { busy = nil }
-            do {
-                try await Task.detached(priority: .utility) {
-                    let data = try SequenceOTIO.data(snapshot, sequenceID: id)
-                    try data.write(to: url, options: .withoutOverwriting)
-                }.value
-                notice = "Exported multitrack cuts to " + url.lastPathComponent
-            } catch { report(error) }
-        }
     }
 }

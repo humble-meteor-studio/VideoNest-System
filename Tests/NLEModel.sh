@@ -7,7 +7,7 @@ root=${0:A:h:h}
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-model.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 cd "$root"
-files=(Sources/VideoNest/NLE{Model,Operations}.swift Tests/NLEModelChecks.swift)
+files=(Sources/VideoNest/{Analysis77,Ramp77,StudioMotion77}.swift Sources/VideoNest/NLE{Model,Operations}.swift Tests/NLEModelChecks.swift)
 shasum -a 256 "${files[@]}" Tests/NLEModel.sh
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
     "${files[@]}" -o "$scratch/check"

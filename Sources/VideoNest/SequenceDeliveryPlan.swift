@@ -32,7 +32,7 @@ struct SequenceDeliveryPlan {
         if mode.professional { quality = "4:2:2 VBR" }
         else if !mode.rendered { quality = "Source packets" }
         else { quality = String(format: "%.3g Mbps", Double(options.bitrate) / 1e6) }
-        let color = mode.rendered ? "Rec.709 SDR" : "Source tags"
+        let color = mode.rendered ? (settings.isHLG ? "Rec.2100 HLG" : "Rec.709 SDR") : "Source tags"
         return "\(mode.title) · \(geometry) · \(rate) · \(color) · \(mode.outputDepth(settings))-bit · \(quality)"
     }
 
@@ -100,6 +100,10 @@ struct SequenceDeliveryPlan {
             previewIssue = "Choose a supported frame rate."
         } else if !validRate {
             previewIssue = "Enter a video bit rate between 0.1 and 200 Mbps."
+        } else if settings.isHLG && mode != .audio && mode != .hevc {
+            previewIssue = "Choose HEVC Main 10 to deliver HLG."
+        } else if mode == .mp4 && (settings.channels > 2 || settings.sampleRate > 48_000) {
+            previewIssue = "Choose MOV with PCM for surround or 96 kHz audio."
         } else if mode == .audio && !hasAudio {
             previewIssue = "Add an audio clip or choose video output."
         } else if (mode == .copy || mode == .remix) &&
@@ -107,7 +111,7 @@ struct SequenceDeliveryPlan {
                      !(mode == .copy ? smart.passthrough : smart.copyVideo)) {
             previewIssue = "Stream copy requires a single verified interval. Choose full rendering."
         } else if !offline.isEmpty || sources.contains(where: { $0.fingerprint?.isEmpty != false }) {
-            let inputs = NLEExportJob.SourceMap(sequence, sources: sources).sources(in: spans)
+            let inputs = NLEExportJob.SourceMap(sequence, sources: sources, audioOnly: mode == .audio).sources(in: spans)
             if let source = inputs.first(where: { offline.contains($0.id) || $0.fingerprint?.isEmpty != false }) {
                 blockedSource = source
                 previewIssue = "Unverified original “\(source.url.lastPathComponent)”. Wait for verification or relink in Media."
@@ -119,8 +123,10 @@ struct SequenceDeliveryPlan {
         guard issue == nil else { throw NLEExportJob.Failure.state }
         var revision = project
         revision.sequences[sequenceIndex].settings = settings
+        var frozenOptions = options
+        frozenOptions.editRevision = try NLEExportQueue.editID(project, project.sequences[sequenceIndex])
         return try NLEExportJob(project: revision, sequenceID: revision.sequences[sequenceIndex].id,
                                 to: destination, range: scope == .join || scope.separate ? nil : intervals.first?.1,
-                                separate: scope.separate, options: options, files: files)
+                                separate: scope.separate, options: frozenOptions, files: files)
     }
 }

@@ -1,4 +1,4 @@
-<p>Open <strong>Effects</strong> to change a clip, hide an area or apply a look across several cuts. Pause on a frame that shows the detail you want to check.</p>
+<p>Open <strong>03 Enhance → Effects</strong> to change a clip, hide an area or apply a look across several cuts. Pause on a frame that shows the detail you want to check.</p>
 
 <h2>Build an effect stack</h2>
 <ol>
@@ -18,7 +18,7 @@
 <ol>
   <li>Set In and Out on the timeline around the shots you want to change.</li>
   <li>Choose <strong>Adjustment Layer</strong>, check the displayed times and click an effect. It processes the combined picture before titles appear.</li>
-  <li>Review <strong>Adjustment Layers</strong> and play across both boundaries. Each layer keeps its original time range. To change the span, remove that layer and add it again with new marks. A sequence supports up to 16 layers.</li>
+  <li>Review <strong>Adjustment Layers</strong> and play across both boundaries. Drag the gold ends of its timeline row to trim the layer. The times appear at the left. Release to commit in one undo step. Control-click the row to trim to the playhead, or click <strong>Set Layer to In–Out</strong> in Effects to set both ends. A sequence supports up to 16 layers.</li>
 </ol>
 
 <h2>Replace a green or blue screen</h2>
@@ -32,12 +32,40 @@
 <ol>
   <li>Select one clip, pause on the subject and choose <strong>Add Mask</strong>. Pick <strong>Face · Oval Blur</strong>, <strong>Plate · Pixelate</strong> or <strong>Blackout</strong>.</li>
   <li>Drag the mask in the source preview. Adjust <strong>Width</strong>, <strong>Height</strong> and <strong>Feather</strong>, then click <strong>Add Key</strong>.</li>
-  <li>Move forward until the subject changes position. Drag or resize the mask to set another key. Repeat through the shot. Tracking is manual.</li>
+  <li>Move forward until the subject changes position. Drag or resize the mask to set another key. Repeat through the shot. For assisted tracking, see the tracking steps below.</li>
   <li>Check the rendered movie frame by frame wherever the subject moves quickly, enters the picture or crosses a transition. Originals and project media remain unmasked.</li>
 </ol>
+
+<h2>Follow the outline of a subject</h2>
+<ol>
+  <li>In <strong>Motion &amp; Color Match → Track</strong>, select <strong>Subject</strong> for Shape. Choose an effect such as Local saturation and click well inside a distinct foreground subject. Choose <strong>Analyze</strong>. Use up to 4,096 source frames. Short ranges help refine a previous analysis.</li>
+  <li>The subject shape is estimated locally on each frame and follows changes in size and rotation. The source preview highlights the selected area. Scrub the proposed result. A missing outline falls back to a box and is flagged. Pin corrections and analyze again if the subject disappears or swaps with another.</li>
+  <li>Click <strong>Apply</strong>. In Effects, pause to reposition a mask or change its size, Rotation and Feather. Reanalyzing replaces the mask keys in the analyzed range. Save a copy before upgrading an older project.</li>
+</ol>
+<p>Inspect all frames before sharing. Fine details, fast motion and overlapping subjects can defeat tracking even without warnings. For privacy, use an oversized opaque box and check the exported result.</p>
 
 <h2>Smooth camera shake</h2>
 <ol>
   <li>Select one moving video clip and click <strong>Analyze &amp; Stabilize</strong>. Stay in Effects while analysis runs. Still images and freeze frames cannot be analyzed.</li>
   <li>Play the shot and inspect the edges. Smoothing horizontal and vertical shake can crop up to 6% per edge. Choose <strong>Remove Stabilization</strong> if the crop cuts off important detail.</li>
 </ol>
+
+<h2>Try a look and save a combination</h2>
+<ol>
+  <li>Pause on the shot, then use <strong>Find effect</strong> or filter by category. Click the star to save a favorite. Click the play symbol below a sample for a short moving preview on the current Program picture. Large frames or slow rendering can keep the sample still.</li>
+  <li>Try <strong>Film Grain</strong> for texture, <strong>Light Leak</strong> for a warm wash or <strong>Lens Flare</strong> for highlights. Set an angle for <strong>Directional Blur</strong>. <strong>Drop Shadow</strong> insets the picture to leave room for the shadow.</li>
+  <li>Choose <strong>Clip blend</strong> on an upper video track to combine it with the picture below. Try Screen for bright details or Multiply for dark ones. The <strong>Blend</strong> inside each effect combines its result with the input to that step.</li>
+  <li>Choose one clip, type a <strong>Combination name</strong> and click <strong>Save</strong>. In another project, choose <strong>Replace Stack With…</strong>. This replaces the stack and clip blend. Each step retains its order, intensity and enabled state and can be edited independently.</li>
+  <li>To reuse the steps over a new range, set In and Out, choose <strong>Adjustment Layer</strong> and <strong>Add Combination at In–Out…</strong>. Each step becomes a layer over that range. Saved combinations live on this Mac. Removing a saved combination leaves existing projects intact.</li>
+</ol>
+
+<h2>Track a subject or steady a shot</h2>
+<ol>
+  <li>Select the video clip and open <strong>Motion &amp; Color Match…</strong> from Effects or Color. In <strong>Track</strong>, click a distinctive detail in the source picture. Choose <strong>Analyze</strong> to track in both directions. Each correction starts a new local track. The tracker combines on-device object tracking with detail matching. Orange intervals indicate uncertainty. Inspect the path before you click <strong>Apply</strong>.</li>
+  <li>When a subject disappears behind another object, inspect the frames just before and after the obstruction. Click to lock a point on each side. Choose <strong>Interpolate uncertain spans between locked points</strong> for a straight path through the obstruction. Correct any missed coverage and check the exported result before sharing a masked recording.</li>
+  <li>For camera movement, open <strong>Stabilize</strong>. Compare straight edges, deliberate pans and the corners of the picture. Check how much of the picture the crop removes before applying.</li>
+  <li>Use <strong>Reframe</strong> for a separate version at a different aspect ratio. Inspect cuts, <a href="#titles">titles and captions</a> in the new sequence. The original framing remains available.</li>
+</ol>
+<h2>Explore more looks</h2>
+<p>Try <strong>Noir</strong>, <strong>Silver Print</strong> or <strong>Instant Film</strong> on portraits. For a night shot, combine <strong>Blue Hour</strong> with a small amount of <strong>Halation</strong> or <strong>Light Streaks</strong>. Use <strong>Cyan &amp; Copper</strong> for warm highlights. Compare <strong>Crisp Detail</strong> with the original at full size. <strong>Comic Ink</strong> and <strong>Posterize</strong> deliberately simplify detail.</p>
+<p>Save a separate copy when adding a new effect, transition or HLG setting to an earlier project. Keep the original for use in previous versions.</p>

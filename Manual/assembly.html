@@ -1,7 +1,7 @@
-<p>Use a compound clip to move several shots together. Use multicam when several cameras recorded the same event. Open <strong>Sequence Tools</strong> with the overlapping rectangles at the right of the workspace strip.</p>
+<p>Use a compound clip to move several shots together. Use multicam when several cameras recorded the same event. Choose <strong>02 Edit → Multicam &amp; Compound Clips</strong> to open Sequence Tools.</p>
 <h2>Turn selected clips into a compound</h2>
 <ol>
-<li>In Edit, select the clips to group. Open <strong>Sequence Tools → Compound Clips</strong>, name the new master and choose <strong>Create Compound</strong>. Linked sound follows the selection.</li>
+<li>In Precision Edit, select the clips to group. Open <strong>Sequence Tools → Compound Clips</strong>, name the new master and choose <strong>Create Compound</strong>. Linked sound follows the selection.</li>
 <li>Select a grouped clip and choose <strong>Open Master</strong>. Make your edits, then return to the parent using the sequence menu.</li>
 <li>Save a version if you have made local edits to the group. Choose <strong>Refresh Group…</strong> to replace those edits with the master. Undo if needed. Use <strong>Detach Group</strong> when the local copy should become independent.</li>
 </ol>
@@ -13,9 +13,28 @@
 </ol>
 <h2>Synchronize two to four cameras</h2>
 <ol>
-<li>Import the videos in <strong>Media</strong>. In <strong>Sequence Tools → New Multicam</strong>, name the sequence. Choose camera A first. It sets the duration and supplies continuous sound when available.</li>
-<li>Add the other angles. Click <strong>Suggest Audio Sync</strong> if the cameras recorded the same sound. The search covers five seconds either side of zero.</li>
-<li>Check each offset against a visible event such as a clap. A positive offset delays that camera. Correct the values before clicking <strong>Create Multicam</strong>.</li>
+<li>Import your videos and any separate audio recording in <strong>Media</strong>. Open <strong>Sequence Tools → New Multicam</strong> and name the sequence. Choose an uninterrupted recording as A first. It sets the clock and duration. Deselecting A resets setup.</li>
+<li>Choose the first take of each additional camera. Beside an unselected file choose <strong>+ Restart</strong> to add another take to B, C or D. Keep the same orientation within each angle. You can group up to 64 video files in total. Deselecting a primary take removes its restarts from setup.</li>
+<li>Choose a <strong>Sound master</strong>. Use A, one selected take, or an imported audio file. For a camera that stops, choose a separate continuous recording to avoid audio gaps. The master stays on a separate track through every camera switch. If A has no audio and you keep the default choice, the sequence will be silent.</li>
+<li>Choose <strong>Read Timecode</strong> for QuickTime timecode tracks (tmcd or tc64) with matching frame duration and drop-frame settings. This uses the first timecode sample and assumes the nearest clock difference across midnight. Unmatched takes keep their current values. For recordings without timecode, set approximate start times in seconds. A new restart initially follows the previous take without a gap.</li>
+<li>Choose <strong>Suggest Audio Sync</strong> for shared, distinct sound. It searches up to 15 seconds either side of the current start estimate. For overlaps longer than 64 seconds, three matches can also suggest a steady drift correction. Silence, repeated beats or inconsistent estimates may need manual alignment.</li>
+<li>Check the proposed values. Positive seconds delay the start. Use the small arrows for 1 ms steps. <strong>End</strong> adds a further delay in milliseconds at the end of the entire take, stretching it evenly. If the last clap is 40 ms late after matching the first clap, enter −40. The limit is ±1% of the take length. Sound corrections also change playback speed. Do not overlap takes on one camera.</li>
+<li>Choose <strong>Create Multicam</strong> and verify sync at both ends. In a gap the tile is unavailable. The cut returns to the preceding angle at the end of a short take. Switch back to the restarted camera when its next take is visible. The same timing applies to live playback, editing and export.</li>
 </ol>
-<h2>Cut between camera angles</h2>
-<ol><li>In the multicam sequence, open <strong>Switch Angles</strong>. Locate the cut and use <strong>Previous</strong> or <strong>Next</strong> to adjust by one frame.</li><li>Click a camera to replace the picture from that frame through the next edit. Repeat at each change of angle. Play back to verify continuous master sound and matching motion.</li></ol>
+<h2>Switch live and refine your cuts</h2>
+<ol>
+<li>Open <strong>Sequence Tools → Live Multicam</strong>. Press Space to play or pause. Each tile shows a source camera. The gold border marks the current angle. Monitor sound comes from the raw master before mix processing. Use a single master track with one source and the first audio stream. Make any drift correction during setup.</li>
+<li>Click a camera or press 1–4 to cut immediately. To prepare the next shot, click <strong>Cue</strong> or press Shift with the camera number. The white border shows your choice. Press Return or click <strong>Take</strong> at the right moment. Each change runs to the next existing edit. A short angle returns to the previous picture at its end.</li>
+<li>Pause, choose a boundary from <strong>Cuts</strong>, then click <strong>−1f</strong> or <strong>+1f</strong> to move the nearest cut by one frame. A jump between two interview excerpts stays fixed. Finish switching before adding effects, transitions or speed changes to the angle clips.</li>
+<li>Choose <strong>Apply Cuts</strong> to keep the draft as a single undoable edit, or <strong>Reset</strong> to discard the switches. Check your final mix in Edit.</li>
+</ol>
+<p>Relink missing cameras in Media. A camera outside its recorded range cannot be selected. If sync is lost, the preview pauses. Check offsets and enable verified proxies for demanding footage. For a longer recording, create one proxy per camera and check both an early and a late switch against the master. The raw monitor uses the master track’s mute state. Export uses the originals. Drops are reported by the decoders. A dash means no count is available.</p>
+
+<h2>Reuse a graphic in several sequences</h2>
+<ol>
+  <li>Prepare <a href="#titles">styled titles</a> in a master sequence. Open a destination sequence, position the playhead and choose <strong>Sequence Tools → Linked Graphics</strong>. Select the master, then click <strong>Link at Playhead</strong>.</li>
+  <li>The master’s time zero aligns with the playhead. All styled sequence titles must fit. Size and position adapt to the destination canvas. Source video, sound and subtitles stay in the master.</li>
+  <li>Use <strong>Detach Copy</strong> on a destination to edit that instance independently. For a shared change, choose <strong>Open Master</strong>, edit the titles and apply your work.</li>
+  <li>In the master, return to <strong>Linked Graphics</strong>. Read the affected sequence names, choose <strong>Update All Linked Graphics…</strong> and confirm. Review each format. Undo restores the previous versions in one step.</li>
+</ol>
+<p>Links cannot form a loop. A destination keeps its last applied titles until the next update. If the master disappears, detach the copy to continue editing. Updates leave queued exports unchanged.</p>

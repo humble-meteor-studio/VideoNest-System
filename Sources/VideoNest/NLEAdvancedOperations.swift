@@ -13,8 +13,8 @@ private func checkedTime(_ value: Int128) throws -> Int64 {
     return time
 }
 
-private extension NLEClip {
-    func shifted(_ delta: Int64) throws -> Self {
+extension NLEClip {
+    fileprivate func shifted(_ delta: Int64) throws -> Self {
         var copy = self
         copy.start = try checkedTime(Int128(start) + Int128(delta))
         return copy
@@ -32,6 +32,7 @@ private extension NLEClip {
         }
         var copy = self
         copy.start = from
+        try copy.rebaseAutomation(from: start)
         copy.duration = to - from
         copy.sourceIn = try map(from)
         if from > start { copy.transition = nil; copy.audioCrossfade = nil }

@@ -5,6 +5,7 @@ import AVKit
 
 final class ZoomablePlayerView: AVPlayerView {
     // The PiP session belongs to the player, even while the transport panel is hidden.
+    let watchBridge = WatchPictureBridge()
     let pictureInPicture = PlayerPictureInPicture()
     var currentVideoLayer: AVPlayerLayer? { videoLayer(in: self) }
 

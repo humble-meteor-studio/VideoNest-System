@@ -16,10 +16,11 @@ struct HomeItem: Identifiable {
     var progress: Double? = nil
     var image: NSImage? = nil
     var modified: String? = nil
+    var resumeAction: String? = nil
 }
 
 enum HomeAction: Equatable {
-    case cancelOpen, files, folder, openProject, newProject, recover, template, back, startReview, resumeReview
+    case cancelOpen, files, folder, openProject, newProject, browsePresets, recover, template, back, startReview, resumeReview
     case duplicates, health, quickEdit, project(URL), forget(URL), clearRecent, library, scenes, settings
 }
 
@@ -27,7 +28,7 @@ enum HomeAction: Equatable {
 final class GraphiteModel: ObservableObject {
     @Published var showManager = false
     @Published var refreshID = UUID()
-    @Published var section: HomeSection = .watch
+    @Published var section = HomeSection(rawValue: UserDefaults.standard.string(forKey: "home.startSection") ?? "") ?? .watch
     @Published var recent: [HomeItem] = []
     @Published var review: HomeItem?
     @Published var resumeTitle: String?

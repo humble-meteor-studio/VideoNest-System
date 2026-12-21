@@ -2,16 +2,24 @@
 
 <h2>Import and organize project media</h2>
 <ol>
-  <li>Choose <strong>Media</strong> in Studio or <strong>Project → Media Library…</strong>. Enable <strong>Hash new imports</strong> if you want content checks for relinking across drives. This reads each file and can take time.</li>
-  <li>Click <strong>Import References…</strong> and choose files or folders. Folder imports include subfolders. Keep the originals in place. To discover files added later, click <strong>Rebuild Index</strong>.</li>
+  <li>Choose <strong>01 Media → Media Library</strong> in Studio or <strong>Project → Media Library…</strong>. Enable <strong>Hash new imports</strong> if you want content checks for relinking across drives. This reads each file and can take time.</li>
+  <li>Click <strong>Add to Library…</strong> and choose files or folders. Folder imports include subfolders. Keep the originals in place. To discover files added later, click <strong>Rebuild Index</strong>.</li>
   <li>Under <strong>New Group</strong>, choose <strong>Virtual Folder</strong> for a bin or <strong>Collection</strong> for an overlapping set such as “Best takes”. Name it and click <strong>Create</strong>.</li>
   <li>Select a file. Assign it to one Folder and enable any Collections it belongs to. Set a star rating or mark it as a Favorite. Search by file, path, group or clip and filter by minimum rating.</li>
   <li>Check <strong>Uses in this project</strong>. To add the whole file, choose video and audio destinations and click <strong>Append to Sequence</strong>. For suggested shot boundaries, select a movie and choose <a href="#scenes">Analyze Scenes…</a>. Click <strong>Done</strong> to resume editing.</li>
 </ol>
 
+<h2>Find speech, subjects and text before cutting</h2>
+<ol>
+  <li>Open <strong>Source Search…</strong> from Media Library or the magnifying glass in the Media panel. Choose a recording, or leave <strong>All sources</strong> selected to process the library and project together. Batch indexing skips existing results. Stop keeps completed recordings.</li>
+  <li>Choose an installed language and <strong>Transcribe</strong> for local speech recognition. Alternatively select one recording and choose <strong>Import SRT/VTT…</strong>. Use the original recording’s times. Select <strong>Find Images</strong> to find subjects and visible text in sampled frames. Labels are suggestions. Try short English terms such as “dog grass”. Sampling can miss brief events.</li>
+  <li>Search a quote or subject. Click its time to open Source with the range marked. Check both edges. Choose <strong>Correct…</strong> to save a text correction to the first matching cue. Clear search to see individual words. Reuse corrected cues in <a href="#titles">Interview</a>.</li>
+  <li>The local index in Application Support stores paths, fingerprints, timed text and image labels, up to 64 MiB total. It is shared across projects in this profile. Choose one recording and <strong>Remove Index…</strong> to clear its speech and image data. This leaves projects, applied subtitles and recordings intact.</li>
+</ol>
+
 <h2>Insert a selected passage</h2>
 <ol>
-  <li>In <strong>Edit</strong>, right-click a project clip in the Media panel and choose <strong>Load in Source</strong>. To browse for a different file, enable <strong>Dual Viewer</strong> and click <strong>Choose…</strong> in Source.</li>
+  <li>In <strong>02 Edit → Precision Edit</strong>, right-click a project clip in the Media panel and choose <strong>Load in Source</strong>. To browse for a different file, enable <strong>Dual Viewer</strong> and click <strong>Choose…</strong> in Source.</li>
   <li>Scrub in Source and use its frame buttons to find the first picture to include. Click <strong>In</strong>. Move to the last picture to include and click <strong>Out</strong>. Check the interval shown between the buttons.</li>
   <li>Set the destination with the timeline playhead. Check <a href="#tracks">Track Targets</a> for picture and sound.</li>
   <li>Click <strong>Insert</strong> to open space and move later material, or <strong>Overwrite</strong> to replace material on the target tracks at that time. Read any list of affected clips and marks before confirming.</li>
@@ -31,4 +39,12 @@
   <li>Set the boundaries. Frame numbers start at zero and include the Out frame. In seconds, the end time is the first instant excluded. Click <strong>Preview</strong>, then <strong>Add Scene</strong>.</li>
   <li>Repeat with other videos. Choose <strong>Edit → Scene Collection…</strong>. Use <strong>Move Earlier</strong> or <strong>Move Later</strong> to arrange the scenes, then <strong>Play All</strong> to check their order.</li>
   <li>Click <strong>Open in Edit</strong> to assemble the scenes directly or <strong>Create Project…</strong> to choose project settings first. Reconnect any missing files or review the remaining selection before skipping them.</li>
+</ol>
+
+<h2>Save a reusable filter</h2>
+<ol>
+  <li>Filter by rating, text or proxy status. Choose <strong>Smart → Save Current Filter…</strong>, enter a name and click <strong>Save</strong>.</li>
+  <li>Reopen the collection from Smart after importing more material. It reruns the filter on the current library. Use a regular Collection for a fixed membership.</li>
+  <li>Select a source and mark <strong>Contains dialogue</strong> or <strong>Two microphones</strong> where applicable. These hints help Guided suggest the next tool. Confirm the actual channels by listening.</li>
+  <li>Use <a href="#storyboard">Storyboard</a> to audition the order of the filtered takes before inserting them.</li>
 </ol>

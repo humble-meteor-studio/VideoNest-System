@@ -1,0 +1,24 @@
+<p>Send related tracks through one set of controls, share an effect and deliver separate WAV files. A track contains clips. A group combines tracks. The master processes the complete mix.</p>
+
+<h2>Route dialogue and music</h2>
+<ol>
+  <li>In <strong>03 Enhance → Audio → Mix</strong>, expand <strong>Routing &amp; Groups</strong>. Identify the tracks using Solo. Clear Solo before continuing.</li>
+  <li>Change each track destination from <strong>Direct → Master</strong> to Dialogue, Music, SFX or Ambience as appropriate. Leave tracks that need no group processing on Direct.</li>
+  <li>Select a <strong>Group</strong> and play through its clips. If it says <strong>No group signal</strong>, check track destinations, mute and the playhead position. Adjust <strong>Group dB</strong>, add effects if needed and click <strong>Apply Group</strong>.</li>
+  <li>Check the full mix. Routing and ducking are separate decisions. Use <a href="#audio-lower-music-automatically-during-speech">Auto Duck Music</a> to assign the voice and music roles.</li>
+</ol>
+
+<h2>Share an effect across groups</h2>
+<ol>
+  <li>Expand <strong>Shared FX Return</strong> and enable the parallel effect. Choose an effect such as Reverb.</li>
+  <li>Raise a send for the first group. Zero sends nothing and one sends the full post-fader signal. Adjust a second send to share the same space.</li>
+  <li>Balance the wet signal with <strong>Return dB</strong>. Click <strong>Apply Return</strong>. Play across the end of a phrase and listen for the decay.</li>
+</ol>
+
+<h2>Export WAV stems</h2>
+<ol>
+  <li>Open <strong>05 Export → Output → Review Export… → Delivery Set…</strong>. Clear unwanted movie outputs. Choose 24-bit for a typical handoff or 32-bit float if requested. Check levels before writing integer WAVs.</li>
+  <li>For the final processed sound choose <strong>Master</strong>. For separate premaster parts choose Direct, each used group and the active FX Return once. Use <strong>Select Master and Groups</strong> as a starting point and check the resulting list.</li>
+  <li>Select individual tracks only when those files are wanted. To reconstruct the premaster, align the parts to the same start and range. Leave the master and duplicate track exports out of that sum. Shared dynamics can change the result of summing isolated tracks.</li>
+  <li>Choose a destination and queue the files. If an integer file would clip, lower the relevant levels. For a file size limit, split the export into shorter ranges. Check every file in <a href="#finished">Finished</a>.</li>
+</ol>

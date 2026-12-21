@@ -1,3 +1,4 @@
 /.build/
 /outputs/
+/modules/
 .DS_Store

@@ -1,14 +1,14 @@
-# VideoNest
+# VideoNest 10.2.0 · Build 84
 
-**8.1.1 · Build 61** · Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE)
+Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE) · [Release notes](RELEASE-NOTES.md) · [User guide](Manual/index.html)
 
-VideoNest System is now **VideoNest**. The app is named `VideoNest.app`. Version 8.1.1 keeps the same project formats, settings, review history and export queue as the production 8.1.0 release. No conversion or profile migration is needed. See the [upgrade instructions](INSTALLATION.md#upgrading-from-an-earlier-version) if you have an earlier copy.
+**Before upgrading from build 61**, finish exports and back up your complete production profile, preferences, projects and media. New delivery receipts and projects can require a newer reader. Follow the [upgrade and rollback instructions](INSTALLATION.md#upgrading-from-an-earlier-version). This candidate uses the production identity and a local ad hoc signature without Apple notarization.
 
 Find a recording in a local archive, inspect scenes, save a selected sequence and review flagged files before moving them. The player, Visual Review, editor and 360° Studio share one window. Processing stays on your Mac.
 
 See the [shared design guidelines](DESIGN.md) and [Amber Gold checks](TESTING.md#amber-gold).
 
-Read the [installation and rollback instructions](INSTALLATION.md) before upgrading. Choose **Help → Help for This Workspace** for a local walkthrough or open the [complete offline guide](Manual/index.html). The app is locally signed without Apple notarization. See [project compatibility](PROJECTS-8.0.md) for existing projects and test profiles or [build from source](#build-and-test).
+Choose **Help → Help for This Workspace** for a local walkthrough or open the [complete offline guide](Manual/index.html). See [project compatibility](PROJECTS-8.0.md) for existing projects and test profiles or [build from source](#build-and-test).
 
 [Edit guide and shortcuts](EDIT-GUIDE.md) · [Release notes](RELEASE-NOTES.md) · [Changes](CHANGELOG.md) · [Test scope](TESTING.md) · [Components](SBOM.md) · [Formats](FORMATS.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
 
@@ -16,17 +16,20 @@ Read the [installation and rollback instructions](INSTALLATION.md) before upgrad
 
 Choose **New Project… → From Preset** to search 18 frame sizes and 12 production templates. The [setup guide](EDIT-GUIDE.md#production-templates) lists the starting tracks, workspace and export choice for every template. Automatic still matches the first supported clip.
 
-## Studio in 8.1
+## From Watch to a finished movie
 
-[Make a short film](STUDIO-8.1.md) using Guided Edit, editable titles, local caption drafts, music ducking, animated stills, transitions, cinematic grades, chroma key and masks. Read about persistent Studio copies before importing compatibility media.
-
-Start in Watch, Clean Up, Review, Quick Edit or Studio. Keep a filtered selection in Review or name individual ranges before creating a project. In Studio, move between Media, Cut, Edit, Effects, Color, Audio and Deliver without leaving the sequence. Use Layout to hide, resize or exchange panels. Earlier project files open for editing under a new name. Save a separate copy before returning to an older version.
+- **Watch** opens files or a folder from the picture. The player can prepare the next eligible local movie. Wait for the new picture before choosing a file action. After the Mac switches audio outputs, check the device and press Space to resume.
+- **Clean Up** compares files and finds damaged recordings. **Review** keeps ratings separate from file moves. Check the names and subtitle destinations before moving originals. Rescan changed duplicate groups.
+- **Quick Edit** trims one video. Scrub with two fingers and replay the selection before [saving a five-second copy](Manual/index.html#first-trim).
+- **Studio** shows recent projects, or a silent sample timeline if history is empty or hidden and space permits. Drag the playhead and toggle Effects. Choose **New Project…** for your own film.
+- Follow the [five Studio stages](Manual/index.html#studio) from Media through Edit, Enhance, Check and Export. Use [source search](Manual/index.html#sources), [multicam](Manual/index.html#assembly), [picture effects](Manual/index.html#effects) and [Audio Studio](Manual/index.html#audio). Run [Quality Control](Manual/index.html#check), [collect comments offline](Manual/index.html#deliver-send-a-local-review-copy-and-collect-timed-comments) and [verify finished movies](Manual/index.html#finished).
+- Use **View → Displays** for [a separate picture or panel](Manual/index.html#displays). Press ⌘, for Settings and ⌘F there to search across categories. See the [keyboard reference](Manual/index.html#shortcuts).
 
 ## Project Manager and media protection
 
-Open **Studio → Project Manager** or choose **Project → Project Manager…** from the editor. [See the Studio guide](EDIT-GUIDE.md#studio-workspaces) for workspace controls, multicam, effects, color, mastering and delivery. Keep a separate copy of projects you need to open with 6.2. Ordinary edits use VNEDIT 4. [Multi-stage speed ramps](SPEED-RAMPING.md) require at least v5. [New transitions, chroma key and masks](STUDIO-8.1.md#project-compatibility) require v6. Use Save As to upgrade older files. Local test builds 55 and 56 have a separate shared test queue. Finish multi-stage exports in build 56 before returning to 55.
+Open **Studio → Project Manager** or choose **Project → Project Manager…** from the editor. Use **Save As…** to create a new project file and preserve the earlier version. See [document versions and recovery](PROJECTS-8.0.md). A project file usually references the original recordings. Back up the media separately.
 
-In **Settings → Studio → Protect Original Media**, enable **Check earlier VideoNest project indexes** to read earlier local registrations and queue journals, including 8.0 and 8.1 test profiles, before moving files. Use **Add Project Folders…** to check Studio, Quick Edit and portable projects directly inside selected folders. This includes sources needed for the previous Studio revision. Add subfolders separately. If a folder is disconnected or the index is incomplete, reconnect the originals and check again. Unregistered documents elsewhere are outside this check.
+In **Settings → Media Protection**, enable **Protect media used in older projects** to read earlier local registrations and queue journals, including known development profiles through 10.2 build 83, before moving files. Use **Add Project Folders…** to check Studio, Quick Edit and portable projects directly inside selected folders. This includes sources needed for the previous Studio revision. Add subfolders separately. If a folder is disconnected or the index is incomplete, reconnect the originals and check again. Unregistered documents elsewhere are outside this check.
 
 ## Graphite Home
 
@@ -40,7 +43,7 @@ Use ↑ and ↓ to choose a task and Return to start it. The four controls at th
 | Quick Edit | Choose or drop one supported video | Trim it and export a copy, or use **Project → Continue in Studio…** when eligible. |
 | Studio | Start a new project or resume an edit | Use the options menu for recovery, templates and Scene Collection. |
 
-Choose **File → Home** (⇧⌘H) from the player. **Back to Player** or Esc returns to the paused queue. Use **Resume folders paused at the last position** in Settings to resume a review after restarting. The eye hides Home history, including names. Remove a recent entry using its context menu. This leaves the project file in place.
+Choose **File → Home** (⇧⌘H) from the player. **Back to Player** or Esc returns to the paused queue. Use **Resume folders paused** in Settings to resume a review after restarting. The eye hides Home history, including names. Remove a recent entry using its context menu. This leaves the project file in place.
 
 ## From scenes to a cut
 
@@ -71,7 +74,7 @@ The floating controls work the same way for regular video, HEVC in MKV and 360°
 
 Drag the handle at the top or any empty space on the panel to move it. Its position follows you between files until you quit. Double-click the handle to reset it. Volume appears for files with sound. Playback speed, AirPlay and Picture in Picture appear when supported. The panel hides after three seconds of inactivity.
 
-Move the pointer to the bottom edge of the window or full screen to reveal the bottom bar. Like the sidebar, it slides away one second after the pointer leaves it. To keep it open, select **Settings → General → Keep the bottom bar visible**.
+Move the pointer to the bottom edge of the window or full screen to reveal the bottom bar. Set the hide delay under **Settings → Appearance**. To keep it open, select **Settings → Appearance → Keep the bottom bar visible**.
 
 For the most predictable playback use H.264 and AAC in MP4. The app uses macOS playback first. A limited FFmpeg helper handles selected Xvid and DivX AVI files with B pictures and VP8 video with one visible picture per frame in WebM or MKV. The player also supports selected MKV files with H.264 and FLAC. Selected MKV files with HEVC Main or Main 10 (4:2:0) and mono or stereo AAC-LC or no audio play directly from their original tracks using Apple hardware decoding. Other compatible tracks can be read through a local virtual movie or repackaged into a temporary file. Check [format support](FORMATS.md) before relying on an archive of older files.
 
@@ -114,7 +117,7 @@ Move the pointer to the left edge. Click a folder to browse it, the up arrow to 
 
 Browsing leaves the current playback queue intact until you select a file. While browsing another folder, click the current filename below the list to return to the playing queue. Archive and Move to Trash are disabled while browsing a separate list.
 
-In **Settings → Sidebar**, choose whether to show subfolders, include the archive folder, include videos from deeper levels, remember the last position in up to 64 folders for this session, or start a file on entering a folder. Hidden entries, packages and symbolic links are skipped by the browser. The optional library index is separate.
+In **Settings → Files & Folders**, choose whether to show subfolders, include the archive folder, include videos from deeper levels, or start a file on entering a folder. **Settings → General → Remember folder position** keeps your place for this session. Hidden entries, packages and symbolic links are skipped by the browser. The optional library index is separate.
 
 ### Visual Review
 
@@ -144,7 +147,7 @@ Move the slider and choose **Set Start** or **Set End** to sample a smaller inte
 
 1. Choose **Clean Up…** in the grid or **Review → Review Cleanup & History…**. Check totals for the current list and review **Remove Later** candidates by folder. Video size totals exclude subtitles.
 2. Select just the files you intend to move. Use **Review** to inspect a file. **An ordinary video can be your only copy.** Protected, linked, changed and grouped camera originals can be excluded. If the list changes, refresh before confirming.
-3. Choose **Archive Selected…** or **Move to Trash…**, check each source, destination and subtitle, then confirm. Archive moves files into a subfolder and frees no space. **Include matching SRT subtitles** can move unambiguous SRT files with an archived video. Trash leaves separate subtitles in place. **Stop** cancels remaining work. Check the outcome for each file.
+3. Choose **Archive Selected…** or **Move to Trash…**, check each source, destination and subtitle, then confirm. Archive moves files into a subfolder and frees no space. **Move matching SRT subtitles** can move unambiguous SRT files with an archived video. Trash leaves separate subtitles in place. **Stop** cancels remaining work. Check the outcome for each file.
 4. Open **Move History** in the same profile, even after restarting. Choose **Restore…** for a file or **Restore Group…** for eligible files in a batch. Verify the paths and confirm. VideoNest checks identities and leaves occupied names alone. Reconnect missing disks and refresh. Check Finder if a move was interrupted or the Trash location cannot be verified. Emptying Trash can make recovery impossible.
 5. **Clear History…** removes the local move records. The files stay where they are. [Storage and retention](PRIVACY.md) explains what the history contains.
 
@@ -183,7 +186,7 @@ Visual suggestions use local samples, including up to 32 seconds of audio where 
 
 Open the sidebar and choose **Start Review**. Choose **Review All Videos** to revisit the full list, **Continue Unreviewed** to focus on unrated videos or **Review Again** to revisit that rating. Turn on **Include subfolders** to expand the selection. Audio-only files are excluded.
 
-Click a decision in the sidebar or use its shortcut. You can change the keys in **Settings → Review**. The sidebar shows your assigned keys.
+Click a decision in the sidebar or use its shortcut. You can change the keys in **Settings → Keyboard Shortcuts**. The sidebar shows your assigned keys.
 
 | Default | Decision | Effect |
 | --- | --- | --- |
@@ -198,7 +201,7 @@ Click a decision in the sidebar or use its shortcut. You can change the keys in 
 
 Choose a group during review or from the summary to revisit its videos. **Skipped** lets you return to deferred videos. A completed first pass can still have videos marked Review Again or Remove Later.
 
-Ratings stay on this Mac. To save review progress between visits, enable **Settings → Review → Resume folders paused at the last position**. Open the folder to resume an active review paused. After **End Review**, use **Start Review** to reopen a saved session or summary. Opening a specific video always takes priority. You can clear history and ratings separately.
+Ratings stay on this Mac. To save review progress between visits, enable **Settings → General → Resume folders paused**. Open the folder to resume an active review paused. After **End Review**, use **Start Review** to reopen a saved session or summary. Opening a specific video always takes priority. You can clear history and ratings separately.
 
 ## Edit Video
 
@@ -206,7 +209,7 @@ For a single trim, open the movie, press **E**, set **In** and **Out**, preview 
 
 For layers, linked sound or multiple sequences, use **Project → Continue in Studio…** on an eligible edit or **Open in Edit** in Scene Collection. See the [multitrack guide](EDIT-GUIDE.md) for recording, captions, color, proxies and the background queue. The original editor below keeps its own project and export rules.
 
-Open a local movie and choose **Edit → Edit Video…**, right-click the picture or press **E**. A configured Review or Archive key takes priority. Playback pauses at the current position. Compatible MP4, MOV and M4V files open directly. For selected MKV, AVI, ASF, WMV or WebM inputs, enable **Allow Compatibility Playback** and allow space for a temporary copy. Check [tested combinations and limits](FORMATS.md#edit-video-and-audio-export).
+Open a local movie and choose **Edit → Edit Video…**, right-click the picture or press **E**. A configured Review or Archive key takes priority. Playback pauses at the current position. Compatible MP4, MOV and M4V files open directly. For selected MKV, AVI, ASF, WMV or WebM inputs, enable **Settings → Playback → Play additional video formats** and allow space for a temporary copy. Check [tested combinations and limits](FORMATS.md#edit-video-and-audio-export).
 
 ### Select and arrange footage
 
@@ -240,7 +243,7 @@ Retry uses the edit you opened. If the project was replaced or deleted, save the
 
 ### Save a project or export a copy
 
-In the original editor, **Save Project As…** (⇧⌘S) writes a new `.vnedit` snapshot. Choose a different name for each revision. VideoNest refuses to replace an existing file. Reopen it from the player with **File → Open Edit Project…** (⇧⌘O). Keep the original media unchanged at the recorded paths. The project stores edit settings, marks and local file references. It contains no media or undo history. Projects support up to 1,000 clips and 4 MiB per file. Keep **Allow Compatibility Playback** enabled if the project needs temporary inputs. See [project privacy](PRIVACY.md#edit-projects).
+In the original editor, **Save Project As…** (⇧⌘S) writes a new `.vnedit` snapshot. Choose a different name for each revision. VideoNest refuses to replace an existing file. Reopen it from the player with **File → Open Edit Project…** (⇧⌘O). Keep the original media unchanged at the recorded paths. The project stores edit settings, marks and local file references. It contains no media or undo history. Projects support up to 1,000 clips and 4 MiB per file. Keep **Settings → Playback → Play additional video formats** enabled if the project needs temporary inputs. See [project privacy](PRIVACY.md#edit-projects).
 
 **Export Options…** in the original editor lets you choose MP4 or MOV, a resolution limit and encoding quality. Review the method, estimated size when available, audio and possible losses. Press **⌘E** to review the export plan for the current selection. Choose an unused filename. **Return to Player** keeps your queue. **Play Copy** opens a new queue. Use **Keep Editing** for another output.
 
@@ -248,17 +251,17 @@ In the original editor, **Save Project As…** (⇧⌘S) writes a new `.vnedit` 
 
 In compact Quick Edit, open **More Tools** (•••) for Project, times, ranges and export options. **Studio…** or **Project → Continue in Studio…** creates a separate project from the current timeline. Keep the original Quick Edit project if you need to open it again in the earlier editor. Use Quick Edit, Precision Edit or Focus Trim within the copy to share the same undo history. Select video and audio destinations independently before adding media. Turn either destination off to omit that component. A multitrack project supports up to 10,000 clips and 10,000 marks with a limit of 64 MiB per revision. Save the copy under a new name. Subsequent saves check the open revision and retain the prior one. Relink a missing source using the Media panel. The replacement must match the original content.
 
-In build 36, ⌘S opened export. In Edit, it now saves the project. Player keeps ⇧⌘S for PNG.
+In Edit, ⌘S saves the project and ⌘E reviews the export. Player keeps ⇧⌘S for PNG.
 
 In Precision Edit, turn on **Dual Viewer** and choose a source. Set In and Out on its own time ruler. Check the video and audio destinations before choosing **Insert** or **Overwrite**. The sequence playhead stays independent of source preview. Dragging a file onto a track inserts it. Hold Option to overwrite. Inspect the affected clips before accepting a change.
 
-Use the sequence menu to switch, duplicate or resize sequences and to manage tracks. Each track keeps its own identity when you rename it. **Attach Preview Proxy…** checks a working copy against the original timing. Preview can use a verified proxy while export reads the original. HDR material is mapped to Rec.709 SDR.
+Use the sequence menu to switch, duplicate or resize sequences and to manage tracks. Each track keeps its own identity when you rename it. **Attach Preview Proxy…** checks a working copy against the original timing. Preview can use a verified proxy while export reads the original. Rec.709 sequences map HDR to SDR. Use Rec.2100 HLG with HEVC Main 10 MOV for [HLG delivery](Manual/index.html#color).
 
-**Export Multitrack Cuts as OTIO…** writes video and audio edits, gaps and absolute file references for another editor. See the [Edit guide](EDIT-GUIDE.md) for exclusions.
+**OTIO and FCPXML** transfer supported cuts, gaps and absolute media references. Review which segments need rendering and check the receiving editor against a reference movie. Ordinary links can reveal unmasked source material. For sound, choose WAV stems or **Export AAF Audio (Beta)** at 48 kHz. See [exchange limits](Manual/index.html#exchange).
 
 **Export Video Cuts as EDL…** is limited to simple, frame-aligned single-track cuts at 24, 25 or 30 fps. It records source-relative time from zero, record time and numbered reels. Reconnect originals by filename. It omits sound, markers and effects. Use a movie or VideoNest project to retain the appearance of a composition.
 
-Open additional multitrack projects from **Project**. Each tab keeps its own history and playhead, plus a separate recovery draft if enabled. **Save Layout as Template…** stores sequence sizes and track names. Use **New from Template…** to create a blank project from that layout. **Collect Project Media…** creates a folder with verified media and a portable project. Open the collected project and save changes under a new name.
+Open additional multitrack projects from **Project**. Each tab keeps its own history and playhead, plus a separate recovery draft if enabled. **Save Layout as Template…** stores sequence sizes and track names. Use **Use Layout from Project…** to create a blank project from that layout. **Collect Project Media…** creates a folder with verified media and a portable project. Open the collected project and save changes under a new name.
 
 **Media Library…** is optional. Importing folders records references. Choose analysis explicitly to review proposed scenes or compare duplicates. Visual matches may only share a short interval. Dismissing a suggestion leaves your files alone. On supported damaged H.264 recordings, save a verified repaired copy and add the entire copy or a recovered interval. The media panel shows the original file's fingerprint.
 

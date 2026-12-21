@@ -1,5 +1,6 @@
 // Copyright © 2026 Humble Meteor Studio
 // SPDX-License-Identifier: GPL-3.0-or-later
+@testable import PlayerCore
 import Foundation
 
 @main enum InterchangeTest {

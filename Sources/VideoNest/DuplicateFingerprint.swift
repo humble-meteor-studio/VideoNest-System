@@ -17,7 +17,7 @@ struct DuplicateEvidence: Codable, Sendable {
     let partial: Bool
 
     var summary: String {
-        var items = ["\(similarity)% visual similarity", "\(matchedFrames)/\(comparedFrames) frames"]
+        var items = ["\(similarity)% visual similarity", "\(matchedFrames)/\(DuplicateText.count(comparedFrames, "frame"))"]
         if partial { items.append(String(format: "Partial overlap ≈ %.1f s", overlap)) }
         if offset != 0 { items.append(String(format: "Offset %+.2f s", offset)) }
         if transform != "Original" { items.append(transform) }

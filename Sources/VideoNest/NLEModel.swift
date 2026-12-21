@@ -16,8 +16,8 @@ enum NLETime {
     }
 
     static func sampleTime(at index: Int64, rate: Int) -> Int64? {
-        guard index >= 0, rate > 0, scale % Int64(rate) == 0 else { return nil }
-        return Int64(exactly: Int128(index) * Int128(scale / Int64(rate)))
+        guard index >= 0, rate > 0, rate <= scale else { return nil }
+        return Int64(exactly: Int128(index) * Int128(scale) / Int128(rate))
     }
 }
 
@@ -64,10 +64,26 @@ struct NLESettings: Codable, Equatable, Sendable {
     var height = 1080
     var fpsNumerator = 25
     var fpsDenominator = 1
+    static let hlgColorSpace = "Rec.2100 HLG"
+    var isHLG: Bool { colorSpace == Self.hlgColorSpace }
+    enum Signal: String, CaseIterable {
+        case sdr8 = "Rec.709 SDR · 8-bit"
+        case sdr10 = "Rec.709 SDR · 10-bit"
+        case hlg = "Rec.2100 HLG · 10-bit"
+    }
+    var signal: Signal {
+        get { isHLG ? .hlg : bitDepth == 10 ? .sdr10 : .sdr8 }
+        set {
+            colorSpace = newValue == .hlg ? Self.hlgColorSpace : "Rec.709"
+            bitDepth = newValue == .sdr8 ? 8 : 10
+        }
+    }
     var colorSpace = "Rec.709"
     var bitDepth = 8
     var sampleRate = 48_000
     var channels = 2
+    var surround: Bool?
+    var channelNames: [String]?
     var background: NLEBackground?
 
     /// Rounded for display only. The project and export profile retain the exact rate.
@@ -122,6 +138,7 @@ struct NLEMastering: Codable, Equatable, Sendable {
     var trimDB = 0.0
     var limiter = false
     var ceilingDB = -1.0
+    var truePeakGuard: Bool?
 
     var valid: Bool {
         [bassDB, presenceDB, airDB].allSatisfy { (-12...12).contains($0) } &&
@@ -134,6 +151,7 @@ struct NLEMastering: Codable, Equatable, Sendable {
 struct NLEAudioSettings: Codable, Equatable, Sendable {
     enum Role: String, Codable, CaseIterable, Sendable { case normal, music, voice }
     var role = Role.normal
+    var studio: StudioSound?
     var pan = 0.0
     var fadeIn: Int64 = 0, fadeOut: Int64 = 0, offset: Int64 = 0
     var autoLevel = false
@@ -143,7 +161,7 @@ struct NLEAudioSettings: Codable, Equatable, Sendable {
 
     var valid: Bool {
         let day = NLETime.scale * 86400
-        return (-1...1).contains(pan) && (0...day).contains(fadeIn) && (0...day).contains(fadeOut)
+        return studio?.valid != false && (-1...1).contains(pan) && (0...day).contains(fadeIn) && (0...day).contains(fadeOut)
             && (-day...day).contains(offset) && (-12...12).contains(lowDB) && (-12...12).contains(highDB)
             && (-36...0).contains(duckDB) && (-80 ... -20).contains(noiseFloorDB)
             && (-36 ... -6).contains(targetDB)
@@ -189,6 +207,8 @@ enum NLESpeedCurve: Equatable, Sendable, Codable, ExpressibleByFloatLiteral, Exp
 
     case linear(Double)
     case bend(Bend)
+    case multi(Ramp77)
+    var multiPoint: Ramp77? { if case .multi(let r) = self { return r }; return nil }
 
     init(floatLiteral value: Double) { self = .linear(value) }
     init(integerLiteral value: Int) { self = .linear(Double(value)) }
@@ -196,6 +216,7 @@ enum NLESpeedCurve: Equatable, Sendable, Codable, ExpressibleByFloatLiteral, Exp
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
         if let n = try? c.decode(Double.self) { self = .linear(n) }
+        else if let r = try? c.decode(Ramp77.self) { self = .multi(r) }
         else { self = .bend(try c.decode(Bend.self)) }
         guard valid else { throw DecodingError.dataCorruptedError(in: c, debugDescription: "Invalid speed curve") }
     }
@@ -204,12 +225,14 @@ enum NLESpeedCurve: Equatable, Sendable, Codable, ExpressibleByFloatLiteral, Exp
         var c = encoder.singleValueContainer()
         switch self {
         case .linear(let n): try c.encode(n)
+        case .multi(let r): try c.encode(r)
         case .bend(let b): try c.encode(b)
         }
     }
 
     var valid: Bool {
         switch self {
+        case .multi(let r): return r.valid
         case .linear(let n): return (-0.95...0.95).contains(n)
         case .bend(let b):
             return b.position > 0 && b.position < 1 &&
@@ -219,6 +242,7 @@ enum NLESpeedCurve: Equatable, Sendable, Codable, ExpressibleByFloatLiteral, Exp
 
     func rate(at t: Double) -> Double {
         switch self {
+        case .multi(let r): return r.rate(t)
         case .linear(let n): return 1 + n * (2 * t - 1)
         case .bend(let b): return b.level(at: t) / b.mean
         }
@@ -226,6 +250,7 @@ enum NLESpeedCurve: Equatable, Sendable, Codable, ExpressibleByFloatLiteral, Exp
 
     func progress(at t: Double) -> Double {
         switch self {
+        case .multi(let r): return r.progress(t)
         case .linear(let n): return t * (1 + n * (t - 1))
         case .bend(let b):
             let y = b.level(at: t)
@@ -238,6 +263,7 @@ enum NLESpeedCurve: Equatable, Sendable, Codable, ExpressibleByFloatLiteral, Exp
     // Slices on either straight leg use the original one-number representation.
     func slice(_ a: Double, _ b: Double) -> Self {
         if a == 0 && b == 1 { return self }
+        if case .multi(var r) = self { r.slice(a,b); return .multi(r) }
         if case .bend(let shape) = self, a < shape.position && shape.position < b {
             let first = min(1.95, max(0.05, shape.level(at: a)))
             let last = min(1.95, max(0.05, shape.level(at: b)))
@@ -277,6 +303,10 @@ struct NLEClip: Codable, Equatable, Identifiable, Sendable {
     var masks: [PictureMask]?
     var hasSelectiveEffects: Bool { chromaKey != nil || masks != nil }
     var stabilization: PictureMotion?
+    var motion77: StudioMotion77?
+    var match77: ColorMatch77?
+    var blendMode: PictureEffect.Blend?
+    var advancedPicture: Bool { motion77 != nil || match77 != nil || blendMode != nil }
     var ramp: NLESpeedCurve?
     var reverse: Bool?
     var preservePitch: Bool?
@@ -341,6 +371,7 @@ struct NLETrack: Codable, Equatable, Identifiable, Sendable {
     var solo: Bool?
     var gain: Double?
     var pan: Double?
+    var audioBus: AudioGroup?
 }
 
 struct NLEMark: Codable, Equatable, Identifiable, Sendable {
@@ -361,6 +392,8 @@ struct NLEMark: Codable, Equatable, Identifiable, Sendable {
 struct NLECameraAngle: Codable, Equatable, Sendable, Identifiable {
     let id: UUID // Original video source
     var offset: Int64 // Positive values start this camera later than the reference.
+    var lane: UUID? // A restart points to its primary take. Nil starts a new angle.
+    var correction: Int64? // Stretch in parts per million. Nil is unity.
 }
 
 struct NLESequence: Codable, Equatable, Identifiable, Sendable {
@@ -378,6 +411,8 @@ struct NLESequence: Codable, Equatable, Identifiable, Sendable {
     var matchFirstVideo: Bool? = nil
     var cameraAngles: [NLECameraAngle]?
     var mastering: NLEMastering? = nil
+    var audioGroups: [AudioGroup: GroupMix]?
+    var audioReturn: SharedAudioReturn?
 
     var duration: Int64 { tracks.lazy.flatMap(\.clips).map(\.end).max() ?? 0 }
 
@@ -418,6 +453,29 @@ struct NLEProject: Codable, Equatable, Identifiable, Sendable {
         case invalidClip(UUID), invalidMark(UUID), invalidLink(UUID), collision(UUID)
         case missingClip(UUID), locked(UUID), invalidEdit, inexactCut(UUID)
         case insufficientOutHandle(UUID)
+    }
+
+    var needsV101: Bool {
+        for sequence in sequences {
+            if sequence.settings.isHLG || sequence.pictureLayers?.contains(where: { $0.effect.kind.is101 }) == true {
+                return true
+            }
+            for track in sequence.tracks {
+                for clip in track.clips {
+                    if clip.transition?.kind.is101 == true ||
+                        clip.pictureEffects?.contains(where: { $0.kind.is101 }) == true { return true }
+                }
+            }
+        }
+        return false
+    }
+
+    var needsV10: Bool {
+        sequences.contains { sequence in
+            sequence.marks.contains { $0.title?.follows77 == true } || sequence.usesCreative77 || sequence.tracks.contains { track in
+                track.clips.contains { $0.advancedPicture || $0.ramp?.multiPoint != nil || $0.masks?.contains { $0.effect == .saturation77 } == true }
+            }
+        }
     }
 
     var needsCreativeFormat: Bool {
@@ -467,10 +525,7 @@ struct NLEProject: Codable, Equatable, Identifiable, Sendable {
         for sequence in sequences {
             try reserve(sequence.id)
             if let cameras = sequence.cameraAngles {
-                let bound = 86400 * NLETime.scale
-                guard (2...4).contains(cameras.count), cameras.first?.offset == 0,
-                      Set(cameras.map(\.id)).count == cameras.count,
-                      cameras.allSatisfy({ (-bound...bound).contains($0.offset) })
+                guard NLECameraAngle.valid(cameras, lengths: lengths)
                 else { throw Failure.invalidSettings(sequence.id) }
             }
             let s = sequence.settings
@@ -480,8 +535,11 @@ struct NLEProject: Codable, Equatable, Identifiable, Sendable {
             }
             guard s.width > 0, s.height > 0, s.frameDuration != nil,
                   !s.colorSpace.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  [8, 10, 12, 16].contains(s.bitDepth), [44_100, 48_000].contains(s.sampleRate),
-                  (1...8).contains(s.channels) else { throw Failure.invalidSettings(sequence.id) }
+                  !s.isHLG || s.bitDepth == 10,
+                  [8, 10, 12, 16].contains(s.bitDepth), [44_100, 48_000, 96_000].contains(s.sampleRate),
+                  s.validAudioLayout,
+                  sequence.audioGroups?.values.allSatisfy({ $0.valid }) != false,
+                  sequence.audioReturn?.valid != false else { throw Failure.invalidSettings(sequence.id) }
             if let layers = sequence.pictureLayers {
                 guard layers.count <= 16, Set(layers.map(\.id)).count == layers.count,
                       layers.allSatisfy({ $0.start >= 0 && $0.start < $0.end && $0.effect.valid })
@@ -507,6 +565,8 @@ struct NLEProject: Codable, Equatable, Identifiable, Sendable {
                           clip.pictureEffects?.allSatisfy(\.valid) != false,
                           clip.validSelectiveEffects(kind: track.kind, duration: length),
                           clip.stabilization?.valid != false,
+                          (!clip.advancedPicture || track.kind == .video),
+                          clip.motion77?.valid(lengths[clip.sourceID] ?? 0) != false, clip.match77?.valid != false,
                           clip.adjustments?.valid != false, clip.ramp?.valid != false,
                           clip.sourceIn < clip.sourceOut, clip.sourceOut <= length,
                           clip.start >= 0, clip.duration > 0, clip.start <= Int64.max - clip.duration,
@@ -581,6 +641,7 @@ struct NLEProject: Codable, Equatable, Identifiable, Sendable {
                 }
             }
         }
+        try GraphicLinks77.validate(self)
     }
 }
 
@@ -677,10 +738,13 @@ struct NLETransition: Codable, Equatable, Sendable {
 
         case iris, softSweep, diagonal, splitOpen, pushUp, zoomDissolve
 
+        case irisClose, blinds, curtain, pushDown, whipPan, spinFade
+        var is101: Bool { [.irisClose, .blinds, .curtain, .pushDown, .whipPan, .spinFade].contains(self) }
         var requiresV6: Bool {
             switch self {
             case .dissolve, .black, .white, .dip, .slide, .push, .wipe, .blur: false
-            case .iris, .softSweep, .diagonal, .splitOpen, .pushUp, .zoomDissolve: true
+            case .iris, .softSweep, .diagonal, .splitOpen, .pushUp, .zoomDissolve,
+                 .irisClose, .blinds, .curtain, .pushDown, .whipPan, .spinFade: true
             }
         }
     }
@@ -694,7 +758,8 @@ struct NLETitle: Codable, Equatable, Sendable {
         hex.utf8.count == 7 && hex.first == "#" && hex.dropFirst().allSatisfy(\.isHexDigit)
     }
     var valid: Bool {
-        guard (0.01...10).contains(scale ?? 1), (0...1).contains(opacity ?? 1) else { return false }
+        guard (0.01...10).contains(scale ?? 1), (0...1).contains(opacity ?? 1),
+              (0.01...0.5).contains(transitionFraction ?? 0.2), (graphic?.offset ?? 0) >= 0 else { return false }
         if let keys {
             guard keys.count <= 4096 else { return false }
             var seen = [Channel: Set<Int64>]()
@@ -716,6 +781,23 @@ struct NLETitle: Codable, Equatable, Sendable {
     var shadow = false
     var stroke = 0.0
     var animation = "none"
+    var follows77: Bool?
+    enum Transition: String, Codable, CaseIterable, Sendable {
+        case none = "Cut", fade = "Fade", lift = "Lift", slide = "Slide", iris = "Zoom", wipe = "Wipe"
+    }
+    struct Graphic: Codable, Equatable, Sendable {
+        let master: UUID
+        let group: UUID
+        let offset: Int64
+    }
+    var graphic: Graphic?
+    var entrance, exit: Transition?
+    var transitionFraction: Double?
+    var wrap: Bool?
+    var usesCreative77: Bool {
+        graphic != nil || entrance != nil || exit != nil || transitionFraction != nil || wrap != nil ||
+        keys?.contains(where: { $0.curve != nil }) == true
+    }
     // Older v2 documents omit these fields. Relative ticks keep the curves
     // with the text layer when its interval moves. Shortening hides later keys.
     var scale: Double?
@@ -733,12 +815,27 @@ struct NLETitle: Codable, Equatable, Sendable {
         }
     }
 
+    enum Curve: String, Codable, CaseIterable, Sendable {
+        case linear = "Linear", ease = "Ease In and Out", accelerate = "Ease In", decelerate = "Ease Out", hold = "Hold"
+        func sample(_ u: Double) -> Double {
+            switch self {
+            case .linear: u
+            case .ease: u * u * (3 - 2 * u)
+            case .accelerate: u * u
+            case .decelerate: 1 - (1 - u) * (1 - u)
+            case .hold: 0
+            }
+        }
+    }
+
     struct Key: Codable, Equatable, Sendable {
         var channel: Channel
         var tick: Int64
         var value: Double
         var y = 0.0
         var smooth = false
+        var curve: Curve?
+        var interpolation: Curve { curve ?? (smooth ? .ease : .linear) }
     }
 
     func sample(_ channel: Channel, at tick: Int64) -> Key {
@@ -750,7 +847,7 @@ struct NLETitle: Codable, Equatable, Sendable {
         }
         if var a = left, let b = right {
             let u = Double(tick - a.tick) / Double(b.tick - a.tick)
-            let f = a.smooth ? u * u * (3 - 2 * u) : u
+            let f = a.interpolation.sample(u)
             a.tick = tick
             a.value += f * (b.value - a.value)
             a.y += f * (b.y - a.y)
@@ -901,15 +998,19 @@ struct PictureChromaKey: Codable, Equatable, Sendable {
 /// Source-space geometry. Top-left origin, independent of resolution, crop,
 /// track placement and stabilization. Key times use the same clock as trims.
 struct PictureMask: Codable, Equatable, Identifiable, Sendable {
-    enum Shape: String, Codable, CaseIterable, Sendable { case rectangle = "Rectangle", oval = "Oval" }
+    enum Shape: String, Codable, CaseIterable, Sendable { case rectangle = "Rectangle", oval = "Oval", object79 = "Subject" }
     enum Effect: String, Codable, CaseIterable, Sendable {
-        case blur = "Blur", pixelate = "Pixelate", cover = "Blackout", mono = "Monochrome"
+        case blur = "Blur", pixelate = "Pixelate", cover = "Blackout", mono = "Monochrome", saturation77 = "Local saturation"
     }
     struct Box: Codable, Equatable, Sendable {
         var x = 0.5, y = 0.5, width = 0.24, height = 0.36
+        var rotation79: Double?
+        var contour79: ObjectMask79?
+        var hasGeometry79: Bool { rotation79 != nil || contour79 != nil }
         var valid: Bool {
             (0...1).contains(x) && (0...1).contains(y) &&
-            (0.01...1).contains(width) && (0.01...1).contains(height)
+            (0.01...1).contains(width) && (0.01...1).contains(height) &&
+            (-180...180).contains(rotation79 ?? 0) && contour79?.valid != false
         }
     }
     struct Key: Codable, Equatable, Sendable {
@@ -925,6 +1026,9 @@ struct PictureMask: Codable, Equatable, Identifiable, Sendable {
     var keys = [Key]()
     static let maximum = 8
     static let maximumKeys = 4096
+    var usesObject79: Bool {
+        shape == .object79 || box.hasGeometry79 || keys.contains { $0.box.hasGeometry79 }
+    }
 
     func valid(duration: Int64) -> Bool {
         guard box.valid, (0...1).contains(strength), (0...1).contains(feather),
@@ -953,10 +1057,14 @@ struct PictureMask: Codable, Equatable, Identifiable, Sendable {
         let i = insertionIndex(source)
         let a = keys[i-1], b = keys[i]
         if source == b.source { return b.box }
+        // Hold the exact segmentation for its entire presentation interval.
+        if shape == .object79 { return a.box }
         let t = Double(source - a.source) / Double(b.source - a.source)
         func mix(_ l: Double, _ r: Double) -> Double { l + (r - l) * t }
         return Box(x: mix(a.box.x,b.box.x), y: mix(a.box.y,b.box.y),
-                   width: mix(a.box.width,b.box.width), height: mix(a.box.height,b.box.height))
+                   width: mix(a.box.width,b.box.width), height: mix(a.box.height,b.box.height),
+                   rotation79: a.box.rotation79 == nil && b.box.rotation79 == nil ? nil : mix(a.box.rotation79 ?? 0,b.box.rotation79 ?? 0),
+                   contour79: a.box.contour79)
     }
 
     mutating func setKey(_ value: Box, at source: Int64) {
@@ -986,11 +1094,49 @@ struct PictureEffect: Codable, Equatable, Sendable {
         case mono = "Monochrome", sepia = "Sepia", chrome = "Chrome", fade = "Fade"
         case vignette = "Vignette", glow = "Bloom", blur = "Soft Focus", mosaic = "Pixelate"
         case warm = "Warm", cool = "Cool", mist = "Mist"
+        case grain = "Film Grain", leak = "Light Leak", flare = "Lens Flare"
+        case directional = "Directional Blur", shadow = "Drop Shadow"
+        case noir = "Noir", instant = "Instant Film", silver = "Silver Print"
+        case halation = "Halation", rays = "Light Streaks"
+        case ink = "Comic Ink", poster = "Posterize", sharp = "Crisp Detail"
+        case splitTone = "Cyan & Copper", dusk = "Blue Hour"
+        var is101: Bool {
+            [.noir, .instant, .silver, .halation, .rays, .ink, .poster, .sharp, .splitTone, .dusk].contains(self)
+        }
+        var category: Category {
+            switch self {
+            case .noir, .instant, .silver, .grain, .chrome, .fade, .mono, .sepia: .film
+            case .halation, .rays, .vignette, .glow, .leak, .flare, .shadow: .light
+            case .ink, .poster, .sharp, .blur, .directional, .mosaic: .detail
+            case .splitTone, .dusk, .warm, .cool, .mist: .color
+            }
+        }
+        var isNew: Bool { is101 || [.grain, .leak, .flare, .directional, .shadow].contains(self) }
+    }
+    enum Category: String, CaseIterable, Sendable {
+        case film = "Film", light = "Light", detail = "Detail", color = "Color"
+    }
+    enum Blend: String, Codable, CaseIterable, Sendable {
+        case normal = "Normal", multiply = "Multiply", screen = "Screen", overlay = "Overlay"
+        case softLight = "Soft Light", difference = "Difference"
     }
     var kind: Kind
     var intensity = 1.0
     var enabled = true
-    var valid: Bool { (0...1).contains(intensity) }
+    var blendMode: Blend?
+    var degrees: Double?
+    var valid: Bool { (0...1).contains(intensity) && (-180...180).contains(degrees ?? 0) }
+    var usesCreative77: Bool { kind.isNew || degrees != nil || blendMode != nil }
+}
+
+extension NLESequence {
+    var usesCreative77: Bool {
+        marks.contains { $0.title?.usesCreative77 == true } ||
+        pictureLayers?.contains { $0.effect.usesCreative77 } == true ||
+        tracks.contains { track in track.clips.contains { clip in
+            clip.blendMode != nil || clip.pictureEffects?.contains { $0.usesCreative77 } == true
+        } }
+    }
 }
 
 struct PictureLayer: Codable, Equatable, Identifiable, Sendable {
@@ -1061,6 +1207,30 @@ enum NLESpeedIssue: LocalizedError {
 }
 
 extension NLEClip {
+    /// Rides are in local timeline ticks. Moving a whole clip keeps its
+    /// local time. Only a new In point needs a new origin. Retain the
+    /// interpolated value at the cut even when no key lands exactly there.
+    mutating func rebaseAutomation(from originalStart: Int64) throws {
+        guard start != originalStart, var curves = audio?.studio?.rides else { return }
+        let delta = start - originalStart
+        for i in curves.indices {
+            let curve = curves[i]
+            var keys = [SoundRide.Key]()
+            if let first = curve.keys.first, first.t < delta,
+               !curve.keys.contains(where: { $0.t == delta }) {
+                keys.append(.init(t: 0, value: curve.read(delta)))
+            }
+            for key in curve.keys where key.t >= delta {
+                guard let t = Int64(exactly: Int128(key.t) - Int128(delta)) else {
+                    throw NLEProject.Failure.invalidEdit
+                }
+                keys.append(.init(t: t, value: key.value))
+            }
+            curves[i].keys = keys
+        }
+        audio?.studio?.rides = curves
+    }
+
     /// Preserve source time when splitting either side of a ramp.
     func speedSlice(_ from: Int64, _ to: Int64) throws -> Self {
         guard start <= from, from < to, to <= end else { throw NLESpeedIssue.edge }
@@ -1078,6 +1248,7 @@ extension NLEClip {
         result.start = from
         result.duration = to - from
         result.ramp = ramp?.slice(a, b)
+        try result.rebaseAutomation(from: start)
         if from != start { result.transition = nil; result.audioCrossfade = nil }
         return result
     }
@@ -1112,5 +1283,445 @@ struct NLETrackIndex: Sendable {
             if clips[middle].start < span.upperBound { end = middle + 1 } else { high = middle }
         }
         return clips[start..<end]
+    }
+}
+
+// Optional extensions keep pre-9 project sound unchanged.
+enum AudioGroup: String, Codable, CaseIterable, Sendable {
+    case dialogue = "Dialogue", music = "Music", sfx = "SFX", ambience = "Ambience"
+}
+/// One strictly wet parallel bus. Post-fader sends can receive Direct
+/// and group signals only. The return never feeds itself or the sidechain.
+struct SharedAudioReturn: Codable, Equatable, Sendable {
+    var enabled = false
+    var kind = SoundFX.Kind.reverb
+    var amount = 0.4
+    var db = -6.0
+    var direct = 0.0
+    var sends = [AudioGroup: Double]()
+    static let kinds: [SoundFX.Kind] = [.reverb, .delay, .echo]
+    var valid: Bool {
+        Self.kinds.contains(kind) && (0...1).contains(amount) && (-60...12).contains(db)
+            && (0...1).contains(direct) && sends.values.allSatisfy { (0...1).contains($0) }
+    }
+}
+struct GroupMix: Codable, Equatable, Sendable {
+    var db = 0.0
+    var mute = false, solo = false
+    var fx = [SoundFX]()
+    var valid: Bool { (-60...12).contains(db) && fx.count <= 8 && fx.allSatisfy(\.valid) }
+}
+struct MicRoute: Codable, Equatable, Sendable {
+    var name: String
+    var gainDB = 0.0, pan = 0.0, denoise = 0.0
+    var mute = false, solo = false
+    var destination: Int?  // nil is centre pan to L/R unless an azimuth is set
+    var azimuth: Double?
+    var valid: Bool {
+        (azimuth.map { destination == nil && (-180...180).contains($0) } ?? true) &&
+        (-60...12).contains(gainDB) && (-1...1).contains(pan) &&
+        (0...1).contains(denoise) && (0...7).contains(destination ?? 0)
+    }
+}
+struct SoundBand: Codable, Equatable, Sendable {
+    enum Shape: String, Codable, CaseIterable, Sendable {
+        case bell = "Bell", low = "Low Pass", high = "High Pass", notch = "Notch"
+    }
+    var hz: Double
+    var db = 0.0, q = 0.8
+    var shape = Shape.bell
+    var bypass = false
+    var valid: Bool { (20...20000).contains(hz) && (-18...18).contains(db) && (0.2...12).contains(q) }
+}
+struct SoundFX: Codable, Equatable, Identifiable, Sendable {
+    enum Kind: String, Codable, CaseIterable, Sendable {
+        case echo = "Echo", delay = "Delay", reverb = "Reverb", chorus = "Chorus", flanger = "Flanger"
+        case phaser = "Phaser", distortion = "Distortion", width = "Stereo Width", telephone = "Telephone"
+        case radio = "Radio", underwater = "Underwater", vintage = "Vintage", low = "Low Pass", high = "High Pass"
+        case pitch = "Pitch Shift"
+    }
+    var id = UUID()
+    var kind: Kind
+    var wet = 0.4, amount = 0.6
+    var bypass = false
+    var valid: Bool { (0...1).contains(wet) && (0...1).contains(amount) }
+}
+struct StudioSound: Codable, Equatable, Sendable {
+    enum Mapping: String, Codable, CaseIterable, Sendable {
+        case automatic = "Automatic", split = "Dual Mono", manual = "Manual"
+    }
+    var mapping = Mapping.automatic
+    var insert: SoundInsert?
+    var rides: [SoundRide]?
+    var routes = [MicRoute]()
+    var bands = [80.0, 250, 800, 2500, 5000, 11000].map { SoundBand(hz: $0) }
+    var fx = [SoundFX]()
+    var voice = 0.0, denoise = 0.0, deEss = 0.0, room = 0.0
+    var wind = false
+    var hum = 0
+    var bypass = false
+    var valid: Bool {
+        (rides?.count ?? 0) <= 3 && rides?.allSatisfy(\.valid) != false &&
+        insert?.valid != false && routes.count <= 8 && routes.allSatisfy(\.valid) &&
+        bands.count == 6 && bands.allSatisfy(\.valid) &&
+        fx.count <= 8 && fx.allSatisfy(\.valid) &&
+        [voice, denoise, deEss, room].allSatisfy { (0...1).contains($0) } && [0,50,60].contains(hum)
+    }
+}
+extension NLESettings {
+    var validAudioLayout: Bool {
+        guard (1...8).contains(channels), surround != true || [6, 8].contains(channels) else { return false }
+        guard let channelNames else { return true }
+        return channelNames.count == channels && channelNames.allSatisfy {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+    var audioName: String {
+        if surround == true { return channels == 6 ? "5.1" : "7.1" }
+        return channels == 1 ? "Mono" : channels == 2 ? "Stereo" : "\(channels) discrete"
+    }
+    var outputNames: [String] {
+        guard (1...8).contains(channels) else { return [] }
+        if surround == true { return Array(["L","R","C","LFE","Ls","Rs","Lb","Rb"].prefix(channels)) }
+        if channels <= 2 { return channels == 1 ? ["M"] : ["L","R"] }
+        if let channelNames, channelNames.count == channels { return channelNames }
+        return (1...channels).map { "Ch \($0)" }
+    }
+}
+extension NLESequence {
+    var usesStudioAudio: Bool {
+        mastering?.truePeakGuard == true || settings.channels > 2 || settings.sampleRate == 96000 || audioGroups != nil || audioReturn != nil ||
+        tracks.contains { $0.audioBus != nil || $0.clips.contains { $0.audio?.studio != nil } }
+    }
+    /// Shared by range preflight and the mixer. An echo can pass through
+    /// three consecutive processors before it reaches the master.
+    func audioLookback(for clip: NLEClip, bus: AudioGroup?) -> Int64 {
+        guard clip.audio?.studio != nil || bus != nil || audioGroups != nil || audioReturn != nil ||
+              mastering?.truePeakGuard == true || settings.channels > 2 || settings.sampleRate == 96000
+        else { return 0 }
+        func downstream(_ bus: AudioGroup?) -> Int64 {
+            let group = bus.flatMap { audioGroups?[$0] }
+            var result = group?.fx.reduce(Int64(0)) { $0 + $1.tailTicks } ?? 0
+            if let send = audioReturn, send.enabled,
+               (bus.map { send.sends[$0] ?? 0 } ?? send.direct) > 0 {
+                result += SoundFX.tailTicks(kind: send.kind, amount: send.amount)
+            }
+            return result
+        }
+        // A voice can also control a music path with a longer group delay.
+        var downstreamTicks = downstream(bus)
+        if clip.audio?.role == .voice {
+            downstreamTicks = max(downstreamTicks, downstream(nil))
+            for group in AudioGroup.allCases { downstreamTicks = max(downstreamTicks, downstream(group)) }
+        }
+        return 2 * NLETime.scale + (clip.audio?.studio?.effectTailTicks ?? 0) + downstreamTicks
+    }
+}
+
+extension SoundFX {
+    static func delaySeconds(kind: Kind, amount: Double) -> Double {
+        switch kind {
+        case .delay, .echo: 0.045 + amount * 0.38
+        case .reverb: 0.047
+        case .chorus: 0.035
+        case .flanger: 0.006
+        case .pitch: 0.05
+        default: 0
+        }
+    }
+
+    static func feedback(kind: Kind, amount: Double) -> Float {
+        switch kind {
+        case .echo: 0.31
+        case .reverb: 0.3 + Float(amount) * 0.48
+        default: 0
+        }
+    }
+
+    /// The longest tap bounds a single pass. Include feedback repeats
+    /// until the next pass is below -140 dB relative to the first.
+    static func tailTicks(kind: Kind, amount: Double) -> Int64 {
+        guard (0...1).contains(amount) else { return 0 }
+        let seconds = delaySeconds(kind: kind, amount: amount)
+        let gain = Double(feedback(kind: kind, amount: amount))
+        let passes = gain > 0 ? ceil(log(1e-7) / log(gain)) : 1
+        return Int64(ceil(seconds * passes * Double(NLETime.scale)))
+    }
+
+    var tailTicks: Int64 { bypass || wet == 0 ? 0 : Self.tailTicks(kind: kind, amount: amount) }
+}
+
+extension StudioSound {
+    var effectTailTicks: Int64 {
+        guard !bypass else { return 0 }
+        return fx.reduce(Int64(0)) { $0 + $1.tailTicks }
+    }
+
+}
+struct AudioWaveTarget: Codable, Equatable, Sendable {
+    var label: String
+    var bits = 24
+    var group: AudioGroup?
+    var track: UUID?
+    var direct = false
+    var fxReturn: Bool?
+    var isFXReturn: Bool { fxReturn == true }
+    var isMaster: Bool { group == nil && track == nil && !direct && !isFXReturn }
+    static func targets(_ sequence: NLESequence) -> [Self] {
+        let tracks = sequence.tracks.filter { $0.kind == .audio }
+        var result = [Self(label: "Master")]
+        if tracks.contains(where: { $0.audioBus == nil }) { result.append(Self(label: "Direct", direct: true)) }
+        for g in AudioGroup.allCases where tracks.contains(where: { $0.audioBus == g }) {
+            result.append(Self(label: g.rawValue, group: g))
+        }
+        if sequence.audioReturn?.enabled == true { result.append(Self(label:"FX Return",fxReturn:true)) }
+        for (i,t) in tracks.enumerated() {
+            result.append(Self(label: "Track \(i+1) – \(t.name)", track: t.id))
+        }
+        return result
+    }
+}
+
+struct SoundInsert: Codable, Equatable, Sendable {
+    let name: String
+    let manufacturer: UInt32
+    let subtype: UInt32
+    var blend = 1.0
+    var bypass = false
+    struct Setting: Codable, Equatable, Sendable {
+        let address: UInt64
+        let identifier: String
+        var value: Float
+    }
+    var settings: [Setting]?
+    var valid: Bool {
+        guard (0...1).contains(blend) else { return false }
+        guard let settings else { return true }
+        return settings.count <= 128 && Set(settings.map(\.address)).count == settings.count &&
+            settings.allSatisfy { $0.value.isFinite && !$0.identifier.isEmpty }
+    }
+    var key: String { "VideoNest.AudioUnit.\(manufacturer).\(subtype)" }
+}
+
+struct SoundRide: Codable, Equatable, Sendable {
+    enum Control: String, Codable, CaseIterable, Sendable { case level = "Volume", pan = "Pan", blend = "FX blend" }
+    enum Mode: String, CaseIterable { case read = "Read", touch = "Touch", latch = "Latch", write = "Write" }
+    struct Key: Codable, Equatable, Sendable {
+        var t: Int64
+        var value: Double
+    }
+    var control: Control
+    var keys: [Key] = []
+    var valid: Bool {
+        !keys.isEmpty && keys.count <= 100000 &&
+        keys.allSatisfy { $0.t >= 0 && $0.value.isFinite && bounds.contains($0.value) } &&
+        zip(keys, keys.dropFirst()).allSatisfy { $0.t < $1.t }
+    }
+    var bounds: ClosedRange<Double> {
+        switch control { case .level: -60...12; case .pan: -1...1; case .blend: 0...1 }
+    }
+    var neutral: Double { control == .blend ? 1 : 0 }
+    func read(_ t: Int64) -> Double {
+        guard let a = keys.first, let b = keys.last else { return neutral }
+        if t <= a.t { return a.value }
+        if t >= b.t { return b.value }
+        var lo = 0, hi = keys.count-1
+        while hi-lo > 1 {
+            let mid = lo+(hi-lo)/2
+            if keys[mid].t > t { hi = mid } else { lo = mid }
+        }
+        let x = keys[lo], y = keys[hi]
+        return x.value+(y.value-x.value)*Double(t-x.t)/Double(y.t-x.t)
+    }
+
+    mutating func record(_ take: [Key], mode: Mode, through end: Int64) {
+        guard mode != .read, let first = take.first, let last = take.last else { return }
+        let returnTick = min(end,last.t + NLETime.scale/20)
+        let before = max(0,first.t-NLETime.scale/100)
+        let restore = read(returnTick), old = read(before)
+        if mode == .write { keys = take; return }
+        keys.removeAll { $0.t >= before && (mode == .latch || $0.t <= returnTick) }
+        if first.t > before { keys.append(Key(t:before,value:old)) }
+        keys.append(contentsOf:take)
+        if mode == .touch && returnTick > last.t { keys.append(Key(t:returnTick,value:restore)) }
+        keys.sort { $0.t < $1.t }
+    }
+}
+
+/// Title-only subsequences are materialized at a user's explicit update.
+/// Rendering, copying and queuing always see immutable native title marks.
+enum GraphicLinks77 {
+    struct Issue: LocalizedError {
+        var errorDescription: String?
+        init(_ text: String) { errorDescription = text }
+    }
+
+    private static func ordered(_ project: NLEProject) throws -> [Int] {
+        let ids = Set(project.sequences.map(\.id))
+        var counts = [Int]()
+        var consumers = [UUID: [Int]]()
+        var queue = [Int]()
+        for (i, seq) in project.sequences.enumerated() {
+            var groups = [UUID: NLETitle.Graphic]()
+            var dependencies = Set(seq.tracks.flatMap { $0.clips.compactMap(\.nestedSequence) })
+            for mark in seq.marks {
+                guard let link = mark.title?.graphic else { continue }
+                guard mark.isTitle, mark.subtitle != true, mark.anchor == .sequence, link.offset >= 0,
+                      groups[link.group].map({ $0 == link }) ?? true
+                else { throw Issue("Invalid linked graphic.") }
+                groups[link.group] = link
+                dependencies.insert(link.master)
+            }
+            // An orphan keeps its last picture and can still be detached.
+            dependencies.formIntersection(ids)
+            counts.append(dependencies.count)
+            if dependencies.isEmpty { queue.append(i) }
+            for id in dependencies { consumers[id, default: []].append(i) }
+        }
+        var k = 0
+        while k < queue.count {
+            for i in consumers[project.sequences[queue[k]].id] ?? [] {
+                counts[i] -= 1
+                if counts[i] == 0 { queue.append(i) }
+            }
+            k += 1
+        }
+        guard queue.count == counts.count else { throw Issue("This would create a circular sequence link.") }
+        return queue
+    }
+
+    static func validate(_ project: NLEProject) throws {
+        if project.sequences.contains(where: { $0.marks.contains { $0.title?.graphic != nil } }) {
+            _ = try ordered(project)
+        }
+    }
+
+    static func titles(_ sequence: NLESequence) -> [NLEMark] {
+        sequence.marks.filter { $0.anchor == .sequence && $0.isTitle && $0.subtitle != true && $0.title != nil }
+    }
+
+    static func groups(_ sequence: NLESequence) -> [NLETitle.Graphic] {
+        var seen = Set<UUID>()
+        return sequence.marks.compactMap { mark in
+            guard let link = mark.title?.graphic, seen.insert(link.group).inserted else { return nil }
+            return link
+        }
+    }
+
+    static func consumers(_ project: NLEProject, master: UUID) throws -> [Int] {
+        var changed: Set<UUID> = [master]
+        var result = [Int]()
+        for i in try ordered(project) {
+            let seq = project.sequences[i]
+            if groups(seq).contains(where: { changed.contains($0.master) }) {
+                changed.insert(seq.id)
+                result.append(i)
+            }
+        }
+        return result
+    }
+
+    private static func render(_ master: NLESequence, in target: NLESequence, link: NLETitle.Graphic) throws -> [NLEMark] {
+        let marks = titles(master)
+        guard !marks.isEmpty, link.offset >= 0, target.duration >= link.offset else {
+            throw Issue("Choose a sequence with styled titles and a valid insertion point.")
+        }
+        let sx = Double(target.settings.width) / Double(master.settings.width)
+        let sy = Double(target.settings.height) / Double(master.settings.height)
+        let f = min(sx, sy)
+        return try marks.map { mark in
+            guard mark.end <= target.duration - link.offset, mark.end <= master.duration,
+                  var style = mark.title else {
+                throw Issue("The titles must fit inside both “\(master.name)” and “\(target.name)”.")
+            }
+            var copy = mark
+            copy.id = UUID()
+            copy.start += link.offset
+            copy.end += link.offset
+            style.graphic = link
+            style.x *= sx
+            style.y *= sy
+            style.size = max(6, min(512, style.size * f))
+            style.stroke = min(12, style.stroke * f)
+            style.keys = style.keys?.map { key in
+                var next = key
+                if next.channel == .position {
+                    next.value *= sx
+                    next.y *= sy
+                }
+                return next
+            }
+            copy.title = style
+            return copy
+        }
+    }
+
+    @discardableResult
+    static func link(_ project: inout NLEProject, index: Int, master: UUID, at offset: Int64) throws -> UUID {
+        guard project.sequences.indices.contains(index), let source = project.sequences.first(where: { $0.id == master }),
+              project.sequences[index].id != master else { throw Issue("Choose another sequence.") }
+        let link = NLETitle.Graphic(master: master, group: UUID(), offset: offset)
+        var next = project
+        next.sequences[index].marks += try render(source, in: project.sequences[index], link: link)
+        try validate(next)
+        project = next
+        return link.group
+    }
+
+    static func detach(_ target: inout NLESequence, group: UUID) {
+        for i in target.marks.indices where target.marks[i].title?.graphic?.group == group {
+            target.marks[i].title?.graphic = nil
+        }
+    }
+
+    static func refresh(_ project: inout NLEProject, master: UUID, limit: Int) throws {
+        var next = project
+        var changed: Set<UUID> = [master]
+        var count = project.sequences.reduce(0) { $0 + $1.marks.count }
+        for i in try consumers(project, master: master) {
+            var seq = next.sequences[i]
+            var emitted = Set<UUID>()
+            var result = [NLEMark]()
+            for mark in seq.marks {
+                guard let link = mark.title?.graphic, changed.contains(link.master) else {
+                    result.append(mark)
+                    continue
+                }
+                guard emitted.insert(link.group).inserted else { continue }
+                guard let source = next.sequences.first(where: { $0.id == link.master }) else {
+                    throw Issue("The linked source is missing.")
+                }
+                let replacement = try render(source, in: seq, link: link)
+                result += replacement
+                guard result.count <= limit else { throw Issue("The linked update exceeds the project title limit.") }
+            }
+            count += result.count - seq.marks.count
+            guard count <= limit else { throw Issue("The linked update exceeds the project title limit.") }
+            seq.marks = result
+            next.sequences[i] = seq
+            changed.insert(seq.id)
+        }
+        project = next
+    }
+}
+
+/// Preferences hold a list of independent, value-semantic recipes. A project
+/// always contains a full copy of every step, even if a preset is later removed.
+struct PictureRecipe77: Identifiable, Codable, Equatable, Sendable {
+    let id: UUID
+    let name: String
+    let effects: [PictureEffect]
+    let clipBlend: PictureEffect.Blend?
+
+    var valid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            name.count <= 64 && (1...16).contains(effects.count) && effects.allSatisfy(\.valid)
+    }
+    static func decode(_ data: Data) -> [Self]? {
+        if data.isEmpty { return [] }
+        guard data.count <= 1_048_576,
+              let list = try? JSONDecoder().decode([Self].self, from: data),
+              list.count <= 128, Set(list.map(\.id)).count == list.count, list.allSatisfy(\.valid) else { return nil }
+        return list
     }
 }

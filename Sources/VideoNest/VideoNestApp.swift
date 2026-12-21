@@ -38,6 +38,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     let subtitleMenu = NSMenu(title: "Subtitles")
     private var selectionObservation: AnyCancellable?
     private var displayObservation: AnyCancellable?
+    private let localReceipt = DisplayReceipt()
     private var pendingFiles: [URL] = []
 
 
@@ -94,7 +95,9 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         inputMonitor = NSEvent.addLocalMonitorForEvents(matching: activityEvents) { [weak self] event in
             guard let self else { return event }
             if self.playback.workspace != .player {
-                if event.window === self.window, self.window.isKeyWindow, self.window.attachedSheet == nil,
+                if (event.window === self.window || VideoDisplays.shared.ownsPanel(event.window)),
+                   event.window?.isKeyWindow == true, !(event.window?.firstResponder is NSTextView),
+                   event.window?.attachedSheet == nil, self.window.attachedSheet == nil,
                    event.type == .keyDown, NSApp.modalWindow == nil, !self.editingText {
                     if self.playback.clipEditor?.shortcut?(event) == true { return nil }
                     if event.keyCode == 53, let cancel = self.playback.studioPlayer?.cancelStudio {
@@ -189,6 +192,8 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                    home: home, homeAction: { [weak self] in self?.performHome($0) })
             .install(in: window)
         window.center()
+        playback.requiresDisplayReceipt = true
+        VideoDisplays.shared.attach(window, to: playback)
         reviewPresentation = playback.$showsDuplicates.combineLatest(playback.$workspace)
             .map { $0 || $1 != .player }.removeDuplicates()
             // @Published emits before the new value is stored. A synchronous
@@ -212,7 +217,10 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                     self.window.makeFirstResponder(self.playerView)
                 }
             }
-        selectionObservation = playback.objectWillChange.receive(on: RunLoop.main).map { [weak self] _ in self?.playback.activeFile }.removeDuplicates().sink { [weak self] file in
+        selectionObservation = playback.objectWillChange.receive(on: RunLoop.main).map { [weak self] _ in
+            self?.notePresentation()
+            return self?.playback.activeFile
+        }.removeDuplicates().sink { [weak self] file in
             self?.trackpad.finish()
             self?.stopFrameRepeat()
             self?.cameraMenuItem?.isHidden = file.map(MediaQueue.isCamera) != true
@@ -233,7 +241,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         if SequenceDependencies.shared.needsProtectionChoice {
             let alert = NSAlert()
             alert.messageText = "Protect media from earlier VideoNest profiles?"
-            alert.informativeText = "Before moving or deleting files, VideoNest can check registered Studio projects and queued exports from earlier profiles, including 8.0 test builds. Nothing will be imported or changed in those profiles. You can change this in Settings → Studio."
+            alert.informativeText = "Before moving or deleting files, check registered Studio projects and queued exports from earlier profiles, including 9.0, 10.0, 10.1 and 10.2 test profiles. This check is read-only. Nothing is imported. You can change this in Settings → Media Protection."
             alert.addButton(withTitle: "Include Earlier Profiles")
             alert.addButton(withTitle: "Current Profile Only")
             alert.beginSheetModal(for: window) { response in
@@ -406,7 +414,37 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { readyToClose() }
 
+    private var pendingDisplayTicket: UUID?
+    private weak var pendingDisplayItem: AVPlayerItem?
+    private var pendingDisplayFile: URL?
+    private func notePresentation() {
+        guard playback.needsDisplayReceipt, !playback.externalReview, playback.hasVideo,
+              !playback.cameraActive, playback.engine.hevc == nil, playerView.isReadyForDisplay,
+              let file = playback.activeFile, let item = playback.player.currentItem else {
+            pendingDisplayTicket = nil
+            localReceipt.cancel()
+            return
+        }
+        let ticket = playback.reviewGeneration
+        guard pendingDisplayTicket != ticket || pendingDisplayItem !== item || pendingDisplayFile != file else { return }
+        pendingDisplayFile = file
+        pendingDisplayItem = item
+        pendingDisplayTicket = ticket
+        localReceipt.awaitFrame(in: playerView, item: item, layer: { [weak self] in self?.playerView.currentVideoLayer }, valid: { [weak self, weak item] in
+            guard let self, let item else { return false }
+            let valid = self.playback.player.currentItem === item && self.playback.reviewGeneration == ticket &&
+                self.playerView.isReadyForDisplay && item.status == .readyToPlay
+            if !valid { self.pendingDisplayTicket = nil }
+            return valid
+        }, presented: { [weak self] window in
+            self?.pendingDisplayTicket = nil
+            self?.playback.acknowledgePicture(file, generation: ticket, external: false, window: window)
+        })
+    }
+
     func windowWillClose(_ notification: Notification) {
+        localReceipt.cancel()
+        VideoDisplays.shared.stop()
         stopFrameRepeat()
         restoreCursor()
         frameExportTask?.cancel()
@@ -471,6 +509,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        VideoDisplays.shared.stopWatchingAudio()
         if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
     }
 
@@ -499,8 +538,9 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         picker.allowedContentTypes = [UTType(filenameExtension: EditProject.ext) ?? .data]
         picker.prompt = "Open Project"
         if template {
+            picker.title = "Use Layout from Project"
             picker.prompt = "Use Layout"
-            picker.message = "Choose a multitrack project to reuse its sequence settings and track layout. Media and edits stay in the original."
+            picker.message = "Choose a .vnedit project or saved layout to reuse its sequence settings and tracks. Media and edits stay in the original."
         }
         panel = picker
         picker.beginSheetModal(for: window) { [weak self] response in
@@ -886,7 +926,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
     }
 
-    @objc func previousRated() { if let url = playback.progressTarget { playback.select(url) } }
+    @objc func previousRated() { playback.previousRatedVideo() }
     @objc private func checkPendingMove() { playback.checkPendingMove() }
     @objc private func importPreview() { playback.importPreview() }
     @objc func cameraMode(_ item: NSMenuItem) {
@@ -1123,6 +1163,8 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         addItem("Check Interrupted Move…", #selector(checkPendingMove), "", to: review)
         addItem("Quick Review", #selector(quickReview), "", to: playback)
         let view = addMenu("View", to: main)
+        addMenu("Displays", to: view).delegate = VideoDisplays.shared
+        view.addItem(.separator())
         addItem("Enclosing Folder", #selector(parentFolder), "\u{F700}", to: view)
         addItem("Open Selected Folder", #selector(enterFolder), "\u{F701}", to: view)
         addItem("Back to Previous Folder", #selector(backFolder), "[", to: view)
@@ -1249,7 +1291,12 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private func makeSettingsWindow() -> NSWindowController {
         let window = NSWindow(contentViewController: NSHostingController(rootView: PlayerSettings(playback: playback)))
         window.title = "VideoNest Settings"
-        window.styleMask = [.titled, .closable]
+        window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+        window.contentMinSize = NSSize(width: 760, height: 480)
+        let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1200, height: 850)
+        window.setContentSize(NSSize(width: min(974, max(760, visible.width - 80)),
+                                     height: min(706, max(480, visible.height - 100))))
+        window.setFrameAutosaveName("VideoNest.Settings.65")
         window.tabbingMode = .disallowed
         window.isRestorable = false
         window.center()
@@ -1329,6 +1376,7 @@ extension VideoNestApp {
         case .folder: chooseFolder()
         case .openProject: chooseProject()
         case .newProject: newProject()
+        case .browsePresets: playback.requestProject(browsePresets: true)
         case .recover: recoverProject()
         case .template: presentProjectPicker(template: true)
         case .back: playback.dismissHome()

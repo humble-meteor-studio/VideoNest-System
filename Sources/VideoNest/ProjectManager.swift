@@ -150,7 +150,7 @@ struct ProjectManager: View {
                 if let editor {
                     Button("New Project…") { afterDismiss { editor.requestProject() } }
                     Button("Open Project…") { afterDismiss { editor.chooseProjectTab() } }
-                    Button("Template…") { afterDismiss { editor.chooseProjectTab(template: true) } }
+                    Button("Use Layout…") { afterDismiss { editor.chooseProjectTab(template: true) } }
                         .help("Use the track layout of an existing project, without its media.")
                 } else {
                     if let newProject { Button("New Project…") { afterDismiss(newProject) } }
@@ -270,7 +270,7 @@ struct ProjectManager: View {
         let seq = doc.sequences.first(where: { $0.id == doc.activeSequenceID }) ?? doc.sequences[0]
         Divider()
         Text("Sequences  \(doc.sequences.count)   ·   Tracks  \(seq.tracks.count)   ·   Sources  \(doc.sources.count)")
-        Text("\(seq.settings.colorSpace) · \(seq.settings.bitDepth)-bit SDR").font(.callout)
+        Text(seq.settings.signal.rawValue).font(.callout)
         Text("\(ByteCountFormatter.string(fromByteCount: info.size, countStyle: .file)) linked media · \(info.missing.count) offline")
             .foregroundStyle(info.missing.isEmpty ? Color.secondary : .orange)
         if !info.missing.isEmpty { Text(info.missing.prefix(3).joined(separator: ", ")).font(.caption) }

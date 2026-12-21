@@ -6,5 +6,5 @@ cd "${0:A:h:h}"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-cuts.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
-   Sources/VideoNest/NLE{Model,Operations,CutIndex}.swift Tests/CutReview.swift -o "$scratch/check"
+   Sources/VideoNest/{Analysis77,Ramp77,StudioMotion77}.swift Sources/VideoNest/NLE{Model,Operations,CutIndex}.swift Tests/CutReview.swift -o "$scratch/check"
 "$scratch/check"

@@ -2,11 +2,13 @@
 
 For the most predictable playback, choose **MP4 with H.264 video and AAC audio**. VideoNest plays local files on Apple silicon with macOS 27 or later. It uses macOS playback first and includes a limited compatibility decoder. A file extension identifies a container, and the tracks inside determine whether it plays.
 
-This guide covers 8.1.1 build 61 and earlier samples. The playback tables include results from earlier versions. A file can play through a compatibility path even when macOS cannot generate previews or edit its original tracks.
+This guide covers VideoNest 10.2.0 build 84. The playback tables include results from earlier versions. A file can play through a compatibility path even when macOS cannot generate previews or edit its original tracks.
+
+**Finder file types.** The production app offers alternate handlers for 20 video extensions, including VOB and DIVX, plus eight audio extensions and VNEDIT projects. Choosing VideoNest under **Settings → Playback → Default video player** affects the selected macOS file type. A file association promises neither decoding nor editing. Test the actual picture, sound, seeking and intended output.
 
 ## Studio compatibility copies
 
-In an existing project, [append media](STUDIO-8.1.md) to prepare persistent MOV or MP4 files. A single mixed project was tested with MKV H.264 and AAC, AVI Motion JPEG and PCM, WebM VP9 and Opus, and ASF Motion JPEG and PCM. This test included linked audio, undo, redo and movie export. The table below describes the original files. The multitrack editor uses the prepared copies.
+In an existing project, [append media](Manual/index.html#media) to prepare persistent MOV or MP4 files. A single mixed project was tested with MKV H.264 and AAC, AVI Motion JPEG and PCM, WebM VP9 and Opus, and ASF Motion JPEG and PCM. This test included linked audio, undo, redo and movie export. The table below describes the original files. The multitrack editor uses the prepared copies.
 
 The original filename extension alone cannot establish compatibility. HEVC in MKV and VP8 do not have this editing route. Unsupported tracks, including embedded subtitles that cannot be retained, can prevent preparation. Local captions were tested with 22.05 kHz mono AIFF and 48 kHz stereo WAV in build 60. Review wording and timing before applying a draft.
 
@@ -18,7 +20,7 @@ Read each row as a limited combination. **Native** means the installed macOS fra
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | MOV | H.264, SDR | PCM or silent | Native | Native and generated proxy | Both editors, compatible sources | Restricted multitrack copy when eligible | Multitrack H.264 with PCM or AAC |
 | MP4, M4V or MOV | H.264 | AAC | Native | Native | Both editors, compatible sources | Original editor may copy. Multitrack renders | Multitrack MOV uses PCM, MP4 uses AAC |
-| MP4 or MOV | HEVC | AAC or silent | Native where supported | Native, HDR converted in multitrack | Native import subject to decode | Original editor may copy. Multitrack renders | SDR in multitrack |
+| MP4 or MOV | HEVC | AAC or silent | Native where supported | Native, SDR project preview | Native import subject to decode | Original editor may copy. Multitrack renders | SDR or HEVC HLG with a compatible sequence and encoder |
 | QT or MOV | ProRes | PCM | Earlier sample | Depends on native import | Check source and output individually | No multitrack packet copy | Test before use |
 | MKV | H.264 | AAC, FLAC or silent | Compatibility | Original editor, earlier samples | Original editor on compatible tracks | Earlier silent sample only | Earlier audio samples |
 | MKV | HEVC Main or Main 10, 4:2:0 | AAC-LC or silent | Restricted hardware playback | No Edit route | Unsupported | No | No |
@@ -41,9 +43,9 @@ Automatic uses the first decodable Studio video, including its display orientati
 
 The project records presentation times on a 35,280,000-tick clock. Cuts use an exclusive end. The importer accepts at most four million picture timestamps per source. A VFR preview proxy must retain all presentation times and the total duration. The final render samples the selected sequence frame rate. A fixed-rate export can repeat or omit source pictures.
 
-- **MOV HEVC** uses the macOS HEVC encoder, with Main 10 for 10-bit sequences. **MOV ProRes 422** and **422 HQ** accept half-float render buffers and produce 10-bit 4:2:2 movies. These outputs include floating-point PCM when there is sound. All use Rec.709 SDR. Check encoder support, disk space and the final movie on the intended Mac.
-
-- **Render** writes a QuickTime MOV with H.264 video and, where included, 32-bit floating-point PCM. **Share MP4** renders H.264 with AAC when sound is present. **Audio Only** writes PCM in MOV. The mixer supports mono or stereo at 44.1 or 48 kHz. Alternate soundtracks must be chosen or mixed explicitly. Rendered video is 8-bit Rec.709 SDR. HDR, higher bit depth, original metadata and extra tracks are not preserved. Untagged material can differ in color.
+- **Picture.** Rec.709 SDR supports H.264 (8-bit), HEVC (8-bit or Main 10) and ProRes 422 or 422 HQ (10-bit 4:2:2). For Rec.2100 HLG, select a 10-bit HLG sequence and HEVC Main 10 MOV with a compatible encoder. HLG uses original media. Check the rendered picture on a suitable display. The on-screen preview is SDR.
+- **Sound.** Rendered MOV files can contain 32-bit floating-point PCM. Audio Only supplies PCM in MOV. Choose mono, stereo, 5.1, 7.1 or 3–8 discrete channels at 44.1, 48 or 96 kHz. H.264 MP4 uses AAC when sound is present and requires mono or stereo at 44.1 or 48 kHz. Choose alternate tracks explicitly. Use Delivery Set for a WAV mix or stems in 16-bit, 24-bit or 32-bit float.
+- **Transfer.** OTIO and FCPXML exchange a subset of cuts with local paths. A rendered segment has no extra handles. Linked media may reveal unmasked footage. CMX EDL is limited to simple single-track picture edits. AAF audio (Beta) requires 48 kHz. Check its WAV files, handles, channel order and sync against the reference before use. See [exchange details](Manual/index.html#exchange).
 - **Copy Video** requires one unchanged, unrotated H.264 MOV picture spanning the interval. Its original dimensions and constant frame grid must match the sequence. Reordering, effects, picture keys, in-picture titles and unsafe boundaries rule out this path. Use full sync samples for both boundaries or the source end for Out. **Snap to Keyframe** is an explicit choice. Changed audio can be remixed to PCM when the picture is eligible.
 - **Original Quality** also requires either no audio or one unchanged, aligned linear PCM track from the same source with matching rate and channel count. It copies eligible media packets into a new container. It does not duplicate the original file or promise to retain metadata. Partial re-encoding within compressed picture groups remains outside the delivery choices.
 - **Text** can be rendered into the picture or exported as separate SRT or WebVTT cues. Project styling does not travel in a plain sidecar. Burned captions and titles require rendering. Embedded input subtitles are not automatically transferred.
@@ -61,7 +63,7 @@ This section describes the original editor. For multitrack projects use the [mul
 
 The editor opens unprotected local MP4, M4V and MOV files with tracks macOS can read and combine. For a recovered recording, first save and inspect a repaired copy.
 
-With **Allow Compatibility Playback** enabled, the editor can repackage selected other inputs as private temporary MP4 or MOV files. Allow space for a full working copy of each original plus the output. The original paths stay in the timeline and project. The editor checks the files again before export.
+With **Play additional video formats** enabled, the editor can repackage selected other inputs as private temporary MP4 or MOV files. Allow space for a full working copy of each original plus the output. The original paths stay in the timeline and project. The editor checks the files again before export.
 
 ### Compatibility samples
 
@@ -118,10 +120,10 @@ The output is a flat **1280 × 720 MOV at 30000/1001 fps**. Studio renders the c
 | AVI | Selected Xvid and DivX MPEG-4 Part 2 files with packed or reordered pictures, including B pictures. MP3, 16-bit PCM or no audio. | Indexed, constant frame rate, no delayed audio. DivX 3 and WMA are outside the release profile. |
 | WebM and MKV | VP8 with Opus, Vorbis or no audio. VP9 profile 0 with Opus uses the system decoder. | The VP8 decoder accepts visible pictures only. A hidden reference frame can stop playback. VP9 with Vorbis may offer silent review. |
 | MKV | H.264 with supported FLAC audio. | See the FLAC limits below. |
-| MKV | HEVC Main or Main 10, 4:2:0, with AAC-LC mono/stereo or no audio. | Requires Apple hardware decoding and Allow Compatibility Playback. |
+| MKV | HEVC Main or Main 10, 4:2:0, with AAC-LC mono/stereo or no audio. | Requires Apple hardware decoding and Play additional video formats. |
 | ASF and WMV | Selected Motion JPEG, MPEG-4 Part 2 and H.264 files with compatible audio. | The WMV extension alone does not establish support. Windows Media Video 1, 2 and 3 and WMA audio are not decoded by the release. |
 
-The built-in decoder accepts one video track and at most one mono or stereo audio track. It reads short blocks on demand. A full track list, unusual start offsets, variable frame rates, missing indexes or gaps can prevent playback. Enable **Allow Compatibility Playback** for these paths. A failed fallback cannot restart indefinitely.
+The built-in decoder accepts one video track and at most one mono or stereo audio track. It reads short blocks on demand. A full track list, unusual start offsets, variable frame rates, missing indexes or gaps can prevent playback. Enable **Play additional video formats** for these paths. A failed fallback cannot restart indefinitely.
 
 The decoder keeps the current file open, reads audio and video independently and prepares likely skips using your chosen interval. A distant keyframe or incomplete index can still slow down a jump.
 
@@ -140,7 +142,7 @@ The player also opened standalone AAC, ALAC in M4A, MP3, WAV, FLAC, AIFF, CAF, O
 
 ## Recovery for interrupted H.264 recordings
 
-With **Allow Compatibility Playback** enabled, VideoNest can recover some local MP4, M4V and MOV recordings in memory. **File Information** shows **Recovered H.264 playback** when this happens. The original file stays unchanged.
+With **Play additional video formats** enabled, VideoNest can recover some local MP4, M4V and MOV recordings in memory. **File Information** shows **Recovered H.264 playback** when this happens. The original file stays unchanged.
 
 - VideoNest can use H.264 configuration data inside keyframes to correct a conflicting profile in the file header or follow a change in resolution.
 - When a damaged frame can be identified safely, the previous picture stays on screen until the next independently decodable keyframe. Later frames keep their original timestamps.
@@ -158,13 +160,13 @@ Before the new file appears, VideoNest checks track identities and duration, dec
 
 Compatible MP4 and MOV files continue to use macOS playback.
 
-Enable **Settings → Allow Compatibility Playback** to play supported MKV files through VideoToolbox. VideoNest indexes the original file and sends the compressed pictures directly to the system hardware decoder. It creates no MP4 copy. Use the timeline to seek, the arrow keys to skip while playing and the same keys to step through individual pictures while paused.
+Enable **Settings → Playback → Play additional video formats** to play supported MKV files through VideoToolbox. VideoNest indexes the original file and sends the compressed pictures directly to the system hardware decoder. It creates no MP4 copy. Use the timeline to seek, the arrow keys to skip while playing and the same keys to step through individual pictures while paused.
 
 This path supports one video track with four-byte NAL lengths, a 1 ms Matroska timestamp scale and IDR or CRA access points. The reader limits files to 64 GiB, six hours, one million pictures and one million audio packets, with at most 1.5 million blocks in total. It selects a compatible AAC-LC track, preferring the default. If only unsupported soundtracks are present, **Review Without Audio** is offered after a successful picture check. External subtitles are available. Embedded subtitles, alternate audio selection, HDR output and Dolby Vision are outside this playback path.
 
 ## Verified playback profiles
 
-These specific combinations passed tests with moving pictures, an enabled audio track, seeks in both directions and single-frame steps forward and back on an Apple M5 running macOS 27.2.1. The tests used local constant-frame-rate clips. For MKV and WebM, keep **Settings → Allow Compatibility Playback** enabled. Timing, packet layout, device and codec profile can change the outcome.
+These specific combinations passed tests with moving pictures, an enabled audio track, seeks in both directions and single-frame steps forward and back on an Apple M5 running macOS 27.2.1. The tests used local constant-frame-rate clips. For MKV and WebM, keep **Settings → Playback → Play additional video formats** enabled. Timing, packet layout, device and codec profile can change the outcome.
 
 | File | Tested video and sound | Playback path |
 | --- | --- | --- |
@@ -183,7 +185,7 @@ After a skip in a directly played local video larger than 64 MiB, VideoNest may 
 
 ## Other combinations and limits
 
-Keep **Allow Compatibility Playback** enabled for the following files. Repackaging preserves the original and may take time and free disk space. Turning the option off limits playback to files macOS can open directly.
+Keep **Play additional video formats** enabled for the following files. Repackaging preserves the original and may take time and free disk space. Turning the option off limits playback to files macOS can open directly.
 
 | File | Examples that played | Limits |
 | --- | --- | --- |

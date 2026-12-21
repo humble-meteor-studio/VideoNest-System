@@ -6,6 +6,7 @@ import Combine
 /// Editor-only transport. Each loaded revision owns its own decode cursors.
 /// Explicit ranges keep the supplied order, including intentional overlaps.
 @MainActor final class NLEPlayback: ObservableObject {
+    @Published private(set) var blended77 = false
     @Published private(set) var frame: CGImage?
     // Seeking moves the playhead before the new decode has arrived. Scopes
     // and effect samples may only use the image at its actual presentation time.
@@ -17,8 +18,12 @@ import Combine
     #if NLE_PICTURE_TEST
     var didDeliver: ((Int64, Int64) -> Void)?
     #endif
+    // Only the independent HLG monitor requests extended-range pictures.
+    var referenceHLG = false
     var muted = false { didSet { session?.renderer?.isMuted = muted } }
     private(set) var audioThrough: Int64?
+    private(set) var groupPeaks = [AudioGroup:Float]()
+    private(set) var gainReduction = 0.0
     private(set) var channelPeaks: [Float] = []
     private(set) var trackChannelPeaks = [UUID: [Float]]()
     var trackPeaks: [UUID: Float] { trackChannelPeaks.mapValues { $0.max() ?? 0 } }
@@ -28,11 +33,16 @@ import Combine
     private(set) var overloaded = false
     private var project: NLEProject?
     private var picture: NLEPicture?
+    // A desk change pauses the transport while the first still is decoding.
+    // Only a new seek, playback or unloading the media supersedes that still.
+    private var stillTask: Task<Void, Never>?
     private var task: Task<Void, Never>?
     private var session: Session?
     private var reachedEnd = false
+    private var mediaID = UUID()
+    private var playRate = 1.0
 
-    isolated deinit { task?.cancel(); session?.stop() }
+    isolated deinit { stillTask?.cancel(); task?.cancel(); session?.stop() }
 
     func load(_ project: NLEProject, sequenceID: UUID, at tick: Int64,
               proxies: [UUID: NLESource] = [:], previewOffline: Set<UUID> = []) {
@@ -43,7 +53,7 @@ import Combine
             picture = view
             loadedProxies = proxies
             faders = NLEAudioMixer.Faders(view.sequence)
-            activeProxyIDs = Set(proxies.keys)
+            activeProxyIDs = view.sequence.settings.isHLG ? [] : Set(proxies.keys)
             self.project = project
             seek(tick)
         } catch { self.error = error.localizedDescription }
@@ -84,6 +94,26 @@ import Combine
         faders?.strips[id]?.pan = pan
     }
 
+    func beginScrub(in span: Range<Int64>? = nil, step: Int64 = 1, loop: Bool = false,
+                    valid: @escaping () -> Bool = { true }) -> PreviewScrub? {
+        guard let picture, valid(), step > 0 else { return nil }
+        let length = picture.sequence.duration
+        let bounds = span ?? 0..<length
+        guard bounds.lowerBound >= 0, bounds.upperBound <= length, !bounds.isEmpty else { return nil }
+        let id = mediaID, rate = playRate, resume = playing && span == nil
+        var waiting = false
+        return PreviewScrub.frames(position,in:bounds,move:{ [weak self] tick, final in
+            guard let self, self.mediaID == id, valid() else { return }
+            // Avoid cancelling every decode when events arrive faster than frames.
+            if !final && waiting && self.frameTick == nil && self.error == nil { return }
+            waiting = true
+            self.seek(bounds.lowerBound + (tick - bounds.lowerBound) / step * step)
+        },end:{ [weak self] allow in
+            guard let self, self.mediaID == id, allow, resume, valid() else { return }
+            self.play(rate:rate,loop:loop)
+        })
+    }
+
     func seek(_ tick: Int64) {
         pause()
         guard let picture else { return }
@@ -92,10 +122,13 @@ import Combine
         error = nil
         frameTick = nil
         position = time
-        task = Task { [weak self] in
+        stillTask?.cancel()
+        stillTask = Task { [weak self] in
             do {
-                let image = try await picture.frame(at: time)
+                let image = try await picture.outputFrame(at: time, reference: self?.referenceHLG == true)
+                let fallback = await picture.flowFallback77
                 try Task.checkCancellation()
+                if self?.blended77 != fallback { self?.blended77 = fallback }
                 self?.frameTick = time
                 self?.frame = image
             } catch {
@@ -119,11 +152,16 @@ import Combine
 
     /// The logical cursor survives a source check, including a save during the check.
     func unload(at tick: Int64) {
+        mediaID = UUID()
+        stillTask?.cancel()
+        stillTask = nil
         pause()
         previewOffline = []
         audioThrough = nil
         channelPeaks = []
         trackChannelPeaks = [:]
+        groupPeaks = [:]
+        gainReduction = 0
         loadedProxies = [:]
         faders = nil
         picture = nil
@@ -144,6 +182,9 @@ import Combine
               ranges.allSatisfy({ !$0.isEmpty && $0.lowerBound >= 0 && $0.upperBound <= length })
         else { error = "Choose a valid playback speed and non-empty ranges inside the sequence."; return }
 
+        stillTask?.cancel()
+        stillTask = nil
+        playRate = rate
         let all = ranges.isEmpty ? [0..<length] : (rate > 0 ? ranges : ranges.reversed())
         var initial = all
         if ranges.isEmpty && !reachedEnd {
@@ -152,6 +193,8 @@ import Combine
         }
         reachedEnd = false
         trackChannelPeaks = [:]
+        groupPeaks = [:]
+        gainReduction = 0
         channelPeaks = []
         playing = true
         overloaded = false
@@ -193,7 +236,7 @@ import Combine
         let range: Range<Int64>
         let rate: Double
         let clock = AVSampleBufferRenderSynchronizer()
-        private var meters: [(tick: Int64, peaks: [Float], tracks: [UUID: [Float]])] = []
+        private var meters: [(tick: Int64, peaks: [Float], tracks: [UUID: [Float]], groups: [AudioGroup:Float], reduction: Double)] = []
         var renderer: AVSampleBufferAudioRenderer?
         private var receiver: AVSampleBufferAudioRenderer.Receiver?
         private var sound: Task<Void, Never>?
@@ -245,7 +288,9 @@ import Combine
                     let peak = await mixer.peaks
                     let tracks = await mixer.trackChannelPeaks
                     try Task.checkCancellation()
-                    meters.append((range.lowerBound + start, peak, tracks))
+                    let groups = await mixer.groupPeaks
+                    let reduction = await mixer.reductionDB
+                    meters.append((range.lowerBound + start, peak, tracks, groups, reduction))
                     if meters.count > 512 { meters.removeFirst(128) }
                     let end = CMTimeAdd(next.presentationTimeStamp, next.duration)
                     if end.isNumeric {
@@ -298,7 +343,8 @@ import Combine
             while index <= last {
                 try Task.checkCancellation()
                 let tick = range.lowerBound + (rate > 0 ? index : last - index) * step
-                let image = try await picture.frame(at: tick)
+                let image = try await picture.outputFrame(at: tick, reference: owner?.referenceHLG == true)
+                let fallback = await picture.flowFallback77
                 try Task.checkCancellation()
                 if index == 0 {
                     try await audio()
@@ -309,11 +355,16 @@ import Combine
                     try await wait(until: index * step)
                 }
                 try Task.checkCancellation()
+                if owner?.blended77 != fallback { owner?.blended77 = fallback }
                 owner?.frameTick = tick
                 owner?.frame = image
                 var peaks = [Float](repeating: 0, count: picture.sequence.settings.channels)
                 var trackPeaks = [UUID: [Float]]()
+                var groups = [AudioGroup:Float]()
+                var reduction = 0.0
                 while let entry = meters.first, entry.tick <= tick {
+                    groups.merge(entry.groups,uniquingKeysWith:max)
+                    reduction = max(reduction,entry.reduction)
                     for (id, value) in entry.tracks {
                         for ch in value.indices {
                             let old = trackPeaks[id]?[ch] ?? 0
@@ -325,6 +376,8 @@ import Combine
                     }
                     meters.removeFirst()
                 }
+                owner?.groupPeaks = groups
+                owner?.gainReduction = reduction
                 owner?.channelPeaks = peaks
                 owner?.trackChannelPeaks = trackPeaks
                 if peaks.contains(where: { $0 > 1 }) { owner?.overloaded = true }

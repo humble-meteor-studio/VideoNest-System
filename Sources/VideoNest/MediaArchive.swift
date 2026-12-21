@@ -52,12 +52,7 @@ enum MediaArchive {
         guard !tracks.isEmpty else { return [] }
         let files = try FileManager.default.contentsOfDirectory(at: source.deletingLastPathComponent(),
                                                                  includingPropertiesForKeys: nil)
-        let others = files.filter {
-            $0.lastPathComponent != source.lastPathComponent && MediaQueue.supportedExtensions.contains($0.pathExtension.lowercased())
-        }.map { $0.deletingPathExtension().lastPathComponent.lowercased() }
-        return tracks.map(\.url).filter { track in
-            let stem = track.deletingPathExtension().lastPathComponent.lowercased()
-            return !others.contains { stem == $0 || stem.hasPrefix($0 + ".") }
-        }
+        let owners = SubtitleOwners(files, protectAudio: true)
+        return tracks.map(\.url).filter { owners.otherOwner(of: $0, besides: source) == nil }
     }
 }

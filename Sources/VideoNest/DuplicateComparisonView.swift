@@ -41,6 +41,7 @@ struct DuplicateComparisonView: View {
             }
             controls
         }
+        .previewScrub { player.beginScrub() }
         .task(id: files.map { Input(url: $0.url, offset: offsets[$0.url] ?? 0) }) {
             await player.load(files, offsets: offsets, selected: selected)
         }
@@ -156,7 +157,7 @@ struct DuplicateComparisonView: View {
         guard !tracks.isEmpty else { return "No audio or embedded subtitles" }
         return tracks.prefix(16).map { track in
             [track.codec_type == "audio" ? "Audio" : "Subtitle", track.codec_name?.uppercased(),
-             track.channels.map { "\($0) channels" }, track.sample_rate.map { "\($0) Hz" },
+             track.channels.map { DuplicateText.count($0, "channel") }, track.sample_rate.map { "\($0) Hz" },
              track.language, track.title].compactMap { $0 }.joined(separator: " · ")
         }.joined(separator: "\n")
     }

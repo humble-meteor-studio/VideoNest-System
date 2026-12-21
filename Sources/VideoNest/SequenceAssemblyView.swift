@@ -6,11 +6,15 @@ import SwiftUI
 struct SequenceAssemblyView: View {
     @ObservedObject var model: SequenceEditor
     @Environment(\.dismiss) private var dismiss
-    private enum Page: String, CaseIterable { case nest = "Compound Clips", cameras = "New Multicam", cut = "Switch Angles" }
+    private enum Page: String, CaseIterable { case nest = "Compound Clips", graphics = "Linked Graphics", cameras = "New Multicam", cut = "Live Multicam" }
     @State private var page = Page.nest
     @State private var name = "Compound 1"
     @State private var cameraName = "Multicam 1"
     @State private var sourceID: UUID?
+    @State private var dirty = false
+    @State private var externalOffset: Int64 = 0
+    @State private var externalCorrection: Int64?
+    @State private var masterID: UUID?
     @State private var inputs = [NLECameraAngle]()
     @State private var time: Int64 = 0
     @State private var warning: String?
@@ -37,25 +41,26 @@ struct SequenceAssemblyView: View {
                 ForEach(Page.allCases, id: \.self) { item in
                     Text(item.rawValue).tag(item).disabled(item == .cut && angles.isEmpty)
                 }
-            }.pickerStyle(.segmented).labelsHidden().disabled(work != nil)
+            }.pickerStyle(.segmented).labelsHidden().disabled(work != nil || dirty)
             Group {
                 switch page {
                 case .nest: nesting
+                case .graphics: SequenceGraphicLinks77(model: model, time: time)
                 case .cameras: cameras
-                case .cut: switcher
+                case .cut: LiveMulticamView(model: model, dirty: $dirty, start: time)
                 }
             }.disabled(work != nil || model.busy != nil)
             Spacer(minLength: 0)
-            if let warning { Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            if let warning { Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(2).help(warning) }
             else if let note { Text(note).foregroundStyle(.secondary) }
             Divider()
             HStack {
                 if work != nil { ProgressView().controlSize(.small); Text("Checking cameras…") }
                 Spacer()
-                Button(work == nil ? "Done" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(work == nil ? "Done" : "Cancel") { dismiss() }.disabled(dirty).keyboardShortcut(.cancelAction)
             }
         }
-        .padding(22).frame(width: 720, height: 565)
+        .padding(18).frame(width: 720, height: 565).interactiveDismissDisabled(dirty)
         .onAppear {
             let frame = max(1, model.tick)
             time = model.player.position / frame * frame
@@ -131,167 +136,203 @@ struct SequenceAssemblyView: View {
         } catch { warning = error.localizedDescription }
     }
 
+    private var external: [NLESource] {
+        model.project.sources.filter { $0.audioOnly == true && !model.offline.contains($0.id) }
+    }
+    private var roots: [NLECameraAngle] { inputs.filter { $0.lane == nil } }
+    private func label(_ camera: NLECameraAngle) -> String {
+        guard let n = roots.firstIndex(where: { $0.id == camera.key }), n < 4 else { return "?" }
+        return ["A","B","C","D"][n]
+    }
+    private var chosenMaster: NLECameraAngle? {
+        guard let id = masterID else { return inputs.first }
+        if let angle = inputs.first(where: { $0.id == id }) { return angle }
+        return external.contains { $0.id == id } ? .init(id: id, offset: externalOffset, correction: externalCorrection) : nil
+    }
     private var cameras: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             TextField("Sequence name", text: $cameraName)
-            Text("Choose 2–4 imported videos. A sets the duration and supplies continuous sound when available. Positive offsets delay the camera.").foregroundStyle(.secondary)
+            Text("Pick continuous A, then B–D. Use + for restarts. Adjust delay and end drift per take.").foregroundStyle(.secondary)
             if candidates.count < 2 { Text("Add at least two available video sources using Media Library.") }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(candidates) { source in
-                        cameraRow(source)
-                    }
+                    ForEach(candidates) { source in cameraRow(source) }
                 }
-            }.frame(maxHeight: 208)
+            }.frame(maxHeight: 157)
             HStack {
-                Button("Suggest Audio Sync") { prepare(sync: true) }.disabled(inputs.count < 2)
-                Spacer()
-                Button("Create Multicam") { prepare(sync: false) }.disabled(inputs.count < 2)
-                    .amberPrimary()
+                Picker("Sound master", selection: $masterID) {
+                    Text("A · If available").tag(UUID?.none)
+                    ForEach(inputs.dropFirst()) { angle in
+                        if let source = candidates.first(where: { $0.id == angle.id }) {
+                            Text(source.url.lastPathComponent).tag(Optional(angle.id))
+                        }
+                    }
+                    ForEach(external) { source in Text("Audio · " + source.url.lastPathComponent).tag(Optional(source.id)) }
+                }.onChange(of: masterID) { _, _ in externalOffset = 0; externalCorrection = nil; note = nil; warning = nil }
+                if let source = external.first(where: { $0.id == masterID }) {
+                    offsetBox($externalOffset)
+                    driftBox($externalCorrection, source)
+                }
             }
-            Text("Audio sync searches ±5 seconds. Check each offset before creating the sequence.").font(.caption).foregroundStyle(.secondary)
+            if let choice = chosenMaster, let first = candidates.first(where: { $0.id == inputs.first?.id }),
+               let clip = try? SequenceAssembly.masterClip(choice, duration: first.duration, in: model.project),
+               clip.start != 0 || clip.end != first.duration {
+                Text("Sound covers " + SequenceText.timestamp(clip.start) + " – " + SequenceText.timestamp(clip.end) + ". Silence outside this range.")
+                    .foregroundStyle(.orange).font(.caption)
+            } else {
+                Text("Import a separate recording in Media to use it here. Verify sync offsets before creating.").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Read Timecode") { prepare(sync: true, timecode: true) }
+                Button("Suggest Audio Sync") { prepare(sync: true) }
+                Spacer()
+                Button("Create Multicam") { prepare(sync: false) }.amberPrimary()
+            }.disabled(roots.count < 2 || chosenMaster == nil)
         }
+    }
+
+    private func offsetBox(_ binding: Binding<Int64>) -> some View {
+        HStack(spacing: 5) {
+            TextField("Seconds", value: Binding<Double>(get: { Double(binding.wrappedValue) / Double(NLETime.scale) }, set: {
+                if $0.isFinite, abs($0) <= 86400.0 { binding.wrappedValue = SequenceImport.ticks($0) }
+            }), format: .number.precision(.fractionLength(0...5))).frame(width: 92)
+            Text("s")
+            Stepper("Fine tune", value: binding, in: (-86400*NLETime.scale)...(86400*NLETime.scale),
+                    step: Int(NLETime.scale / 1000)).labelsHidden().help("Adjust by 1 ms")
+        }
+    }
+
+    private func driftBox(_ binding: Binding<Int64?>, _ source: NLESource) -> some View {
+        let factor = Double(source.duration) / Double(NLETime.scale) / 1000
+        return HStack(spacing: 4) {
+            Text("End").foregroundStyle(.secondary)
+            TextField("Drift", value: Binding<Double>(get: {
+                Double(binding.wrappedValue ?? 0) * factor
+            }, set: { value in
+                guard value.isFinite, factor > 0 else { return }
+                let ppm = Int64(max(-10000, min(10000, value / factor)).rounded())
+                binding.wrappedValue = ppm == 0 ? nil : ppm
+            }), format: .number.precision(.fractionLength(0...2))).frame(width: 74)
+            Text("ms")
+        }.help("Additional delay at the end of the entire take. Positive stretches, negative shortens. Maximum ±1%.")
+    }
+
+    private func remove(_ source: NLESource) {
+        if inputs.first?.id == source.id {
+            inputs = []
+            externalOffset = 0
+            externalCorrection = nil
+            masterID = nil
+        } else {
+            inputs.removeAll { $0.id == source.id || $0.lane == source.id }
+            if let id = masterID, !inputs.contains(where: { $0.id == id }), !external.contains(where: { $0.id == id }) {
+                masterID = nil
+            }
+        }
+        note = nil
+        warning = nil
     }
 
     private func cameraRow(_ source: NLESource) -> some View {
         let index = inputs.firstIndex(where: { $0.id == source.id })
         return HStack {
             Button {
-                if let index {
-                    inputs.remove(at: index)
-                    if index == 0 { for i in inputs.indices { inputs[i].offset = 0 } }
-                } else if inputs.count < 4 { inputs.append(.init(id: source.id, offset: 0)) }
+                if index != nil { remove(source) }
+                else if roots.count < 4 && inputs.count < 64 { inputs.append(.init(id: source.id, offset: 0)) }
                 note = nil
                 warning = nil
             } label: {
                 Image(systemName: index == nil ? "circle" : "checkmark.circle.fill")
                     .foregroundStyle(index == nil ? Color.secondary : EditSurfaceStyle.accent)
                 Text(source.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-            }.buttonStyle(.plain).disabled(index == nil && inputs.count == 4).help(source.url.path)
+            }.buttonStyle(.plain).disabled(index == nil && (roots.count == 4 || inputs.count == 64)).help(source.url.path)
             Spacer()
             if let index {
-                Text(["A","B","C","D"][index]).bold()
+                Text(label(inputs[index]) + (inputs[index].lane == nil ? "" : " ↳")).bold()
                 if index > 0 {
-                    TextField("Offset", value: Binding(get: {
-                        Double(inputs.first(where: { $0.id == source.id })?.offset ?? 0) / Double(NLETime.scale)
-                    }, set: { seconds in
-                        if let i = inputs.firstIndex(where: { $0.id == source.id }), i > 0,
-                           seconds.isFinite, abs(seconds) <= 86400 { inputs[i].offset = SequenceImport.ticks(seconds) }
-                    }), format: .number.precision(.fractionLength(0...4))).frame(width: 92)
-                    Text("s")
-                } else { Text("Master").foregroundStyle(.secondary) }
+                    offsetBox(Binding(get: { inputs.first { $0.id == source.id }?.offset ?? 0 }, set: { value in
+                        if let i = inputs.firstIndex(where: { $0.id == source.id }), i > 0 { inputs[i].offset = value }
+                    }))
+                    driftBox(Binding(get: { inputs.first { $0.id == source.id }?.correction }, set: { value in
+                        if let i = inputs.firstIndex(where: { $0.id == source.id }), i > 0 { inputs[i].correction = value }
+                    }), source)
+                } else { Text("Reference · deselect to reset").foregroundStyle(.secondary).font(.caption) }
+            } else if roots.count >= 2 && inputs.count < 64 {
+                Menu("+ Restart") {
+                    ForEach(roots.dropFirst()) { root in
+                        Button("Add take to camera " + label(root)) {
+                            let end = inputs.filter { $0.key == root.id }.compactMap { take in
+                                candidates.first(where: { $0.id == take.id }).map { take.aligned($0.duration) }
+                            }.max() ?? 0
+                            inputs.append(.init(id: source.id, offset: min(86400*NLETime.scale,end), lane: root.id))
+                            note = "Adjust the new start time or read timecode. Takes on the same camera must not overlap."
+                            warning = nil
+                        }
+                    }
+                }.fixedSize()
             }
         }.frame(height: 32).padding(.horizontal, 10).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
     }
 
-    private func prepare(sync: Bool) {
+    private func prepare(sync: Bool, timecode: Bool = false) {
         let choice = inputs
-        let sources = choice.compactMap { angle in candidates.first { $0.id == angle.id } }
+        var sources = choice.compactMap { angle in candidates.first { $0.id == angle.id } }
         let generation = model.generation
-        guard sources.count == choice.count, let first = sources.first else { return }
+        guard sources.count == choice.count, let first = sources.first, let chosenMaster else { return }
+        if let recording = external.first(where: { $0.id == chosenMaster.id }) { sources.append(recording) }
+        guard let selected = sources.first(where: { $0.id == chosenMaster.id }) else { return }
         warning = nil
         note = nil
         work = Task {
             defer { work = nil }
             do {
-                for source in sources { try await NLEMedia.verify(source) }
-                let audio = try await !NLEImport.restrictedAsset(first.url).loadTracks(withMediaType: .audio).isEmpty
+                for source in sources { try Task.checkCancellation(); try await NLEMedia.verify(source) }
+                let audio = try await !NLEImport.restrictedAsset(sync ? first.url : selected.url)
+                    .loadTracks(withMediaType: .audio).isEmpty
                 if sync {
-                    guard audio else { throw SequenceImport.Issue("A has no audio. Set offsets manually.") }
-                    var result = choice
-                    var matched = 0
-                    let reference = NLEClip(sourceID: first.id, start: 0, sourceIn: 0, sourceOut: first.duration)
+                    guard timecode || audio else { throw SequenceImport.Issue("A has no audio. Set offsets manually.") }
+                    let anchor = timecode ? try await CameraSync79.stamp(first) : nil
+                    if timecode && anchor == nil { throw SequenceImport.Issue("No supported QuickTime timecode on A. Try audio sync.") }
+                    var result = choice, extra = chosenMaster
+                    var missed = [String]()
                     for i in sources.indices.dropFirst() {
-                        let video = sources[i]
-                        let external = NLEClip(sourceID: video.id, start: 0, sourceIn: 0, sourceOut: video.duration)
-                        if let estimate = try? await SequenceSyncSignal.estimate(reference: reference, original: first,
-                                                                                 external: external, recording: video) {
-                            result[i].offset = estimate.offset
-                            matched += 1
+                        let source = sources[i]
+                        let original = i < choice.count ? choice[i] : chosenMaster
+                        var updated: NLECameraAngle?
+                        if let anchor {
+                            if let stamp = try? await CameraSync79.stamp(source),
+                               let value = stamp.difference(from: anchor), value < first.duration, value > -source.duration {
+                                updated = original
+                                updated?.offset = value
+                            }
+                        } else {
+                            updated = try? await CameraSync79.refined(original, reference:first, source:source)
                         }
+                        if let updated {
+                            if i < result.count { result[i] = updated } else { extra = updated }
+                        } else { missed.append(source.url.lastPathComponent) }
                         try Task.checkCancellation()
                     }
-                    guard !Task.isCancelled, generation == model.generation else { return }
+                    guard !Task.isCancelled, !model.closed, generation == model.generation else { return }
                     inputs = result
-                    note = "Matched \(matched) of \(sources.count - 1) cameras. Other offsets are unchanged."
+                    if sources.count > choice.count {
+                        externalOffset = extra.offset
+                        externalCorrection = extra.correction
+                    }
+                    if missed.isEmpty {
+                        note = timecode ? "Timecode loaded. Check delay and refine with audio." : "Check proposed delays and end corrections against the recordings."
+                    } else {
+                        warning = "Unmatched · values unchanged for " + missed.joined(separator: ", ")
+                    }
                 } else {
-                    guard !Task.isCancelled, generation == model.generation else { return }
+                    guard !Task.isCancelled, !model.closed, generation == model.generation else { return }
+                    guard audio || selected.id == first.id else { throw SequenceImport.Issue("The selected master has no audio track.") }
                     apply(close: false) { project, i in
-                        try SequenceAssembly.multicam(&project, index: i, angles: choice, audio: audio, name: cameraName)
+                        try SequenceAssembly.multicam(&project, index: i, angles: choice, audio: audio, name: cameraName, master: chosenMaster)
                     }
                     if warning == nil { page = .cut; time = 0 }
                 }
             } catch { if !Task.isCancelled { warning = error.localizedDescription } }
-        }
-    }
-
-    private var switcher: some View {
-        let last = max(0, model.sequence.duration - 1) / model.tick
-        let frame = min(last, time / model.tick)
-        let current = model.sequence.tracks.lazy.flatMap(\.clips).first { $0.angleCut == true && $0.start <= time && time < $0.end }
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("Click a camera at the playhead to cut picture through the next edit. Master sound stays in place.").foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                ForEach(Array(angles.enumerated()), id: \.element.id) { index, angle in
-                    if !model.offline.contains(angle.id), let source = model.project.sources.first(where: { $0.id == angle.id }) {
-                        let tick = Int64(clamping: Int128(time) - Int128(angle.offset))
-                        Button {
-                            apply(close: false) { project, i in
-                                try SequenceAssembly.cut(&project, index: i, angle: angle.id, at: time)
-                            }
-                            if warning == nil { model.player.seek(time) }
-                        } label: {
-                            CameraStill(source: source, tick: tick, label: ["A","B","C","D"][index], active: source.id == current?.sourceID)
-                        }.buttonStyle(.plain).disabled(tick < 0 || tick >= source.duration)
-                    } else { Text("Missing or offline camera") }
-                }
-            }
-            HStack {
-                Button("Previous", systemImage: "backward.frame.fill") { time -= model.tick }.disabled(frame == 0)
-                Slider(value: Binding(get: { Double(frame) }, set: { value in
-                    time = min(last, max(0, Int64(clamping: Int128(value.rounded())))) * model.tick
-                }), in: 0...Double(max(1, last)), step: 1).amberControl()
-                Button("Next", systemImage: "forward.frame.fill") { time += model.tick }.disabled(frame >= last)
-                Text(String(format: "%.3f s", Double(time) / Double(NLETime.scale))).monospacedDigit()
-            }.labelStyle(.iconOnly)
-        }
-    }
-}
-
-private struct CameraStill: View {
-    let source: NLESource
-    let tick: Int64
-    let label: String
-    let active: Bool
-    @State private var image: NSImage?
-    var body: some View {
-        VStack(spacing: 4) {
-            ZStack {
-                Color.black
-                if let image { Image(nsImage: image).resizable().scaledToFit() }
-                else { Text("No preview").foregroundStyle(.secondary) }
-            }.frame(height: 104).clipShape(RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(active ? EditSurfaceStyle.accent : .clear, lineWidth: 3))
-            HStack {
-                Text(label).bold().foregroundStyle(active ? EditSurfaceStyle.accent : .secondary)
-                Text(source.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                Spacer()
-            }.font(.caption)
-        }
-        .task(id: tick) {
-            image = nil
-            guard let frame = source.presentationTime(at: tick), tick >= 0, tick < source.duration else { return }
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !Task.isCancelled else { return }
-            let generator = AVAssetImageGenerator(asset: NLEImport.restrictedAsset(source.url))
-            generator.maximumSize = .init(width: 540, height: 320)
-            generator.requestedTimeToleranceBefore = .zero
-            generator.requestedTimeToleranceAfter = .zero
-            generator.appliesPreferredTrackTransform = true
-            let time = CMTime(value: frame, timescale: CMTimeScale(NLETime.scale))
-            if let result = try? await generator.image(at: time), !Task.isCancelled {
-                image = NSImage(cgImage: result.image, size: .zero)
-            }
         }
     }
 }

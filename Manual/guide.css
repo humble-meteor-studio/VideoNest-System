@@ -43,7 +43,6 @@ h1{font-size:clamp(29px,3vw,40px)}
 h2{font-size:22px;margin:32px 0 14px;scroll-margin-top:94px}
 .intro{padding:10px 3.6%;background:#1b1e24;border:1px solid #363943;border-radius:14px;justify-content:space-between}
 .intro>div{padding:16px 0}
-.intro svg{width:43%;max-width:370px}
 .intro b{font-size:11px;letter-spacing:.13em;color:var(--gold)}
 .intro h2{margin:8px 0;font-size:clamp(23px,2.2vw,32px)}
 .intro p{margin:0 0 18px;color:#bcc0c8;font-size:15px}
@@ -76,21 +75,22 @@ figure img,dialog img{width:100%;display:block;border-radius:8px}
 dialog{background:#191b20;border:1px solid var(--line);border-radius:12px;width:96vw;padding:8px}
 dialog::backdrop{background:#000c}
 #menu{display:none}
-@media(max-width:1050px){.tasks{grid-template-columns:1fr}.intro svg{width:38%}}
+@media(max-width:1050px){.tasks{grid-template-columns:1fr}}
 @media(max-width:800px){#menu{display:block}nav{display:none;box-shadow:8px 20px 36px #0007}nav.open{display:flex}main{margin:0;padding:26px 18px}header{padding:0 12px;gap:6px}header span,label kbd{display:none}label{width:42vw}header img{width:28px}header a{font-size:16px}}
-@media(max-width:560px){.intro svg{display:none}.intro{padding:6px 18px}td{padding:6px 3px}label{flex:1;min-width:0}header a{gap:4px}}
+@media(max-width:560px){.intro{padding:6px 18px}td{padding:6px 3px}label{flex:1;min-width:0}header a{gap:4px}}
 @media print{header,nav,#trail,.related,dialog{display:none}main{margin:0;padding:0}*{color:black!important;background:white!important}figure,li,tr{break-inside:avoid}}
 .toc{background:#191b20;border:1px solid var(--line);border-radius:10px;padding:15px 20px;margin-top:24px}
 .toc strong,.toc a{display:block;font-size:15px}
 .toc strong{margin-bottom:6px}
 .toc a{padding:3px 0;text-decoration:none;color:#ccd1da}
-.toc a:hover,.tasks a:hover span{color:var(--gold)}
+.toc a:hover,.tasks a:hover>span{color:var(--gold)}
 h2[tabindex]{outline:none}
 .zoom:hover{border-color:var(--gold)}
 figcaption{margin-top:8px}
 figcaption small{display:block;margin-top:4px}
 dialog{background:#1e1e1e}
 article{overflow-wrap:anywhere}
+#results aside a{display:inline;padding:0;border:0;text-decoration:underline}
 @media print{.toc,figcaption small{display:none}.zoom,dialog{background:#1e1e1e!important;print-color-adjust:exact}}
 .browse,.tools,.related,.legend{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .browse{margin:22px 0 0;gap:12px 20px;font-size:14px}
@@ -127,3 +127,17 @@ article{overflow-wrap:anywhere}
 .key{padding:0 8px}
 @media(max-width:560px){.browse select{margin:0;width:100%}.tools button{padding:6px}.tools{font-size:12px}.level{margin-top:5px}}
 @media print{.browse,.legend b,.pin{print-color-adjust:exact}.pin,.legend b{background:#f8bb3f!important}.browse{display:none}}
+
+/* Studio tool finder */
+.intro{gap:20px;padding:20px 24px;background:linear-gradient(115deg,#22262e,#17191e)}
+.intro .hero{width:44%;border-radius:8px;box-shadow:0 6px 20px #0006}
+.workflow{display:grid;grid-template-columns:repeat(5,1fr);margin:18px 0 0;border:1px solid #393d46;border-radius:10px;overflow:hidden}
+.workflow button{font:600 14px system-ui;color:#e3e5e9;background:#1e2128;padding:14px 0;border:0;border-right:1px solid var(--line);cursor:pointer}
+.workflow button:last-child{border:0}
+.workflow b{color:var(--gold);margin-right:4px;font-variant-numeric:tabular-nums}
+.workflow button:hover,.workflow button[aria-expanded=true]{background:#393225;color:#ffcf77;box-shadow:inset 0 -2px var(--gold)}
+.workflow button:focus-visible{outline-offset:-3px}
+#stage-tools:not([hidden]){display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px;padding:14px 4px 0}
+#stage-tools a{text-decoration:none}
+#stage-tools a:hover{text-decoration:underline}
+@media(max-width:680px){.workflow button{font-size:12px;padding:9px 0}.workflow b{display:block;margin:0 0 3px}.intro{padding:10px 18px}.intro .hero{display:none}}

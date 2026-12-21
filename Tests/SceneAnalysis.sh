@@ -8,7 +8,7 @@ ff=${1:A}
 scratch=$(mktemp -d "${2:-${TMPDIR:-/tmp}}/vn-analysis.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 cd "${0:A:h:h}"
-files=(Sources/VideoNest/{NLEModel,NLEImport,SceneAnalysis}.swift Tests/SceneAnalysisChecks.swift)
+files=(Sources/VideoNest/{NLEModel,Analysis77,Ramp77,StudioMotion77,NLEImport,SceneAnalysis}.swift Tests/SceneAnalysisChecks.swift)
 shasum -a 256 "${files[@]}" Tests/SceneAnalysis.sh
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 "${files[@]}" -o "$scratch/check"
 cd "$scratch"

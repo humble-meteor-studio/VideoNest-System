@@ -12,7 +12,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
 mkdir home tmp
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/" NSUnbufferedIO=YES
-files=("$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer}.swift
+files=("$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Import,AudioMixer,Picture,ExportJob,Writer}.swift
        "$src/Camera/ExportDestination.swift" "$tests/NLEStream.swift")
 shasum -a 256 "${files[@]}" "$tests/NLEStream.sh"
 mkdir source

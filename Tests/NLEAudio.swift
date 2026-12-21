@@ -9,6 +9,7 @@ import AVFoundation
     static func main() async {
         do {
             try await exercise()
+            try await studio9()
             print("PASS")
         } catch {
             print("FAIL", error)

@@ -72,6 +72,11 @@ struct CameraPresentation: Sendable {
     presentation = UUID()
     presentedMaster = false
   }
+  // Revalidate the local monitor after external review stops, even when paused.
+  func resumeLocalReview() {
+    invalidatePresentation()
+    canvas?.needsDisplay = true
+  }
   private var sampleWasMuted: Bool?
   var onReady: (() -> Void)?
   var onSamplesEnded: ((Bool) -> Void)?
@@ -442,7 +447,14 @@ struct CameraPresentation: Sendable {
     onRecordingChanged?()
   }
 
+  private var outputInterrupted = false
+  func pauseForOutputChange() {
+    outputInterrupted = true
+    if !loading { pause() }
+  }
+
   func openIntegrated(_ take: Take, at frame: Int = 0, autoplay: Bool = false) {
+    outputInterrupted = false
     if current != nil { closeIntegrated() }
     current = take
     let token = generation
@@ -485,7 +497,7 @@ struct CameraPresentation: Sendable {
         try display(pair, source)
         loading = false
         loadProxy(source, for: current)
-        if autoplay { toggle() }
+        if autoplay && !outputInterrupted { toggle() }
         onReady?()
       } catch { if !Task.isCancelled && generation == token { fail(error) } }
     }

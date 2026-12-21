@@ -114,7 +114,7 @@ struct NLEPortableView: View {
             Text("Collect Project Media").font(.title2.bold())
             if let result {
                 Text("Verified all selected files with SHA-256.")
-                Text("Move the whole folder together. Open Project.vnedit to start a new editable copy.")
+                Text("Move the whole folder together. Open Project.vnedit to start a new editable copy. See Handoff.txt for dependencies.")
                 Text(result.path).textSelection(.enabled)
                 HStack {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([result]) }
@@ -123,6 +123,10 @@ struct NLEPortableView: View {
                 }
             } else {
                 Group {
+                    let units = project.sequences.flatMap(\.tracks).flatMap(\.clips).compactMap { $0.audio?.studio?.insert?.name }
+                    if !units.isEmpty {
+                        Text("Audio Units to install locally: " + Set(units).sorted().joined(separator: ", ")).foregroundStyle(.orange)
+                    }
                     Text("All sequences, titles and marks are included. Sources used by clips or marks are required.")
                     if !omittedLUTs.isEmpty {
                         Text("LUTs requiring a local copy after transfer: " + omittedLUTs.joined(separator: ", "))

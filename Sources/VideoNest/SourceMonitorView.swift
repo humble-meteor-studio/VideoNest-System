@@ -27,8 +27,9 @@ struct SourceMonitorView: View {
                         .multilineTextAlignment(.center).padding(8)
                 }
             }.foregroundStyle(.white).clipped()
+                .previewScrub { beginSourceScrub() }
             VStack(spacing: 4) {
-                scrubber.frame(height: 20)
+                scrubber.frame(height: 20).previewScrub { beginSourceScrub() }
                 if let shot = viewer.shot {
                     if viewer.comparing {
                         HStack(spacing: 6) {
@@ -104,6 +105,19 @@ struct SourceMonitorView: View {
                 }.disabled(model.busy != nil)
             }
         }.padding(.horizontal, 12).frame(height: 32)
+    }
+
+    private func beginSourceScrub() -> PreviewScrub? {
+        guard model.busy == nil, viewer.ready, viewer.source?.isStill != true, viewer.limit > 0 else { return nil }
+        let id = viewer.openID, resume = viewer.playing
+        if model.player.playing { model.player.pause() }
+        return PreviewScrub.frames(viewer.position,in:0..<viewer.limit,move:{ [weak viewer, weak model] tick, _ in
+            guard let viewer, viewer.openID == id, model?.busy == nil else { return }
+            viewer.seek(tick)
+        },end:{ [weak viewer, weak model] allow in
+            guard let viewer, viewer.openID == id, model?.busy == nil, allow, resume, !viewer.playing else { return }
+            viewer.toggle()
+        })
     }
 
     private var scrubber: some View {

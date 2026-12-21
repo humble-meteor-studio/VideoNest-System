@@ -30,6 +30,17 @@ struct SequenceAudioInspector: View {
                 Text("\(target.count) audio clips · " + (scope == .all ? "All" : "Selection"))
                     .font(.caption).foregroundStyle(.secondary)
                 tracks(target, files)
+                if target.count == 1, let clip = target.first {
+                    let seq = model.sequence.id
+                    let key = SequenceAudioDrafts.Target(seq,clip:clip.id)
+                    SoundMappingView(model:model,clip:clip,settings:Binding(get:{
+                        model.audioDrafts.settings(clip,in:seq)
+                    },set:{ model.audioDrafts.set($0,for:clip,in:seq) }))
+                    if model.audioDrafts.contains(key) {
+                        Button("Apply Audio Preview") { model.applyAudio([key]) }
+                        Button("Discard Audio Preview") { model.audioDrafts.discard([key]) }
+                    }
+                }
                 Divider()
                 levels(target)
                 if target.contains(where: { $0.frozenAt != nil }) {
@@ -119,7 +130,14 @@ struct SequenceAudioInspector: View {
             problem = "The audio sources changed. Check them before selecting a track."
             return
         }
-        apply { $0.audioIndex = index == 0 ? nil : index }
+        guard !clips.contains(where:{ model.audioDrafts.contains(.init(model.sequence.id,clip:$0.id)) }) else {
+            problem = "Apply or discard your audio preview before changing streams."
+            return
+        }
+        apply { clip in
+            clip.audioIndex = index == 0 ? nil : index
+            clip.audio?.studio?.mapping = .automatic
+        }
     }
 
     private func setGain(_ value: Double) {

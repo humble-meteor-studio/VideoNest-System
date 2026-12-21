@@ -2,12 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
+import AVFoundation
 
 struct SequenceRecordingView: View {
     @ObservedObject var model: SequenceEditor
     @StateObject private var recording: NLERecording
     @Environment(\.dismiss) private var dismiss
     @State private var guide: CGImage?
+    @State private var choices: [StudioMic] = []
+    @State private var mic: StudioMic?
+    @State private var channel = 0
+    @State private var audition: AVAudioPlayer?
     @State private var inserted = false
     @State private var insertionError: String?
 
@@ -75,6 +80,13 @@ struct SequenceRecordingView: View {
         case .saving:
             ProgressView().controlSize(.small)
         case .saved:
+            Button("Listen") {
+                do {
+                    audition = try AVAudioPlayer(contentsOf: recording.destination)
+                    audition?.play()
+                } catch { insertionError = error.localizedDescription }
+            }
+            Button("Stop") { audition?.stop() }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([recording.destination]) }
             Spacer()
             if !inserted { Button("Add Saved Take", action: add) }
@@ -96,7 +108,23 @@ struct SequenceRecordingView: View {
                 Label(recording.inputName, systemImage: "mic")
                     .lineLimit(1).truncationMode(.middle)
                 Spacer()
-                Text("System input · 48 kHz mono").foregroundStyle(.secondary)
+                Text("48 kHz mono").foregroundStyle(.secondary)
+            }
+            if recording.source == nil {
+                HStack {
+                    Picker("Input",selection:$mic) {
+                        Text("System input").tag(nil as StudioMic?)
+                        ForEach(choices) { choice in Text(choice.name).tag(Optional(choice)) }
+                    }
+                    if let mic {
+                        Picker("Channel",selection:$channel) {
+                            ForEach(0..<mic.channels,id:\.self) { i in Text(String(i+1)).tag(i) }
+                        }.frame(width:112)
+                    }
+                }
+                .disabled(recording.running)
+                .onChange(of:mic) { channel = 0; recording.selectMic(mic,channel:0) }
+                .onChange(of:channel) { recording.selectMic(mic,channel:channel) }
             }
             ZStack {
                 Rectangle().fill(.black)
@@ -134,13 +162,14 @@ struct SequenceRecordingView: View {
             HStack { actions }
         }
         .padding(22).frame(width: 540)
-        .onAppear { model.player.pause(); model.viewer.pause() }
+        .onAppear { model.player.pause(); model.viewer.pause(); choices = StudioMic.list() }
         .onChange(of: recording.phase) { _, phase in
             if phase == .saved && recording.issue == nil { add() }
         }
         .task(id: recording.phase == .recording) { await follow() }
         .interactiveDismissDisabled(recording.running)
         .onDisappear {
+            audition?.stop()
             if recording.phase == .recording { recording.stop() }
             else if recording.phase != .saving { recording.cancel() }
         }

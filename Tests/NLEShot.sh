@@ -10,7 +10,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch"/{A,B,home}
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home"
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
-    Sources/VideoNest/{NLEModel,NLEOperations,NLEShot,NLEImport,SourceMonitor}.swift Tests/NLEShotChecks.swift -o "$scratch/check"
+    Sources/VideoNest/{NLEModel,Analysis77,Ramp77,StudioMotion77,NLEOperations,NLEShot,NLEImport,SourceMonitor}.swift Tests/NLEShotChecks.swift -o "$scratch/check"
 if (( $# == 0 )); then "$scratch/check"; exit; fi
 ff=${1:A}
 cd "$scratch"

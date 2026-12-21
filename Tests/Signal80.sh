@@ -17,7 +17,7 @@ xcrun swiftc -parse-as-library -swift-version 6 -target arm64-apple-macosx27.0 -
 "$ff" -nostdin -loglevel error -n -f lavfi -i "nullsrc=s=1024x256:r=25:d=0.48,format=yuv422p10le,geq=lum='64+876*X/(W-1)':cb='512':cr='512'" \
     -f lavfi -i 'aevalsrc=0.125|-0.0625:s=48000:d=0.48' -c:v prores_ks -profile:v 2 -threads 2 -pix_fmt yuv422p10le \
     -colorspace bt709 -color_trc bt709 -color_primaries bt709 -movflags +write_colr -c:a pcm_s16le gradient.mov
-"$ff" -nostdin -loglevel error -n -f lavfi -i 'testsrc2=s=1024x256:r=25:d=0.48' \
+"$ff" -nostdin -loglevel error -n -f lavfi -i 'testsrc2=s=1024x256:r=25:d=0.80' \
     -c:v prores_ks -profile:v 2 -threads 2 -pix_fmt yuv422p10le -colorspace bt709 -color_trc bt709 -color_primaries bt709 bars.mov
 shasum -a 256 gradient.mov bars.mov > originals
 ./check

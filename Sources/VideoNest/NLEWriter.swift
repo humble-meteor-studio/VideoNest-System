@@ -42,7 +42,7 @@ enum PlaybackPriority {
     }
 }
 
-/// Original sources, never preview proxies. Rec.709 SDR / system codecs / Float32
+/// Original sources, never preview proxies. Rec.709 SDR or Rec.2100 HLG / system codecs / Float32
 /// PCM. Preserve the sequence clock through the muxer.
 enum NLEWriter {
     static func write(_ project: NLEProject, sequenceID: UUID, to url: URL) async throws {
@@ -62,6 +62,13 @@ enum NLEWriter {
         let format = sequence.settings
         let ranges = job.options.ranges.isEmpty ? [part.range] : job.options.ranges
         let length = ranges.reduce(Int64(0)) { $0 + ($1.upperBound - $1.lowerBound) }
+        if let wave = job.options.wav {
+            guard job.options.mode == .audio else { throw StudioWave.Failure.format }
+            let output = try MovieDestination(part.destination, extension: "wav")
+            try await StudioWave.write(project, sequence: sequence, ranges: ranges, target: wave, to: output.temporary)
+            try await finish(job, part, output, sequence, ranges, length, false, true)
+            return
+        }
         let output = try MovieDestination(part.destination, extension: job.options.mode.fileExtension)
         let audioOnly = job.options.mode == .audio
         let hasAudio = sequence.tracks.contains { $0.kind == .audio && !$0.clips.isEmpty }
@@ -83,9 +90,9 @@ enum NLEWriter {
             AVVideoCodecKey: codec,
             AVVideoWidthKey: format.width, AVVideoHeightKey: format.height,
             AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+                AVVideoColorPrimariesKey: format.isHLG ? AVVideoColorPrimaries_ITU_R_2020 : AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: format.isHLG ? AVVideoTransferFunction_ITU_R_2100_HLG : AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: format.isHLG ? AVVideoYCbCrMatrix_ITU_R_2020 : AVVideoYCbCrMatrix_ITU_R_709_2
             ]
         ]
         let main10 = mode == .hevc && format.bitDepth == 10
@@ -105,13 +112,14 @@ enum NLEWriter {
         video.mediaTimeScale = writer.movieTimeScale
         guard writer.canAdd(video) else { throw NLEPicture.Failure.format }
         var attributes = CVPixelBufferCreationAttributes(
-            pixelFormatType: .init(rawValue: (mode.professional || main10) ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA),
+            pixelFormatType: .init(rawValue: format.isHLG ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : (mode.professional || main10) ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA),
             size: .init(width: format.width, height: format.height), compatibility: .metalTexture)
         attributes.backing = .ioSurface
         let pixels = audioOnly ? nil : writer.inputPixelBufferReceiver(for: video, pixelBufferAttributes: attributes)
         let audio: AVAssetWriterInput.SampleBufferReceiver?
         if hasAudio {
-            let audioSettings: [String: Any] = mp4 ? [
+            guard !mp4 || (format.channels <= 2 && format.sampleRate <= 48000) else { throw Verification.track }
+            var audioSettings: [String: Any] = mp4 ? [
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
                 AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: format.channels,
                 AVEncoderBitRateKey: format.channels * 96_000
@@ -121,6 +129,7 @@ enum NLEWriter {
                 AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
                 AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
             ]
+            if let layout = format.coreAudioLayout { audioSettings[AVChannelLayoutKey] = layout }
             let sound = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             guard writer.canAdd(sound) else { throw NLEPicture.Failure.format }
             audio = writer.inputReceiver(for: sound)
@@ -205,6 +214,17 @@ enum NLEWriter {
                 guard let first = formats.first, CMFormatDescriptionGetMediaSubType(first) == expected else {
                     throw Verification.track
                 }
+                if sequence.settings.isHLG {
+                    for description in formats {
+                        func tag(_ key: CFString) -> String? {
+                            CMFormatDescriptionGetExtension(description, extensionKey: key) as? String
+                        }
+                        guard tag(kCMFormatDescriptionExtension_ColorPrimaries) == AVVideoColorPrimaries_ITU_R_2020,
+                              tag(kCMFormatDescriptionExtension_TransferFunction) == AVVideoTransferFunction_ITU_R_2100_HLG,
+                              tag(kCMFormatDescriptionExtension_YCbCrMatrix) == AVVideoYCbCrMatrix_ITU_R_2020
+                        else { throw NLESmartRender.Failure("The staged movie has incomplete Rec.2100 HLG tags.") }
+                    }
+                }
             } else if job.options.mode == .mp4 {
                 let descriptions = try await track.load(.formatDescriptions)
                 guard let format = descriptions.first,
@@ -213,7 +233,7 @@ enum NLEWriter {
             }
             let reader = try AVAssetReader(asset: asset)
             let settings: [String: Any] = picture
-                ? [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+                ? [kCVPixelBufferPixelFormatTypeKey as String: sequence.settings.isHLG ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA]
                 : [AVFormatIDKey: kAudioFormatLinearPCM]
             let input = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
             guard reader.canAdd(input) else { throw Verification.track }
@@ -365,7 +385,7 @@ enum NLESmartRender {
               sequence.settings.colorSpace == "Rec.709", sequence.settings.bitDepth == 8,
               clip.x == 0, clip.y == 0, clip.scale == 1, clip.opacity == 1,
               clip.transform == nil || clip.transform == NLETransform(),
-              !sequence.hasPictureLayers, clip.pictureEffects?.isEmpty != false, clip.stabilization == nil, !clip.hasSelectiveEffects,
+              !sequence.hasPictureLayers, clip.pictureEffects?.isEmpty != false, clip.stabilization == nil, !clip.hasSelectiveEffects, !clip.advancedPicture,
               clip.adjustments == nil || clip.adjustments == NLEAdjustments(),
               clip.transition == nil, clip.keyframes?.isEmpty != false,
               !sequence.marks.contains(where: { $0.isTitle }) else { return result }
@@ -388,7 +408,7 @@ enum NLESmartRender {
             result.options.reason = nil
             return result
         }
-        guard sequence.mastering == nil, sounds.count == 1, let (audioTrack,sound) = sounds.first,
+        guard !sequence.usesStudioAudio, sequence.mastering == nil, sounds.count == 1, let (audioTrack,sound) = sounds.first,
               !audioTracks.contains(where: { $0.solo == true }), audioTrack.muted != true,
               (audioTrack.gain ?? 1) == 1, (audioTrack.pan ?? 0) == 0,
               sound.sourceID == source.id, sound.start <= range.lowerBound, sound.end >= range.upperBound,
@@ -434,10 +454,12 @@ enum NLESmartRender {
             guard writer.canAdd(input) else { throw Failure(changedAudio) }
             sound = writer.inputReceiver(for: input)
         } else if mode == .remix && sequence.tracks.contains(where: { $0.kind == .audio && !$0.clips.isEmpty }) {
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            var audioSettings: [String:Any] = [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: settings.sampleRate,
                 AVNumberOfChannelsKey: settings.channels, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
-                AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])
+                AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
+            if let layout = settings.coreAudioLayout { audioSettings[AVChannelLayoutKey] = layout }
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             guard writer.canAdd(input) else { throw Failure(changedAudio) }
             sound = writer.inputReceiver(for: input)
         } else { sound = nil }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AVFoundation
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -110,6 +111,7 @@ import UniformTypeIdentifiers
     @Published var previewRange = false
     var shortcut: ((NSEvent) -> Bool)?
     let player = AVPlayer()
+    let scrubFrames = QuickScrubFrames()
     private var operation: Task<Void, Never>?
     private(set) var prepared: ClipExport.Plan?
     private var candidates: [ClipExport.Plan] = []
@@ -123,6 +125,8 @@ import UniformTypeIdentifiers
     private var pendingDrag: EditTimeline?
     private var clock = EditSampleClock(tracks: [:], mappings: [:])
     @Published private(set) var outputPreview: AVQueuePlayer?
+    private var previewEnd: AnyCancellable?
+    private var previewPlans = [ClipExport.Plan]()
     private var original: EditTimeline?
     private var projectRevision: EditDraft.Revision?
     private(set) var detachedDocument = false
@@ -247,17 +251,34 @@ import UniformTypeIdentifiers
         }
     }
 
+    var projectSaveLabel: String {
+        if offlineProject != nil { return "Save Offline Copy…" }
+        return projectURL == nil ? "Save Project…" : "Save New Revision…"
+    }
+
     func saveProject() { saveProject(to: nil) }
 
     private func projectDestination(source: URL, offline: Bool) -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: EditProject.ext) ?? .data]
         panel.directoryURL = offline ? .documentsDirectory : (projectURL ?? source).deletingLastPathComponent()
-        panel.nameFieldStringValue = source.deletingPathExtension().lastPathComponent
-            + (offline ? " - Offline" : (projectURL == nil ? "" : " - Revision")) + "." + EditProject.ext
+        let name = (projectURL ?? source).deletingPathExtension().lastPathComponent
+        let stem = name.replacingOccurrences(of: #" - Revision( [0-9]+)?$"#, with: "", options: .regularExpression)
+        let suffix = offline ? " - Offline" : (projectURL == nil ? "" : " - Revision")
+        let base = (projectURL == nil ? name : stem) + suffix
+        let directory = panel.directoryURL
+        panel.nameFieldStringValue = (1...999).lazy.map {
+            base + ($0 == 1 ? "" : " \($0)") + "." + EditProject.ext
+        }.first { filename in
+            guard let directory else { return true }
+            return !FileManager.default.fileExists(atPath: directory.appendingPathComponent(filename).path)
+        } ?? (base + " " + UUID().uuidString + "." + EditProject.ext)
         if offline {
             panel.prompt = "Save Offline Copy"
             panel.message = "Only edit settings and original file references will be saved. Reconnect the unchanged originals before exporting."
+        } else if projectURL != nil {
+            panel.prompt = "Save New Revision"
+            panel.message = "Save a separate project file and continue editing it. The previous revision stays unchanged."
         } else {
             panel.message = "Use a new name. Projects store local paths and edit settings. Keep the originals in place."
         }
@@ -294,12 +315,27 @@ import UniformTypeIdentifiers
         endOutputPreview()
         cancel()
         stop()
+        scrubFrames.clear()
         player.replaceCurrentItem(with: nil)
     }
 
     private func install(_ state: EditTimeline) async throws {
         guard state.clips.count <= EditProject.clipLimit else { throw EditProject.tooManyClips }
         try media.checkSources(Set(state.clips.map(\.url)))
+        // A split changes the editing decisions but not the pictures or sound.
+        // Keep the decoded frame, waveform and filmstrip across split/undo/redo.
+        if let old = timeline, let prepared, player.currentItem?.status == .readyToPlay,
+           state.settings == old.settings, state.playbackSpans == old.playbackSpans {
+            try prepared.checkSources()
+            candidate = nil
+            if old.clips != state.clips { selectedClip = nil }
+            timeline = state
+            revision += 1
+            if old.time != state.time || abs(player.currentTime().seconds - state.time) > 0.000001 {
+                seek(state.time)
+            }
+            return
+        }
         var settings = state.settings
         settings.audioOnly = false
         let plan = try await ClipExport.prepare(state.clips, settings: settings, preparedURLs: preparedURLs)
@@ -319,6 +355,7 @@ import UniformTypeIdentifiers
         clock = EditSampleClock(tracks: sources, mappings: timing)
         audioTracks = count
         prepared = plan
+        scrubFrames.clear()
         player.replaceCurrentItem(with: plan.playerItem())
         candidate = nil
         if timeline?.clips != state.clips { selectedClip = nil }
@@ -391,7 +428,11 @@ import UniformTypeIdentifiers
         }
     }
 
+    private var dragDecoder: PreviewDecoder?
+
     func stop() {
+        dragDecoder = nil
+        scrubFrames.finish()
         player.pause()
         isPlaying = false
         previewRange = false
@@ -400,16 +441,24 @@ import UniformTypeIdentifiers
 
     func seek(_ seconds: Double) { seek(seconds, showLastIncludedFrame: false) }
 
-    private func seek(_ seconds: Double, showLastIncludedFrame: Bool) {
-        guard let t = timeline else { return }
-        stop()
+    func scrubPlayhead(_ seconds: Double) { seek(seconds, showLastIncludedFrame:false, dragging:true) }
+
+    private func seek(_ seconds: Double, showLastIncludedFrame: Bool, dragging: Bool = false) {
+        guard let t = timeline, seconds.isFinite else { return }
+        if !dragging || dragDecoder == nil { stop() }
+        if dragging && dragDecoder == nil { dragDecoder = PreviewDecoder() }
         let x = min(max(seconds, 0), t.duration)
         timeline?.time = x
         // Preview the included side of an exclusive Out without moving the
         // logical boundary. A repeated O or a contiguous I must use that edge.
         let shown = showLastIncludedFrame ? max(t.start, x - 0.00001) : x
         guard let target = try? ClipExport.presentationTime(min(shown, max(0, t.duration - 0.00001))) else { return }
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        if let dragDecoder {
+            scrubFrames.update(player, timeline: t, target: target.seconds, transform: prepared?.previewTransform ?? .identity)
+            dragDecoder.seek(player, seconds:target.seconds, final:false)
+        } else {
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
     }
 
     func step(_ delta: Int) {
@@ -485,11 +534,14 @@ import UniformTypeIdentifiers
         if pendingDrag == nil { pendingDrag = old }
         candidate = nil
         timeline = t
-        seek(first ? t.start : t.end, showLastIncludedFrame: !first)
+        seek(first ? t.start : t.end, showLastIncludedFrame: !first, dragging: dragging)
         if !dragging { finishDrag() }
     }
 
     func finishDrag() {
+        scrubFrames.finish()
+        dragDecoder?.finish(player)
+        dragDecoder = nil
         if let old = pendingDrag, let t = timeline, old.start != t.start || old.end != t.end { history.record(old) }
         pendingDrag = nil
     }
@@ -536,7 +588,22 @@ import UniformTypeIdentifiers
     func confirmSave(_ output: Output = .selection) { prepareOutput(output, preview: false) }
     func previewOutput(_ output: Output = .selection) { prepareOutput(output, preview: true) }
 
+    // AVQueuePlayer normally consumes its last item. Keep the final item
+    // attached and rewind, so the sheet remains playable without re-exporting.
+    func replayOutput(play: Bool = true) {
+        guard let queue = outputPreview, !previewPlans.isEmpty else { return }
+        queue.pause()
+        if queue.items().count != previewPlans.count {
+            queue.replaceCurrentItem(with: previewPlans[0].playerItem())
+            for plan in previewPlans.dropFirst() { queue.insert(plan.playerItem(), after:nil) }
+        }
+        queue.seek(to:.zero, toleranceBefore:.zero, toleranceAfter:.zero)
+        if play { queue.play() }
+    }
+
     func endOutputPreview() {
+        previewEnd = nil
+        previewPlans.removeAll()
         outputPreview?.pause()
         outputPreview?.removeAllItems()
         outputPreview = nil
@@ -546,7 +613,7 @@ import UniformTypeIdentifiers
         guard let t = timeline, busy == nil else { return }
         stop()
         candidate = nil
-        run("Checking output…") {
+        run("Checking output…") { [self] in
             let groups: [[EditTimeline.Clip]]
             switch output {
             case .entireEdit: groups = [t.clips]
@@ -571,6 +638,20 @@ import UniformTypeIdentifiers
                 let queue = AVQueuePlayer(items: plans.map { $0.playerItem() })
                 queue.isMuted = self.player.isMuted
                 queue.volume = self.player.volume
+                queue.actionAtItemEnd = .pause
+                self.previewPlans = plans
+                self.previewEnd = NotificationCenter.default.publisher(for:AVPlayerItem.didPlayToEndTimeNotification)
+                    .receive(on:RunLoop.main)
+                    .sink { [weak self, weak queue] notification in
+                        guard let self, let queue, self.outputPreview === queue,
+                              let item = notification.object as? AVPlayerItem, item === queue.currentItem else { return }
+                        if queue.items().count > 1 {
+                            queue.advanceToNextItem()
+                            queue.play()
+                        } else {
+                            self.replayOutput(play:false)
+                        }
+                    }
                 self.outputPreview = queue
                 queue.play()
             } else {

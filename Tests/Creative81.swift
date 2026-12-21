@@ -69,12 +69,12 @@ import SwiftUI
         print("PASS single folder choice, four persistent studio copies, linked audio, undo and redo")
         model.guideVisible = true
         for width in [650, 930, 1300] {
-            let view = NSHostingView(rootView: StudioGuide(model: model) { _ in }.frame(width: CGFloat(width)))
+            let view = NSHostingView(rootView: StudioGuide(model: model, tool: .edit) { _ in }.frame(width: CGFloat(width)))
             view.frame = CGRect(x: 0, y: 0, width: width, height: 44)
             view.layoutSubtreeIfNeeded()
             try check(view.fittingSize.height <= 45, "guide sizing")
         }
-        try check(StudioGuide.Step.allCases.count == 10 && model.project == imported, "guide mutated project")
+        try check(StudioPhase.allCases.count == 5 && model.project == imported, "guide mutated project")
         let music = try await SequenceSync.Input.open(root.appending(path: "music.wav"), project: imported)
         let plan = try SequenceSync.plan(imported, sequenceID: seq.id, input: music, mode: .music,
                                         reference: nil, offset: 0, gain: 0.3, duckMusic: true)

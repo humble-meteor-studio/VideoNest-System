@@ -64,10 +64,7 @@ struct PlayerControls: View {
                 } else {
                     visible || footer.isBottomBarVisible ? 62 : 24
                 }
-                Text(subtitles)
-                    .font(.title3.weight(.medium)).multilineTextAlignment(.center)
-                    .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.black.opacity(0.78), in: .rect(cornerRadius: 6))
+                PlayerSubtitleLabel(text: subtitles)
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.leading, sidebarWidth)

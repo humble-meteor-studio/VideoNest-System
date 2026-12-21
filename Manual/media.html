@@ -30,10 +30,10 @@
 <h2>Design a custom timeline</h2>
 <ol>
   <li>Choose <strong>Custom</strong> or start from an existing preset with <strong>Customize…</strong>. Enter even width and height values from 16 to 8192 pixels. Use <strong>Swap Dimensions</strong> to turn a landscape frame into portrait.</li>
-  <li>Choose <strong>Frame Rate</strong> and 8-bit or 10-bit Rec.709 SDR. Pick a background color or enable <strong>Blur video</strong> and inspect the preview.</li>
-  <li>Set 1–8 video tracks and 1–8 audio tracks. Choose Mono or Stereo and a sample rate of 44.1 or 48 kHz. These track and sound controls are also available under <strong>Automatic → Advanced Settings</strong>.</li>
-  <li>Choose an opening workspace under <strong>Start in</strong>. The <strong>Export</strong> setting selects the initial format in Deliver. You can change it before exporting.</li>
-  <li>Enable <a href="#proxies">Create preview proxies</a> for lower-resolution editing copies. Enable <strong>Auto-save and back up</strong> for recovery drafts during editing and a separate local project backup on save. Keep independent copies of the original media.</li>
+  <li>Choose <strong>Frame Rate</strong>. Under <strong>Color</strong>, select 8-bit or 10-bit Rec.709 SDR, or <a href="#color">10-bit Rec.2100 HLG</a> for HDR delivery. Pick a background color or enable <strong>Blur video</strong> and inspect the preview.</li>
+  <li>Set 1–8 video tracks and 1–8 audio tracks. Open <strong>Audio Settings</strong> and choose mono, stereo, 5.1, 7.1 or 3–8 discrete channels at 44.1, 48 or 96 kHz. These track and sound controls are also available under <strong>Automatic → Advanced Settings</strong>.</li>
+  <li>Choose an opening workspace under <strong>Start in</strong>. The <strong>Export</strong> setting selects the initial format in Deliver. HLG sequences use HEVC Main 10 for movie delivery.</li>
+  <li>Enable <a href="#proxies">Create preview proxies</a> for lower-resolution editing copies in SDR. HLG sequences use original pictures. Enable <strong>Auto-save and back up</strong> for recovery drafts during editing and a separate local project backup on save. Keep independent copies of the original media.</li>
 </ol>
 
 <h2>Save or share a preset</h2>
@@ -67,3 +67,10 @@
 <tr><td>Family &amp; Travel</td><td>3840 × 2160</td><td>25</td><td>2 / 4</td></tr>
 <tr><td>Screen Recording</td><td>2560 × 1440</td><td>30</td><td>3 / 3</td></tr>
 </tbody></table>
+
+<h2>Resolve a mixed selection</h2>
+<ol>
+  <li>Wait for the source check. Compare the ready count with the files you chose. A file that plays in Watch can still need preparation for Studio.</li>
+  <li>Reconnect missing drives or prepare <a href="#proxies">compatible copies</a>. Choose <strong>Check Again</strong> after correcting the source.</li>
+  <li>To continue with fewer files choose <strong>Use … Compatible</strong> only after checking what will be omitted. Verify the opening shot and sequence dimensions before creating the project.</li>
+</ol>

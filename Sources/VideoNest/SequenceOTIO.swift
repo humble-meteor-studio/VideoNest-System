@@ -52,8 +52,10 @@ enum SequenceOTIO {
                 entry["active_media_reference_key"] = "DEFAULT_MEDIA"
                 entry["media_references"] = ["DEFAULT_MEDIA": media]
                 var fields = ["clipID": clip.id.uuidString]
+                if clip.name.isEmpty { fields["unnamed"] = "1" }
                 fields["linkID"] = clip.linkID?.uuidString
                 fields["role"] = clip.audio?.role.rawValue
+                if clip.splitLink == true { fields["split"] = "1" }
                 entry["metadata"] = ["VideoNest": fields]
                 children.append(entry)
                 cursor = clip.end
@@ -69,7 +71,7 @@ enum SequenceOTIO {
         var stack = item("Stack.1", "tracks")
         stack["children"] = tracks
         let timeline: Object = ["OTIO_SCHEMA": "Timeline.1", "name": seq.name,
-            "metadata": Object(), "global_start_time": time(0), "tracks": stack]
+            "metadata": ["VideoNest": ["width": seq.settings.width, "height": seq.settings.height]], "global_start_time": time(0), "tracks": stack]
         return try JSONSerialization.data(withJSONObject: timeline, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 }

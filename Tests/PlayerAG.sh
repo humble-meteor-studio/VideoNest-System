@@ -39,7 +39,7 @@ else
     plutil -replace CFBundleIdentifier -string app.humblemeteor.videonest.tests.ag "$plist"
     plutil -remove CFBundleDocumentTypes "$plist"
     plutil -insert VideoNestReleaseChannel -string "Local Test" "$plist"
-    cp -X "${tests:h}/Brand/AppIcon.icns" "$app/Contents/Resources/"
+    cp -X "${tests:h}/Brand/AppIcon.icns" "${tests:h}/Brand/cinema-skargard.jpg" "$app/Contents/Resources/"
 fi
 xcrun swiftc -parse-as-library "${flags[@]}" -swift-version 6 -target arm64-apple-macosx27.0 \
     -module-cache-path "$core/modules" -I "$core" -L "$core" -lPlayerCore "$tests/PlayerAG.swift" -o "$binary"

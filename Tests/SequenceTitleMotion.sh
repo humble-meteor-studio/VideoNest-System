@@ -10,7 +10,7 @@ cd "$scratch"
 mkdir home tmp
 export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/" NSUnbufferedIO=YES
 src="$root/Sources/VideoNest"
-cp "$src"/NLE{Model,Operations,Document,RevisionFile,Import,AudioMixer,Picture,ExportJob,Writer}.swift \
+cp "$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Operations,Document,RevisionFile,Import,AudioMixer,Picture,ExportJob,Writer}.swift \
     "$src"/Camera/ExportDestination.swift "$root/Tests/SequenceTitleMotion.swift" .
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" *.swift -o check
 ./check seed

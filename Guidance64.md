@@ -1,0 +1,15 @@
+# Studio och Intelligent Guidance · 9.0.0 (64)
+
+Steg 04 visar skillnad mellan genomgången omfattning, öppna varningar, hinder och behov av ny kontroll. Rådet efter en aktuell kontroll utan öppna fynd går till export. På arbetsytan Output räcker den ordinarie knappen Review Export. En kontroll av innehållet kan vara klar medan destinationen fortfarande väntar.
+
+Steg 05 följer kön och kvittona för aktuell projektidentitet, sekvens och innehållsrevision. En bock kräver en verifierad helfilm med bevarad filidentitet. Ett utdrag, ljud och text får en egen symbol. Efter en redigering får den exporterade versionen ligga kvar i Finished. Vägledningen uppdateras efter köändring, appaktivering, frånkopplad volym och stängd leveranshistorik. Verify i Finished läser hela filen på nytt.
+
+Preview Vertical Format öppnar 16:9 och 9:16 samtidigt med den stående filmen förvald. Valet finns också i menyn för 05 Export. Förutom mallen Shorts & Reels och sekvensformatet används nu en majoritet av unika stående källor på synliga videospår. Rotation räknas vid den befintliga källkontrollen. Projektformat och original påverkas inte.
+
+## Riktade prov
+
+- [Studion och kön](outputs/guidance64/first.log) passerade med det gemensamma biblioteket core64. En disponibel kopia av den syntetiska Short.mp4 från bygge 63 lades på en liggande tidslinje. Det direkta valet öppnade jämförelsen i ett eget blad. Stängning behöll projekt, urval och spelhuvud. En aktuell kontroll ledde till Export Movie. Testet ändrade intervall och ljudprofil, köade en riktig MP4 och kontrollerade mottagna köhändelser, ny klippändring och ångra. Efter filbyte försvann bocken vid simulerad appaktivering. Källkopians kontrollsumma var oförändrad.
+- [Regelprovet](outputs/guidance64/advice.log) kördes på nytt. Tolv positiva och tolv irrelevanta fall samt tre prioriteringar passerade. [Tre processer](outputs/guidance64/skips.log) bekräftade även sparad avvisning, återaktivering efter lika lång redigering och återställning av råd med ny testidentitet för det tidigare syntetiska intervjuprojektet. I studioprovet injicerades en varning och ett hinder i ett aktuellt resultat. Avvisad varning sparades och ett nytt hinder visades. Misslyckad leverans, utdrag och enbart ljud eller text simulerades vid kontroll av vägledningens symboler.
+- Testvärden visade de riktiga SwiftUI-vyerna i ett dolt fönster på 860 × 620 punkter. Kommandon och provdata styrdes via modellen. Provet omfattar ingen bedömning av Daniels första användning. Bladets systemmaterial blev transparent i den första avbildningen. Jämförelsebilden nedan togs därför separat på redigerarens bakgrund. Efter rättad singular i Delivery Set länkades enbart den ändrade vyfilen mot samma bibliotek. [Omprovet](outputs/guidance64/comparison2.log) visar 1 file och Queue 1 File med enbart den stående filmen vald.
+
+[Stående råd](outputs/guidance64/first/Preview%20advice.png) · [Jämförelse](outputs/guidance64/comparison2/Portrait%20comparison.png) · [Kontrollerat innehåll](outputs/guidance64/first/Checked.png) · [Verifierad film](outputs/guidance64/first/Delivered.png) · [Redigerad efter export](outputs/guidance64/first/Changed.png)

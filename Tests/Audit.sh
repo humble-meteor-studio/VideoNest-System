@@ -25,12 +25,14 @@ for topic in "$topics[@]"; do
 done
 guideFiles=()
 for topic in "$topics[@]"; do guideFiles+=("../Contents/Resources/UserGuide/$topic.html"); done
-expected=$(printf '%s\n' ../Contents/{Info.plist,MacOS/VideoNest,Helpers/AVIDecoder,Resources/Licenses/FFmpeg-LGPL-2.1.txt,Resources/AppIcon.icns,Resources/Sphere.metal,Resources/Licenses/VideoNest-GPL.txt,Resources/Licenses/Notices.md,_CodeSignature/CodeResources} "$guideFiles[@]" | LC_ALL=C sort)
+homeFiles=(../Contents/Resources/Home/{watch,studio,cabin,road{1..3},surf{1..7}}.jpg)
+for photo in "${homeFiles[@]}"; do cmp "$photo" "$root/Brand/Home/${photo:t}"; done
+expected=$(printf '%s\n' ../Contents/{Info.plist,MacOS/VideoNest,Helpers/AVIDecoder,Resources/Licenses/FFmpeg-LGPL-2.1.txt,Resources/AppIcon.icns,Resources/cinema-skargard.jpg,Resources/Sphere.metal,Resources/Licenses/VideoNest-GPL.txt,Resources/Licenses/Notices.md,_CodeSignature/CodeResources} "$guideFiles[@]" "$homeFiles[@]" | LC_ALL=C sort)
 [[ "$actual" == "$expected" ]] || { print -u2 "Unexpected inventory $actual"; exit 1; }
-[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 61 ]] || { print -u2 "Expected build 61"; exit 1; }
+[[ "$(plutil -extract CFBundleVersion raw Info.plist)" == 84 ]] || { print -u2 "Expected build 84"; exit 1; }
 identity=app.humblemeteor.videonest.system
 if (( candidate )); then
-    identity=app.humblemeteor.videonest.system.dev81
+    identity=app.humblemeteor.videonest.system.dev102.b84
     python3 - "$root/Info.plist" "$identity" <<'PYPLIST'
 import plistlib,sys
 expected=plistlib.load(open(sys.argv[1],"rb"))
@@ -46,10 +48,11 @@ else
     cmp Info.plist "$root/Info.plist"
     if plutil -extract VideoNestReleaseChannel raw Info.plist &>/dev/null; then exit 1; fi
 fi
+cmp Resources/cinema-skargard.jpg "$root/Brand/cinema-skargard.jpg"
 cmp Resources/AppIcon.icns "$root/Brand/AppIcon.icns"
 cmp Resources/Licenses/VideoNest-GPL.txt "$root/LICENSE"
 [[ "$(plutil -extract CFBundleIdentifier raw Info.plist)" == "$identity" ]]
-[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 8.1.1 ]]
+[[ "$(plutil -extract CFBundleShortVersionString raw Info.plist)" == 10.2.0 ]]
 [[ "$(plutil -extract CFBundleDisplayName raw Info.plist)" == "VideoNest" ]]
 [[ "$(plutil -extract CFBundleName raw Info.plist)" == "VideoNest" ]]
 cmp Resources/Licenses/Notices.md "$root/THIRD_PARTY_NOTICES.md"
@@ -61,7 +64,7 @@ import plistlib
 with open("Info.plist", "rb") as file:
     documents = plistlib.load(file)["CFBundleDocumentTypes"]
 expected = {
-    "Video": "mp4 m4v mov qt avi asf wmv mkv webm mpg mpeg ts mts m2ts mpegts 3gp 3g2 insv",
+    "Video": "mp4 m4v mov qt avi asf wmv mkv webm mpg mpeg ts mts m2ts mpegts 3gp 3g2 insv vob divx",
     "VideoNest Project": "vnedit",
     "Audio": "m4a mp3 wav aif aiff caf flac aac",
 }
@@ -75,7 +78,7 @@ for document in documents:
         raise SystemExit("Unexpected Finder association for " + name)
 if expected:
     raise SystemExit("Missing Finder associations")
-print("PASS alternate viewer for 18 video and 8 audio extensions, editor for vnedit")
+print("PASS alternate viewer for 20 video and 8 audio extensions, editor for vnedit")
 PYPLIST
 fi
 cmp Resources/Licenses/FFmpeg-LGPL-2.1.txt "$root/Decoder/FFmpeg-LGPL-2.1.txt"

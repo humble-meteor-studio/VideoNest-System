@@ -19,9 +19,31 @@ struct NLERevision: Equatable, Sendable {
     var requiresNewFile = false
     var supportsMultiStageRamp = false
     var supportsCreative = false
+    var studioFormat = false
+    var v10 = false
+    var v101 = false
+    var v102 = false
+}
+
+extension NLEProject {
+    var needsV102: Bool {
+        for sequence in sequences {
+            if sequence.cameraAngles?.contains(where: { $0.lane != nil || $0.correction != nil }) == true { return true }
+            for track in sequence.tracks {
+                if track.clips.contains(where: { $0.masks?.contains { $0.usesObject79 } == true }) { return true }
+            }
+        }
+        return false
+    }
+
+    var needsStudioFormat: Bool { sequences.contains(where: \.usesStudioAudio) }
 }
 
 struct NLEDocument: Sendable {
+    static let v102Header = Data("VNEDIT 10\n".utf8)
+    static let v101Header = Data("VNEDIT 9\n".utf8)
+    static let v10Header = Data("VNEDIT 8\n".utf8)
+    static let studioHeader = Data("VNEDIT 7\n".utf8)
     static let ext = "vnedit"
     // 8.0 adds effect kinds and edit metadata that older readers cannot
     // reproduce. Keep v2/v3 readable, but never upgrade a file in place.
@@ -64,7 +86,7 @@ struct NLEDocument: Sendable {
     // an explicit version error instead of a misleading corruption warning.
     static let rampHeader = Data("VNEDIT 5\n".utf8)
     static let creativeHeader = Data("VNEDIT 6\n".utf8)
-    static let maxBytes = header.count + 8 + 32 + 2 * payloadLimit
+    static let maxBytes = v102Header.count + 8 + 32 + 2 * payloadLimit
 
     static func validate(_ project: NLEProject) throws {
         var clips = 0, marks = 0
@@ -82,12 +104,16 @@ struct NLEDocument: Sendable {
         try project.validate()
     }
 
-    static func encode(_ snapshot: Snapshot, previous: Data?, keepRampHeader: Bool = false, keepCreativeHeader: Bool = false) throws -> Data {
+    static func encode(_ snapshot: Snapshot, previous: Data?, keepRampHeader: Bool = false, keepCreativeHeader: Bool = false, keepStudioHeader: Bool = false, keepV10: Bool = false, keepV101: Bool = false, keepV102: Bool = false) throws -> Data {
         try validate(snapshot.project)
         let payload = try JSONEncoder().encode(snapshot)
         guard payload.count <= payloadLimit, (previous?.count ?? 0) <= payloadLimit else { throw Failure.capacity }
         // The previous revision can still contain a curve after a reset.
-        var data = keepCreativeHeader || snapshot.project.needsCreativeFormat ? creativeHeader :
+        var data = keepV102 || snapshot.project.needsV102 ? v102Header :
+            keepV101 || snapshot.project.needsV101 ? v101Header :
+            keepV10 || snapshot.project.needsV10 ? v10Header :
+            keepStudioHeader || snapshot.project.needsStudioFormat ? studioHeader :
+            keepCreativeHeader || snapshot.project.needsCreativeFormat ? creativeHeader :
             (keepRampHeader || snapshot.project.hasMultiStageRamp ? rampHeader : header)
         withUnsafeBytes(of: UInt64(payload.count).bigEndian) { data.append(contentsOf: $0) }
         data.append(payload)
@@ -98,13 +124,14 @@ struct NLEDocument: Sendable {
 
     static func unpack(_ data: Data) throws -> (current: Data, previous: Data?) {
         // Earlier editors must reject revisions containing new edit metadata.
-        guard data.starts(with: creativeHeader) || data.starts(with: header) || data.starts(with: rampHeader) || data.starts(with: Data("VNEDIT 3\n".utf8)) ||
+        guard data.starts(with: v102Header) || data.starts(with: v101Header) || data.starts(with: v10Header) || data.starts(with: studioHeader) || data.starts(with: creativeHeader) || data.starts(with: header) || data.starts(with: rampHeader) || data.starts(with: Data("VNEDIT 3\n".utf8)) ||
               data.starts(with: Data("VNEDIT 2\n".utf8)) else { throw Failure.version }
-        let start = header.count + 8
+        let headerSize = data.starts(with: v102Header) ? v102Header.count : header.count
+        let start = headerSize + 8
         let end = data.count - 32
         guard end > start, data.count <= maxBytes,
               data.suffix(32).elementsEqual(SHA256.hash(data: data.prefix(end))) else { throw Failure.invalid }
-        let length = data.withUnsafeBytes { UInt64(bigEndian: $0.loadUnaligned(fromByteOffset: header.count, as: UInt64.self)) }
+        let length = data.withUnsafeBytes { UInt64(bigEndian: $0.loadUnaligned(fromByteOffset: headerSize, as: UInt64.self)) }
         guard length > 0, length <= payloadLimit, length <= end - start else { throw Failure.invalid }
         let boundary = start + Int(length)
         guard end - boundary <= payloadLimit else { throw Failure.capacity }
@@ -168,7 +195,17 @@ struct NLEDocumentStore: Sendable {
                 throw NLEDocument.Failure.invalid
             }
         }
-        let creative = bytes.starts(with: NLEDocument.creativeHeader)
+        let v102 = bytes.starts(with: NLEDocument.v102Header)
+        if !v102 && (current.project.needsV102 || previous?.project.needsV102 == true) { throw NLEDocument.Failure.version }
+        let v101 = v102 || bytes.starts(with: NLEDocument.v101Header)
+        if !v101 && (current.project.needsV101 || previous?.project.needsV101 == true) { throw NLEDocument.Failure.version }
+        let v10 = v101 || bytes.starts(with: NLEDocument.v10Header)
+        if !v10 && (current.project.needsV10 || previous?.project.needsV10 == true) { throw NLEDocument.Failure.version }
+        let studio = v10 || bytes.starts(with: NLEDocument.studioHeader)
+        if !studio && (current.project.needsStudioFormat || previous?.project.needsStudioFormat == true) {
+            throw NLEDocument.Failure.version
+        }
+        let creative = studio || bytes.starts(with: NLEDocument.creativeHeader)
         let multi = creative || bytes.starts(with: NLEDocument.rampHeader)
         if !creative && (current.project.needsCreativeFormat || previous?.project.needsCreativeFormat == true) {
             throw NLEDocument.Failure.version
@@ -177,7 +214,7 @@ struct NLEDocumentStore: Sendable {
                                 isDraft: inRecovery(url), previousID: previous?.id,
                                 stamp: stamp, checksum: Data(SHA256.hash(data: bytes)),
                                 requiresNewFile: !multi && !bytes.starts(with: NLEDocument.header),
-                                supportsMultiStageRamp: multi, supportsCreative: creative)
+                                supportsMultiStageRamp: multi, supportsCreative: creative, studioFormat: studio, v10: v10, v101: v101, v102: v102)
         return NLEDocument(project: current.project, previous: previous?.project, revision: token)
     }
 
@@ -229,7 +266,7 @@ struct NLEDocumentStore: Sendable {
             let token = NLERevision(id: file.revision.id, url: url, projectID: file.project.id,
                                     isDraft: false, previousID: file.revision.previousID, stamp: stamp,
                                     checksum: file.revision.checksum, supportsMultiStageRamp: file.revision.supportsMultiStageRamp,
-                                    supportsCreative: file.revision.supportsCreative)
+                                    supportsCreative: file.revision.supportsCreative, studioFormat: file.revision.studioFormat, v10: file.revision.v10, v101: file.revision.v101, v102: file.revision.v102)
             register(NLEDocument(project: file.project, previous: file.previous, revision: token))
             var result = file
             result.backupWarning = nil
@@ -319,13 +356,25 @@ struct NLEDocumentStore: Sendable {
         if !draft, prior != nil, !multi, project.hasMultiStageRamp { throw NLEDocument.Failure.version }
         let creative = prior?.supportsCreative == true
         if !draft, prior != nil, !creative, project.needsCreativeFormat { throw NLEDocument.Failure.version }
-        let data = try NLEDocument.encode(snapshot, previous: previous, keepRampHeader: multi, keepCreativeHeader: creative)
+        let studio = prior?.studioFormat == true
+        if !draft, prior != nil, !studio, project.needsStudioFormat { throw NLEDocument.Failure.version }
+        let v102 = prior?.v102 == true
+        if !draft, prior != nil, !v102, project.needsV102 { throw NLEDocument.Failure.version }
+        let v101 = prior?.v101 == true
+        if !draft, prior != nil, !v101, project.needsV101 { throw NLEDocument.Failure.version }
+        let v10 = prior?.v10 == true
+        if !draft, prior != nil, !v10, project.needsV10 { throw NLEDocument.Failure.version }
+        let data = try NLEDocument.encode(snapshot, previous: previous, keepRampHeader: multi, keepCreativeHeader: creative, keepStudioHeader: studio, keepV10: v10, keepV101: v101, keepV102: v102)
+        let saved102 = data.starts(with: NLEDocument.v102Header)
+        let saved101 = saved102 || data.starts(with: NLEDocument.v101Header)
+        let saved10 = saved101 || data.starts(with: NLEDocument.v10Header)
+        let savedStudio = saved10 || data.starts(with: NLEDocument.studioHeader)
         let last = try previous.map(NLEDocument.decode)?.project
         let stamp = try file.publish(data, replacing: prior)
         let token = NLERevision(id: snapshot.id, url: url, projectID: project.id, isDraft: draft,
                                 previousID: prior?.id, stamp: stamp, checksum: Data(SHA256.hash(data: data)),
-                                supportsMultiStageRamp: data.starts(with: NLEDocument.rampHeader) || data.starts(with: NLEDocument.creativeHeader),
-                                supportsCreative: data.starts(with: NLEDocument.creativeHeader))
+                                supportsMultiStageRamp: savedStudio || data.starts(with: NLEDocument.rampHeader) || data.starts(with: NLEDocument.creativeHeader),
+                                supportsCreative: savedStudio || data.starts(with: NLEDocument.creativeHeader), studioFormat: savedStudio, v10: saved10, v101: saved101, v102: saved102)
         let document = NLEDocument(project: project, previous: last, revision: token)
         register(document)
         return document

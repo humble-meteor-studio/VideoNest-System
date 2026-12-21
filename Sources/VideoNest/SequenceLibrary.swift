@@ -62,11 +62,11 @@ struct SequenceLibrary: Sendable {
         let item: Item
         let available: Bool
         let uses: [String]
-        fileprivate let search: String
+        let search: String
     }
 
     enum Filter: String, CaseIterable {
-        case all = "All Media", favorites = "Favorites", used = "Used in Project", unused = "Unused", missing = "Missing or Changed"
+        case all = "All Media", unrated = "Unrated", favorites = "Favorites", used = "Used in Project", unused = "Unused", missing = "Missing or Changed"
     }
 
     var record = Record()
@@ -241,6 +241,7 @@ struct SequenceLibrary: Sendable {
             switch filter {
             case .all: return true
             case .favorites: return row.item.favorite
+            case .unrated: return row.item.rating == 0 && !row.item.favorite
             case .used: return !row.uses.isEmpty
             case .unused: return row.uses.isEmpty
             case .missing: return !row.available

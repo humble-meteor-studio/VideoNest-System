@@ -15,7 +15,7 @@ extension ProjectSetupModel {
 
 extension Playback {
     func requestProject(kept: [URL]? = nil, visibleOnly: Bool = false,
-                        dropped: [URL] = [], scenes: SceneCollection? = nil) {
+                        dropped: [URL] = [], scenes: SceneCollection? = nil, browsePresets: Bool = false) {
         guard canStartProject, !showsExportQueue, !showsLibrary, !showsInspector,
               openError == nil else { return }
         let snapshot = kept == nil ? nil : keptSnapshot
@@ -47,7 +47,8 @@ extension Playback {
             return self.keptSnapshot.difference(from: snapshot, visibleOnly: visibleOnly)
         }
         let editor = ClipEditor()
-        if dropped.isEmpty, let project = setup.takeShortcut() {
+        if browsePresets { setup.setMode(.preset) }
+        if !browsePresets, dropped.isEmpty, let project = setup.takeShortcut() {
             do {
                 editor.sequenceEditor = try SequenceEditor(project, store: editor.sequenceStore, pristine: true)
                 installEditor(editor)

@@ -20,6 +20,20 @@ struct ReviewCleanupView: View {
     private var directory: URL { ReviewStore.storageDirectory }
     private var confirming: Bool { !confirmation.isEmpty || !restoring.isEmpty }
 
+    static func confirmationTitle(_ count: Int) -> String {
+        count == 1 ? "Confirm 1 selected video" : "Confirm \(count) selected videos"
+    }
+
+    static func destinationLabel(_ path: String, confirming: Bool, trash: Bool) -> String {
+        guard confirming else { return "If archived → " + path }
+        return trash ? "→ Trash" : "→ " + path
+    }
+
+    static func subtitleLabel(included: Bool, confirming: Bool, trash: Bool) -> String {
+        guard included, !confirming || !trash else { return " · Stays here" }
+        return confirming ? " → Archive with video" : " · Moves only if archived"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -99,7 +113,7 @@ struct ReviewCleanupView: View {
 
     @ViewBuilder private var previewPage: some View {
         if confirming {
-            Text("Confirm \(confirmation.count) selected videos").font(.headline)
+            Text(Self.confirmationTitle(confirmation.count)).font(.headline)
             Text(trash ? "This may be the only copy. Subtitles stay in place. Finder may be needed to restore files. Emptying Trash cannot be undone."
                        : "This may be the only copy. Archiving moves the listed files and frees no disk space.")
         } else {
@@ -132,7 +146,7 @@ struct ReviewCleanupView: View {
                 Spacer()
                 Button("Move to Trash…", role: .destructive) { confirm(true) }.disabled(selected.isEmpty)
                 Button("Archive Selected…") { confirm(false) }
-                    .amberPrimary().disabled(selected.isEmpty)
+                    .amberPrimary().disabled(!plan.candidates.contains { selected.contains($0.id) && $0.archiveIssue == nil })
             }
         }
     }
@@ -169,11 +183,17 @@ struct ReviewCleanupView: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.id.path).fontWeight(.medium)
-                Text(trash ? "→ Trash" : "→ " + item.folder.appendingPathComponent(item.id.lastPathComponent).path)
-                    .foregroundStyle(.secondary)
+                if let issue = item.archiveIssue, !confirming {
+                    Label(issue, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(Self.destinationLabel(item.folder.appendingPathComponent(item.id.lastPathComponent).path,
+                                               confirming: confirming, trash: trash))
+                        .foregroundStyle(.secondary)
+                }
                 ForEach(item.subtitles, id: \.url) { track in
-                    let moved = !trash && item.included.contains(track.url)
-                    Text(track.url.lastPathComponent + (moved ? " → Archive with video" : " · Stays here")).font(.caption)
+                    Text(track.url.lastPathComponent + Self.subtitleLabel(included: item.archiveIssue == nil && item.included.contains(track.url),
+                                                                         confirming: confirming, trash: trash)).font(.caption)
                 }
             }.textSelection(.enabled)
             Spacer()
@@ -188,7 +208,9 @@ struct ReviewCleanupView: View {
 
     private func confirm(_ toTrash: Bool) {
         do {
-            confirmation = try plan.selection(selected)
+            confirmation = try plan.selection(selected, trash: toTrash)
+            let blocked = selected.count - confirmation.count
+            status = blocked > 0 ? "Excluded from archive due to subtitle checks (\(blocked)). Go back to see details." : ""
             trash = toTrash
         } catch { status = error.localizedDescription }
     }
@@ -196,7 +218,7 @@ struct ReviewCleanupView: View {
     private func perform() {
         let frozen = confirmation
         guard plan.session == playback.queueID, plan.files == playback.visibleFiles,
-              !frozen.isEmpty, frozen.map(\.id) == (try? plan.selection(selected).map(\.id)),
+              !frozen.isEmpty, frozen.map(\.id) == (try? plan.selection(selected, trash: trash).map(\.id)),
               playback.beginReviewCleanup() else {
             status = "The playing list changed or is busy. Go back and refresh."
             return
@@ -214,7 +236,7 @@ struct ReviewCleanupView: View {
     }
 
     @ViewBuilder private var historyPage: some View {
-        Text(confirming ? "Check the paths before restoring. Changed or occupied locations are skipped."
+        Text(confirming ? "Check the paths before restoring. A conflict skips the video and its linked subtitles."
              : "Source and destination paths, file identities, dates and results stay on this Mac until cleared. History contains no backup. Check Finder if a file is missing. Emptied Trash cannot be restored.")
             .font(.callout).foregroundStyle(.secondary)
         let groups = Dictionary(grouping: confirming ? restoring : receipts, by: \.batch)
@@ -234,7 +256,12 @@ struct ReviewCleanupView: View {
                                 }.textSelection(.enabled)
                                 Spacer()
                                 if !confirming && row.canRestore {
-                                    Button("Restore…") { restoring = [row] }
+                                    if let video = row.videoSource, video != row.source,
+                                       let linked = rows.first(where: { $0.source == video && $0.canRestore }) {
+                                        Button("Restore with Video…") { restoring = [linked, row] }
+                                    } else {
+                                        Button("Restore…") { restoring = [row] }
+                                    }
                                 }
                             }.padding(.vertical, 4)
                         }

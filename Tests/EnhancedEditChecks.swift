@@ -127,6 +127,24 @@ import AVFoundation
             editor.batchResult = nil
             print("PASS cancellation keeps verified copies and reports the count", partials.count)
             print("PASS five ordered marks, undo/redo, split, cut protection, joined and separate verified copies, collision")
+            // The split at 3.500 s is between two 25 fps frames. Unlike the
+            // five marked ranges, these exports include both sides of the cut.
+            editor.select(start: 2.123, end: 5.840)
+            for (mode, stem, expected) in [(ClipEditor.Output.selection, "Selected", 3.717),
+                                           (.entireEdit, "Whole", 12.0)] {
+                editor.confirmSave(mode)
+                try await settle(editor)
+                try check(editor.confirming && editor.outputCount == 1 &&
+                          abs(editor.outputDuration - expected) < 0.002, "confirmation " + stem)
+                editor.confirming = false
+                let target = root.appendingPathComponent(stem + ".mp4")
+                editor.save(to: target)
+                try await settle(editor)
+                let actual = try await AVURLAsset(url: target).load(.duration).seconds
+                try check(abs(actual - expected) < 0.05, "duration " + stem)
+                editor.saved = nil
+                print("PASS", stem, "export across split between frames", actual)
+            }
             editor.addClips([root.appendingPathComponent("Alternate.mkv")])
             try await settle(editor)
             editor.select(start: 1.234, end: 3.456)
@@ -138,8 +156,10 @@ import AVFoundation
             try await settle(editor)
             editor.expanded = true
             editor.zoom = 3
+            try check(editor.projectSaveLabel == "Save Project…", "first project save")
             editor.saveProject(to: document)
             try await settle(editor)
+            try check(editor.projectSaveLabel == "Save New Revision…", "revision after save")
             try check(!editor.dirty, "persisted baseline")
             let data = try Data(contentsOf: document)
             try check(!String(decoding: data, as: UTF8.self).contains(".videonest-"), "working path leaked")

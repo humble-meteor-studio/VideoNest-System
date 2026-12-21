@@ -73,7 +73,7 @@ struct SequenceSyncView: View {
                     Text("Record a voice-over or assign dialogue in Project → Auto Duck Music.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text("Positive moves the recording later. Compare up to 18 s of raw sound within ±5 s, or enter an offset.")
+                    Text("Positive moves the recording later. Compare up to three 32 s excerpts within ±15 s, or enter an offset.")
                         .font(.caption).foregroundStyle(.secondary)
                     if let suggestion { Text(suggestion).font(.caption) }
                 }
@@ -223,6 +223,13 @@ struct SequenceSyncView: View {
             options.offset = String(format: "%.6f", ms)
             suggestion = String(format: "Suggested %+.3f ms · envelope correlation %.2f", ms, result.correlation)
                 + (result.refined ? " · sample refinement" : " · 5 ms resolution")
+            if result.offsets.count == 3 {
+                let values = result.offsets.map { v in v.map { String(format:"%+.2f", Double($0)/35280) } ?? "?" }
+                let span = result.offsets.compactMap { $0 }
+                let drift = (span.max() ?? 0) - (span.min() ?? 0)
+                let assessment = span.count < 3 ? "Inconclusive" : drift > 352800 ? "Possible drift · offset alone may not align all sections" : "Likely fixed offset"
+                suggestion = (suggestion ?? "") + "\nStart / middle / end (ms) · " + values.joined(separator:" / ") + "\n" + assessment
+            }
             prepare()
         }
     }

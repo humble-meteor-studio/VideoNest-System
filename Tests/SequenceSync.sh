@@ -9,7 +9,7 @@ scratch=$(mktemp -d /private/tmp/vn-sync.XXXXXXXX)
 trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
 src=$root/Sources/VideoNest
-cp "$src"/NLE{Model,Operations,Document,RevisionFile,Import}.swift "$src"/NLEAudio*.swift \
+cp "$src"/{Analysis77,Ramp77,StudioMotion77}.swift "$src"/NLE{Model,Operations,Document,RevisionFile,Import}.swift "$src"/NLEAudio*.swift \
     "$src"/SequenceSync{,Signal}.swift "$root/Tests/SequenceSyncChecks.swift" .
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
     *.swift -o check

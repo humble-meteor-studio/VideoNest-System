@@ -7,8 +7,15 @@ root=${0:A:h:h}
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/vn-otio.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
-xcrun swiftc -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
-    "$root"/Sources/VideoNest/{NLEModel,SequenceOTIO}.swift "$root/Tests/SequenceOTIOChecks.swift" -o check
+core=$root/outputs/final77/core
+if [[ -n ${VN_TEST_CORE:-} ]]; then core=$VN_TEST_CORE; fi
+if [[ ! -f "$core/libPlayerCore.dylib" ]]; then
+    zsh "$root/Tests/Core80.sh" "$scratch/build"
+    core=$scratch/build/core
+fi
+export DYLD_LIBRARY_PATH=$core
+xcrun swiftc -parse-as-library -swift-version 6 -target arm64-apple-macosx27.0 -module-cache-path "$scratch/modules" \
+    -I "$core" -L "$core" -lPlayerCore "$root/Tests/SequenceOTIOChecks.swift" -o check
 ./check
 if [[ -n ${VN_OTIO_READER:-} ]]; then
     PYTHONPATH="$VN_OTIO_READER" python3 - <<'PY'

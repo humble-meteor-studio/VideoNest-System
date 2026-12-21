@@ -35,6 +35,21 @@ struct EditTimeline: Equatable, Sendable, Codable {
     }
 
     typealias Clip = ClipExport.Segment
+    // Merge only contiguous pieces of the very same source revision.
+    // This is a preview comparison, never a rewrite of the saved/exported clips.
+    var playbackSpans: [Clip] {
+        var spans = [Clip]()
+        for clip in clips {
+            if let last = spans.last, last.url == clip.url, last.stamp == clip.stamp,
+               last.endSeconds == clip.startSeconds {
+                spans[spans.count - 1] = Clip(url: clip.url, stamp: clip.stamp,
+                    startSeconds: last.startSeconds, endSeconds: clip.endSeconds)
+            } else {
+                spans.append(clip)
+            }
+        }
+        return spans
+    }
     var clips: [Clip]
     var settings = ClipExport.Settings()
     var start: Double = 0

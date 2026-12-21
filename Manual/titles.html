@@ -1,4 +1,4 @@
-<p>Open <strong>Titles and Subtitles…</strong> from Effects or the Project menu. A cue is one timed piece of text. Titles appear in the rendered picture. Subtitles can also travel as a separate file.</p>
+<p>Choose <strong>03 Enhance → Titles &amp; Captions</strong> or <strong>Project → Titles and Subtitles…</strong>. A cue is one timed piece of text. Titles appear in the rendered picture. Subtitles can also travel as a separate file.</p>
 
 <h2>Add a lower third</h2>
 <ol>
@@ -24,9 +24,33 @@
   <li>Existing subtitles remain. Turn on <strong>Cue audio</strong>, play each cue and correct names, timing, overlaps and empty lines. New automatic captions start with <strong>Burn into Movie</strong> off.</li>
 </ol>
 
+<h2>Shorten an interview using words and pauses</h2>
+<ol>
+  <li>In <strong>Edit from Text</strong>, use project subtitles or choose <strong>Import Transcript…</strong> for an SRT or WebVTT file. Open <strong>Interview · Words &amp; Pauses…</strong>. For finer timing, choose an installed language. Add up to 50 comma-separated names and terms as optional recognition hints, then click <strong>Transcribe Words</strong>. Hints depend on the local model. This uses the applied sequence mix locally. Imported cues and speech segments keep the boundaries supplied by their source. A phrase with a single time range stays together.</li>
+  <li>Check the suggested speaker turns. Imported text uses pauses and punctuation as clues. Fresh local transcription also groups phrases by voice pitch. There are two possible labels. Similar voices, pitch shifts, overlapping speech and music can cause mistakes. If voices cannot be separated, assign the labels yourself. Rename the speakers and correct an individual row with <strong>Speaker</strong>. Use <strong>Switch Turn</strong> to change that row and the rest of the same turn. Turn off <strong>Show names</strong> to omit labels from captions.</li>
+  <li>Click a time to listen. Correct text or adjust In and Out in 10 ms steps. Use <strong>Listen ±0.3 s</strong> to check consonants. <strong>Captions Only…</strong> replaces sequence subtitles and keeps all picture and sound, including rows marked for cutting.</li>
+  <li>Choose <strong>Suggestions only</strong> to review likely fillers, gaps of at least half a second and question marks for uncertain speaker or text suggestions. Listen and confirm or correct flagged rows. Recognition confidence is only available from some models. If <strong>Possible speech</strong> appears, listen to the uncaptioned interval. Choose <strong>Add Text…</strong> to insert what you heard and check the suggested boundaries and speaker. Skip music or false alarms. Adding a line clears a pending pause cut across that interval. Choose <strong>Cut</strong> for unwanted words and <strong>Shorten</strong> for individual pauses. Leave intentional pauses unchecked. Margin keeps silence on each side of a shortened pause and can extend word cuts into nearby silence. If a word straddles the frame boundary, adjust its timing or margin. Use <strong>Audition Cut</strong> to listen before applying.</li>
+  <li>Choose a subtitle style. To reuse a custom style, select a styled project cue and click <strong>Save Selected Style</strong>. This replaces <strong>My style</strong> on this Mac. <strong>Burn in</strong> includes captions in the rendered picture. Sidecar files carry text and timing.</li>
+  <li>To reuse saved corrections, choose <strong>Use Source Text…</strong> and select an audio track. Every recording needs an index from <a href="#sources">Source Search</a>. Only complete cues inside each clip are used. Select a regular-speed track with the first audio stream and no sound offset. For complex edits, transcribe the mix instead.</li>
+  <li>Choose <strong>Review Recut…</strong> for a finished edit. Review the counts and warnings before choosing <strong>Create Recut</strong>. All tracks follow the same cuts in the copy, including locked tracks. Markers, graphics and adjustment layers move with the edit. Compatible transitions and crossfades survive. Interrupted ones are omitted. Linked graphics and nested media become independent copies. Captions are regenerated in the chosen style. Check animation, sound and title timing at new joins.</li>
+  <li>Enable <strong>Recut matching versions</strong> to repeat that edit on copies with the same audio edits, duration and frame rate. Review the listed names. All originals stay unchanged and one Undo removes all copies.</li>
+  <li>Choose <strong>Rough Cut</strong> for a separate sequence with adjusted subtitle times. Video overlays and sound follow their tracks. Transitions, crossfades, titles, adjustment layers and markers stay in the original. Undo removes the new version. You can continue switching <a href="#assembly">camera angles</a> across the retained sections.</li>
+</ol>
+<p>Closing the interview without applying discards its draft. For long interviews, work in sections if you exceed 10,000 timed segments or the project clip limit.</p>
+
 <h2>Choose permanent subtitles or a separate file</h2>
 <ol>
   <li>Select a subtitle and enable <strong>Burn into Movie</strong> to make it permanent in rendered video. Use <strong>All Subtitles</strong> to change every subtitle together. <strong>Preview sidecar subtitles</strong> only changes the preview.</li>
   <li>For a separate file, choose <strong>Export Sidecar</strong> → <strong>SRT</strong> or <strong>VTT</strong>. This exports all current subtitles, including those marked for burning. Styling stays in the project.</li>
   <li>Click <strong>Apply to Sequence</strong> to keep the edits. For permanent text, <a href="#deliver">render the movie</a> and check the result.</li>
 </ol>
+
+<h2>Build a matching set of animated graphics</h2>
+<ol>
+  <li>Use <strong>Add at Playhead</strong> to add an Intro, Lower Third, Chapter, Location, Quotation, Closing Card or Rolling Credits. Use <strong>Apply Template Style</strong> to try another look while keeping the text, cue times and keyframes.</li>
+  <li>Set <strong>Entrance</strong> and <strong>Exit</strong> independently. Each transition uses a fraction of the cue length. Try Wipe for a chapter or Slide for a name. In a keyframe’s actions menu choose <strong>Curve to Next Key</strong>. Hold keeps the current value until the next key.</li>
+  <li>Turn on <strong>Title-safe guides</strong> for the inner 80% of the picture. These guides appear only in the editor. <strong>Wrap and fit</strong> respects line breaks and can reduce long text to fit. Check readability in portrait and landscape, especially when position or scale changes.</li>
+  <li>If the font is missing, choose an installed typeface. Check the first, middle and last frames before applying. Use <a href="#assembly">Linked Graphics</a> to reuse this sequence’s styled titles in another version.</li>
+</ol>
+<h2>Start with a graphic style</h2>
+<p>Choose a <strong>Documentary</strong> slate or speaker, a <strong>News</strong> banner or live bug, or a <strong>Social</strong> headline or callout. Replace the sample text, adjust the entrance and exit, then check margins in each delivery format. These are editable title layers. A live bug is a graphic and does not start a broadcast.</p>

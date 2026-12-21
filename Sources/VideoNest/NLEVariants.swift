@@ -39,7 +39,7 @@ enum NLEVariants {
         guard clip.sourceID == source.id, source.fingerprint != nil else { return [] }
         // Recovered segments can move source-time keys and change the
         // framing. Coverage has only been positioned on the original.
-        guard clip.masks == nil else { return [source.id] }
+        guard clip.masks == nil, clip.motion77 == nil, clip.stabilization == nil, clip.keyframes?.isEmpty != false else { return [source.id] }
         return [source.id] + source.variants.compactMap { variant in
             guard variant.kind == .repaired, variant.valid(for: source),
                   variant.segments.contains(where: {

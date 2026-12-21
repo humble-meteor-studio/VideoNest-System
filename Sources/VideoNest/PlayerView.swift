@@ -48,6 +48,7 @@ struct PlayerView: View {
     func install(in window: NSWindow) -> NSHostingView<PlayerView> {
         // A root NSHostingView can replace AppKit's window limits when the message changes.
         // Keep the window's own content view and let the player follow its bounds.
+        if let view = playerView as? ZoomablePlayerView { view.watchBridge.connect(view, to: playback) }
         let host = window.contentView!
         let content = NSHostingView(rootView: self)
         content.sizingOptions = []
@@ -205,6 +206,21 @@ struct PlayerView: View {
         (fullScreenFooter.isSidebarVisible || playback.queue == nil) && playback.hasSidebar ? ThumbnailList.floatingWidth : 0
     }
 
+    @ViewBuilder private var allowUnplayable: some View {
+        if playback.failureChoiceRequired, let file = playback.activeFile, !MediaQueue.isCamera(file) {
+            let ticket = playback.reviewGeneration
+            Button("Allow file actions on \(file.lastPathComponent)") {
+                playback.allowFileAction(file, generation: ticket)
+            }.buttonStyle(.bordered).help(file.path)
+        }
+    }
+
+    private var localPresentation: PresentedFrame? {
+        guard playback.needsDisplayReceipt, !playback.externalReview, let url = playback.activeFile else { return nil }
+        let ticket = playback.reviewGeneration
+        return { [weak playback] window in playback?.acknowledgePicture(url, generation: ticket, external: false, window: window) }
+    }
+
     private var playerPane: some View {
         VStack(spacing: 0) {
             ZStack {
@@ -215,7 +231,7 @@ struct PlayerView: View {
                     .allowsHitTesting(!playback.cameraActive)
                     .accessibilityHidden(playback.cameraActive)
                 if let direct = playback.engine.hevc {
-                    HEVCView(session: direct)
+                    HEVCView(session: direct, presented: localPresentation)
                         .id(ObjectIdentifier(direct))
                 } else if let camera = playback.camera, camera.current != nil {
                     IntegratedCameraView(player: camera, controlsVisible: playback.workspace == .player && fullScreenFooter.isVisible)
@@ -231,7 +247,7 @@ struct PlayerView: View {
                         }.padding(.leading, floatingSidebarWidth)
                     } else { emptyState.padding(.leading, floatingSidebarWidth) }
                 case .loading:
-                    ProgressView("Opening file…").padding(20)
+                    WatchOpeningIndicator().id(playback.reviewGeneration)
                 case .converting:
                     VStack(spacing: 14) {
                         ProgressView("Preparing playback…")
@@ -240,6 +256,7 @@ struct PlayerView: View {
                 case .cancelled:
                     VStack(spacing: 12) {
                         Text("Preparation canceled.")
+                        allowUnplayable
                         Button("Try Again", action: playback.retryPreparation).buttonStyle(.bordered)
                     }.padding(20)
                 case .ready:
@@ -265,6 +282,7 @@ struct PlayerView: View {
                     }
                 case .failed(let reason):
                     VStack(spacing: 12) {
+                        allowUnplayable
                         Image(systemName: "exclamationmark.triangle").font(.title2).accessibilityHidden(true)
                         // Let the message wrap at the available width during window sizing.
                         Text(reason).multilineTextAlignment(.center)
@@ -726,7 +744,8 @@ final class FullScreenFooter: ObservableObject {
 
     private static func afterLeavingEdge(_ hide: @escaping @MainActor () -> Void) -> Task<Void, Never> {
         Task {
-            do { try await Task.sleep(for: .seconds(1)) }
+            let delay = UserDefaults.standard.integer(forKey: "player.edgeDelayMS")
+            do { try await Task.sleep(for: .milliseconds([500, 1000, 2000, 3000].contains(delay) ? delay : 1000)) }
             catch { return }
             guard !Task.isCancelled else { return }
             hide()

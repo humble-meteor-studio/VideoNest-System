@@ -8,6 +8,7 @@ struct NLEExportQueueView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var state = NLEExportQueue.Snapshot()
     @State private var message: String?
+    @State private var history = false
     @State private var removeID: UUID?
     private let queue = NLEExportQueue.shared
     private var finished: Int { state.rows.lazy.filter(\.done).count }
@@ -19,6 +20,7 @@ struct NLEExportQueueView: View {
                 Text("Export Queue").font(.title2.bold())
                 Spacer()
                 Text("\(finished) of \(state.rows.count) complete").monospacedDigit()
+                Button("Finished…") { history = true }
                 Button("Done") { dismiss() }.amberPrimary().keyboardShortcut(.defaultAction)
             }
             Text("Each export uses its saved edit. You can close Edit or return to Player while the queue runs.")
@@ -63,6 +65,7 @@ struct NLEExportQueueView: View {
                 }
             } catch is CancellationError {} catch { message = error.localizedDescription }
         }
+        .sheet(isPresented: $history) { StudioHistoryView() }
         .confirmationDialog("Remove this export job?", isPresented: Binding(
             get: { removeID != nil }, set: { if !$0 { removeID = nil } }
         ), presenting: removeID) { id in
@@ -136,7 +139,7 @@ struct NLEExportQueueView: View {
     }
 
     private func status(_ row: NLEExportQueue.Row) -> String {
-        if row.done { return "Verified" }
+        if row.done { return "Completed" }
         if state.current == row.id { return row.prepared ? "Publishing" : "\(Int(state.fraction * 100))%" }
         if row.interrupted { return "Stopped · Resume to retry" }
         if row.error != nil { return "Failed" }
@@ -149,7 +152,7 @@ struct NLEExportQueueView: View {
 
     private func redirect(_ row: NLEExportQueue.Row) {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = row.mode == "mp4" ? [.mpeg4Movie] : [.quickTimeMovie]
+        panel.allowedContentTypes = [UTType(filenameExtension: row.destination.pathExtension) ?? .data]
         panel.directoryURL = row.destination.deletingLastPathComponent()
         panel.nameFieldStringValue = row.destination.lastPathComponent
         panel.prompt = "Choose"

@@ -54,7 +54,7 @@ import SwiftUI
         let store = NLEDocumentStore(directory: root)
         let movie = root.appending(path: "Sample.mov")
         let templates = ProjectPreset.standard.filter { $0.production != nil }
-        precondition(templates.count == 12)
+        precondition(templates.count == 14)
         func setup() -> ProjectSetupModel {
             let item = ProjectSetupModel(defaults: defaults, store: store)
             item.location = root
@@ -84,7 +84,7 @@ import SwiftUI
         }
         let model = setup()
         precondition(model.recentNames == Array(templates.reversed().prefix(10).map(\.name)))
-        print("PASS 12 templates and actual saved projects, editor defaults, overrides, proxies, backups, recent limit")
+        print("PASS 14 templates and actual saved projects, editor defaults, overrides, proxies, backups, recent limit")
         let doc = templates.first { $0.name == "Documentary" }!
         model.toggleFavorite(doc)
         model.settings.fpsNumerator = 48
