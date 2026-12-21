@@ -65,7 +65,8 @@ struct NLEExportQueueView: View {
                 }
             } catch is CancellationError {} catch { message = error.localizedDescription }
         }
-        .sheet(isPresented: $history) { StudioHistoryView() }
+        .guideSection(state.error != nil ? "queue-recover-a-failed-export" : "queue-monitor-a-batch")
+        .sheet(isPresented: $history) { StudioHistoryView().guideSection("finished-verify-a-saved-file") }
         .confirmationDialog("Remove this export job?", isPresented: Binding(
             get: { removeID != nil }, set: { if !$0 { removeID = nil } }
         ), presenting: removeID) { id in

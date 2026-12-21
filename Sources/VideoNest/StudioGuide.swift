@@ -394,6 +394,24 @@ struct StudioGuide: View {
     }
 }
 
+// Both the standalone editor and the Studio sheet own a ClipEditor.
+extension ClipEditor {
+    @MainActor var quickHelpAnchor: String {
+        if transferIssue != nil { return "quick-continue-with-multiple-tracks" }
+        if offlineProject != nil || discard { return "quick-save-and-reopen-a-project" }
+        if confirming || outputPreview != nil || saved != nil || batchResult != nil {
+            return "quick-export-a-playable-copy"
+        }
+        if pendingChange != nil { return "quick-trim-cut-or-split" }
+        if focus || previewRange { return "quick-choose-a-clip-and-mark-a-selection" }
+        if let timeline {
+            if !timeline.ranges.isEmpty { return "quick-collect-several-highlights" }
+            if timeline.clips.count > 1 { return "quick-add-and-arrange-clips" }
+        }
+        return "quick"
+    }
+}
+
 struct StudioQuick: View {
     let url: URL
     @Environment(\.dismiss) private var dismiss
@@ -401,8 +419,80 @@ struct StudioQuick: View {
     var body: some View {
         ClipEditorView(editor: editor) { _ in dismiss() }
             .frame(width: 825, height: 520)
+            .guideSection(editor.quickHelpAnchor)
             .interactiveDismissDisabled()
             .onAppear { editor.load(url, at: 0) }
             .onDisappear { editor.shutdown() }
+    }
+}
+
+// Studio contextual help
+extension SequenceEditor {
+    @MainActor var studioHelpAnchor: String {
+        // A jump is a pending command. Use the active sequence's tool after the
+        // workspace has switched, falling back to the opening desk on first use.
+        let tool = studioMemory.pages[sequence.id]?.tool ?? StudioTool.initial(initialWorkspace ?? .edit)
+        if previewFormats { return "delivery-set-compare-landscape-and-portrait" }
+        if exportOptions { return "deliver" }
+        if showLibrary {
+            if tool == .review { return "sources-rate-unrated-clips-in-studio" }
+            return "sources"
+        }
+        if composing { return "inspector-combine-two-pictures" }
+        if mode == .trim { return "edit-trim-a-few-frames-from-a-shot" }
+        if mode == .quick { return "cut" }
+
+        switch tool {
+        case .edit:
+            if studioPanelState?.hidden != true {
+                if studioPanelState?.mixer == true { return mixerHelpAnchor }
+                if motionExpanded && showInspector && selected != nil { return "transitions" }
+            }
+            if dual {
+                if viewer.shot != nil {
+                    return viewer.comparing ? "edit-try-a-different-shot-over-the-same-sound" : "edit-find-the-original-frame"
+                }
+                return "sources-insert-a-selected-passage"
+            }
+            if showInspector && studioPanelState?.hidden != true && selected != nil {
+                return "inspector-resize-and-position-a-shot"
+            }
+            return "edit"
+        case .media, .organize: return "sources"
+        case .add: return "sources-import-and-organize-project-media"
+        case .review: return "sources-rate-unrated-clips-in-studio"
+        case .cut: return "cut"
+        case .board: return "storyboard"
+        case .quotes: return "quotes"
+        case .compare: return "compare"
+        case .multicam: return "assembly"
+        case .motion: return "transitions"
+        case .effects: return "effects"
+        case .color: return "color"
+        case .audio: return mixerHelpAnchor
+        case .titles: return "titles"
+        case .music: return "recording-add-background-music"
+        case .sync: return "recording-sync-a-separate-recording"
+        case .beats: return "recording-cut-picture-to-a-beat"
+        case .preview: return "check-watch-the-cut-first"
+        case .check: return "check"
+        case .deliver, .exportFilm: return "deliver"
+        case .formats: return "delivery-set-compare-landscape-and-portrait"
+        case .queue: return "queue"
+        case .finished: return "finished"
+        case .start: return "media-starting-with-an-empty-timeline"
+        case .relink: return "projects-reconnect-missing-media"
+        case .settings: return "sequences-set-frame-rate-color-depth-and-sound"
+        case .quick: return "quick"
+        case .channels: return "channels"
+        }
+    }
+
+    var mixerHelpAnchor: String {
+        switch mixerSection {
+        case .tracks: "audio"
+        case .effects: "enhance"
+        case .master: "audio-control-the-overall-level"
+        }
     }
 }

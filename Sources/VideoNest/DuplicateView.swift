@@ -114,8 +114,9 @@ struct DuplicateView: View {
             includeSubfolders = playback.duplicateScope.recursiveList
         }
         .sheet(item: $inspected) { file in
-            FileInspector(playback: playback, duplicate: file)
+            FileInspector(playback: playback, duplicate: file).guideSection("health-check-the-format-first")
         }
+        .guideOverlay(prompt == .scan || prompt == .clear ? "duplicates-scan-a-folder-for-duplicates" : "")
         .alert(item: $prompt) { request in
             let count = review.plan.count
             let text: String

@@ -141,7 +141,7 @@ struct SequenceTitlesView: View {
                 overlay = true
                 issue = nil
                 draftNote = "Review generated subtitles and timing before applying. Burn into Movie is off for new cues."
-            }
+            }.guideSection("titles-generate-subtitles-from-speech")
         }
         .onDisappear { job?.cancel() }
     }

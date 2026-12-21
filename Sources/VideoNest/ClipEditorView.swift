@@ -215,6 +215,7 @@ struct ClipEditorView: View {
                         tools = true
                     }.help("Order, crop, rotate, mirror or change audio")
                         .popover(isPresented: $tools) { EditTools(editor: editor, state: t) }
+                        .guideOverlay(tools ? "quick-crop-rotate-or-change-the-soundtrack" : "")
                 }
                 if !editor.expanded && !editor.focus {
                     Button("More Tools", systemImage: showTools ? "chevron.up.circle.fill" : "ellipsis.circle") {
@@ -230,10 +231,12 @@ struct ClipEditorView: View {
                 HStack {
                     Button("Set Times…", systemImage: "clock") { editor.stop(); times = true }
                         .popover(isPresented: $times) { EditTimeView(editor: editor, state: t) }
+                        .guideOverlay(times ? "first-trim-select-five-seconds" : "")
                     Button("Add Range", systemImage: "plus") { editor.markRange() }
                         .disabled(!t.canMark).help("Add In to Out to the list (M)")
                     Button("Ranges (\(t.ranges.count))") { editor.stop(); ranges = true }
                         .popover(isPresented: $ranges) { EditRangesView(editor: editor) }
+                        .guideOverlay(ranges ? "quick-collect-several-highlights" : "")
                     Spacer()
                     Menu("Project") {
                         Button("Continue in Studio…") { editor.multitrack() }
@@ -262,6 +265,7 @@ struct ClipEditorView: View {
                 }.fixedSize().menuStyle(.button).amberPrimary().controlSize(.small)
                     // The export menu is mounted even when Compact hides More Tools.
                     .popover(isPresented: $options) { EditExportOptions(editor: editor) }
+                    .guideOverlay(options ? "quick-export-a-playable-copy" : "")
             }
         }
         .buttonStyle(.bordered)

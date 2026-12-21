@@ -257,7 +257,7 @@ extension SequenceEditor {
             do {
                 let plan = try await Task.detached { try StudioAAF(snapshot, sequenceID:id, handles:handles, reference:true) }.value
                 try Task.checkCancellation()
-                guard !closed, SequenceExchange.confirm("AAF Audio (Beta) · Transfer Report",plan.report,action:"Choose Folder…").0 else { return }
+                guard !closed, SequenceExchange.confirm("AAF Audio (Beta) · Transfer Report",plan.report,action:"Choose Folder…", guide: "exchange-send-sound-for-mixing-with-aaf-beta").0 else { return }
                 let panel = NSOpenPanel()
                 panel.canChooseFiles = false
                 panel.canChooseDirectories = true

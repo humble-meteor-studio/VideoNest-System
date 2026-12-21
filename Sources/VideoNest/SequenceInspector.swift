@@ -88,7 +88,7 @@ struct SequenceInspector: View {
                         Divider()
                         DisclosureGroup("Color", isExpanded: $adjustmentsOpen) {
                             Button("Color & Curves…") { model.player.pause(); model.viewer.pause(); grading = true }
-                                .sheet(isPresented: $grading) { SequenceColorView(model: model) }
+                                .sheet(isPresented: $grading) { SequenceColorView(model: model).guideSection("color-balance-a-shot") }
                         }
                     }
                     if !target.ids.isEmpty {

@@ -292,9 +292,23 @@ private struct StudioOutput: View {
             }
         }
         .padding(10).background(EditSurfaceStyle.panel)
-        .sheet(isPresented: $tracks) { SequenceTracksView(model: model) }
+        .guideSection(displayHelpAnchor)
+        .sheet(isPresented: $tracks) { SequenceTracksView(model: model).guideSection("tracks-add-and-arrange-tracks") }
         .sheet(isPresented: $sync) { SequenceSyncView(model: model) }
-        .sheet(isPresented: $recording) { SequenceRecordingView(model: model) }
+        .sheet(isPresented: $recording) { SequenceRecordingView(model: model).guideSection("recording-record-a-voice-over") }
+    }
+
+    private var displayHelpAnchor: String {
+        switch role {
+        case .media: "sources-import-and-organize-project-media"
+        case .source: "sources-insert-a-selected-passage"
+        case .inspector: "inspector-resize-and-position-a-shot"
+        case .effects: "effects-build-an-effect-stack"
+        case .color: "color-balance-a-shot"
+        case .mixer: model.mixerHelpAnchor
+        case .timeline: "edit"
+        default: "displays-move-an-editing-panel"
+        }
     }
 
     @ViewBuilder private var panel: some View {

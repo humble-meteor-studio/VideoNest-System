@@ -110,6 +110,7 @@ struct SequenceComposition: View {
                     Button("Right Half") { model.arrange(panel: "right") }
                 }.disabled(target == nil).fixedSize()
                 Button("Freeze…") { freeze = true }.disabled(target == nil)
+                    .guideOverlay(freeze ? "inspector-hold-a-frame-while-sound-continues" : "")
                     .popover(isPresented: $freeze) {
                         VStack(alignment: .leading) {
                             Text("Freeze on a new video track").font(.headline)

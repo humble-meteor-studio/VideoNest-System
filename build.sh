@@ -57,8 +57,9 @@ fi
 guide="$contents/Resources/UserGuide"
 mkdir -p "$guide"
 cp -X "$project/Manual/index.html" "$guide/index.html"
-for topic in settings media queue sources health duplicates library review panorama quick inspector cut edit effects color audio deliver player first-trim first-movie; do
-    LC_ALL=C grep -Fq "id=\"$topic\"" "$guide/index.html" || { print -u2 "Missing help topic $topic"; exit 1; }
+source "$project/Manual/entry-topics.zsh"
+topics=("${(@f)$(guide_topics "$guide/index.html")}")
+for topic in "$topics[@]"; do
     printf '<!doctype html><html lang="en"><meta charset="utf-8"><title>VideoNest User Guide</title><meta http-equiv="refresh" content="0;url=index.html#%s"><a href="index.html#%s">Open guide</a></html>' "$topic" "$topic" > "$guide/$topic.html"
 done
 mkdir "$contents/Resources/Home"

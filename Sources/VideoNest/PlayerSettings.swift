@@ -173,6 +173,7 @@ struct PlayerSettings: View {
         }
         .font(.system(size:13))
         .frame(minWidth:760,idealWidth:974,maxWidth:.infinity,minHeight:480,idealHeight:706,maxHeight:.infinity)
+        .guideSection(filtering ? "settings" : page.anchor)
         .onAppear { reload() }
         .onReceive(NotificationCenter.default.publisher(for:UserDefaults.didChangeNotification)
             .debounce(for:.milliseconds(75),scheduler:RunLoop.main)) { _ in reload() }
@@ -280,9 +281,7 @@ struct PlayerSettings: View {
         }.padding(.horizontal,24).frame(height:48).background(EditSurfaceStyle.nav)
     }
     private func openGuide() {
-        guard let folder = Bundle.main.resourceURL?.appending(path:"UserGuide"),
-              let url = page.guideURL(in:folder), FileManager.default.fileExists(atPath:url.path),
-              NSWorkspace.shared.open(filtering ? folder.appending(path:"settings.html") : url) else {
+        guard WorkspaceHelp.open(filtering ? "settings" : page.anchor) else {
             helpFailed = true
             return
         }

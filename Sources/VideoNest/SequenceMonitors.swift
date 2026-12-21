@@ -129,7 +129,7 @@ private struct EmptySequence: View {
             model.append(files, offerCopies: true)
             return true
         } isTargeted: { targeted = $0 }
-        .sheet(isPresented: $showSettings) { SequenceSettingsView(model: model) }
+        .sheet(isPresented: $showSettings) { SequenceSettingsView(model: model).guideSection("sequences-set-frame-rate-color-depth-and-sound") }
     }
 }
 

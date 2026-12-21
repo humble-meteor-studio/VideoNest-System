@@ -153,6 +153,7 @@ struct HealthView: View {
         }
         .padding(20)
         .frame(minWidth: 620, idealWidth: 710, maxWidth: 860, minHeight: 420, idealHeight: 560, maxHeight: 720)
+        .guideOverlay(confirmRepair ? "health-repair-several-recordings" : "")
         .onAppear { scan.revalidate() }
         .alert("Save \(pending.count) repaired \(pending.count == 1 ? "copy" : "copies")?", isPresented: $confirmRepair) {
             Button("Cancel", role: .cancel) {}

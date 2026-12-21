@@ -29,13 +29,13 @@
 <ol>
   <li>Press <kbd>⌘Z</kbd> immediately after applying a curve to undo it for all affected clips. To clear a curve later, click <strong>Reset Curve</strong> and apply it. This restores constant forward playback at the current average speed and clears pitch preservation.</li>
   <li>If timing is blocked, check linked track locks and available space. Undo a staggered J or L trim before retiming, or deliberately <a href="#tracks">unlink the pair</a> and check sync manually.</li>
-  <li>When saving a multi-stage ramp, keep the previous project and save a new copy if prompted. These curves require build 56 or later. Finish queued exports before switching to an older build.</li>
+  <li>The two-stage curves <strong>Fast → slow → fast</strong> and <strong>Slow → fast → slow</strong> require build 56 or later. Keep the previous project and save a new copy if prompted. Finish queued exports before switching to an older build.</li>
 </ol>
 
 <h2>Control several changes of pace</h2>
 <ol>
   <li>In the speed ramp controls, choose <strong>Multi-point</strong>. Use + to add a point, drag to move it and use − to remove a middle point. Set up to 24 points. <strong>Smooth curve</strong> softens the turns.</li>
-  <li>Read the source time and actual speed at the selected point. Changing the relative weight redistributes time along the curve. The clip length stays fixed.</li>
+  <li>Read the source time and actual speed at the selected point. Changing the relative weight redistributes time along the curve. The clip length stays fixed. For example, slowing the middle of a four-second clip makes other parts play faster to fit the same four seconds.</li>
   <li>Under <strong>Frames</strong>, choose <strong>Frame sampling</strong> for existing frames, <strong>Frame blending</strong> for a mix of adjacent frames or <strong>Optical flow</strong> to estimate movement. Masks and unavailable flow use frame blending. Check crossing subjects and fast edges. Adjust <strong>Motion blur</strong> to taste.</li>
-  <li>Apply timing and listen again. Audio follows the ramp with pitch changes. Reverse playback is silent. Save a separate project copy for VideoNest 10 when prompted.</li>
+  <li>Apply timing and listen again. Audio follows the ramp with pitch changes. Reverse playback is silent. <strong>Multi-point</strong> requires VideoNest 10 or later and project format VNEDIT 8 or later. Keep a <a href="#projects">separate project copy</a> for older versions.</li>
 </ol>

@@ -179,6 +179,7 @@ struct SourceMonitorView: View {
             Button("Track Targets", systemImage: "arrow.triangle.branch") { choosingTargets = true }
                 .labelStyle(.iconOnly)
                 .help("Choose video and audio destinations independently.")
+                .guideOverlay(choosingTargets ? "tracks-put-a-cutaway-above-dialogue" : "")
                 .popover(isPresented: $choosingTargets) {
                     SequenceTargets(model: model).frame(width: 230).padding()
                 }

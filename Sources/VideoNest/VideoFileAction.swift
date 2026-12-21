@@ -63,6 +63,7 @@ extension Playback {
         alert.window.initialFirstResponder = field
         alert.addButton(withTitle: "Rename")
         alert.addButton(withTitle: "Cancel")
+        fileActionPanel = alert.window
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
             self?.performFileAction(.rename(field.stringValue), on: target)
@@ -79,6 +80,7 @@ extension Playback {
         panel.directoryURL = target.url.deletingLastPathComponent()
         panel.message = "Move “\(target.url.lastPathComponent)” to a folder on this volume. Separate subtitles stay in the original folder."
         panel.prompt = "Move"
+        fileActionPanel = panel
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let folder = panel.url else { return }
             self?.performFileAction(.move(folder), on: target)

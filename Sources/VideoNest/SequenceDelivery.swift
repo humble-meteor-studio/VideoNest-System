@@ -81,6 +81,16 @@ struct SequenceDelivery: View {
             return shots.sorted { $0.start < $1.start }.map { ($0.name, $0.start..<$0.end) }
         }
     }
+    private var exportGuideSection: String {
+        if scope.separate { return "deliver-export-several-intervals" }
+        switch mode {
+        case .audio, .copy, .remix: return "deliver-copy-compatible-footage-or-export-audio-alone"
+        case .hevc, .proRes, .proResHQ: return "deliver-keep-a-10-bit-master"
+        case .mp4: return "deliver-export-an-mp4"
+        case .render: return "formats-choose-a-studio-output"
+        }
+    }
+
     var body: some View {
         let intervals = plan
         let single = intervals.count == 1 && scope != .join ? intervals.first?.1 : nil
@@ -137,9 +147,11 @@ struct SequenceDelivery: View {
         .background(EditSurfaceStyle.panel)
         .modifier(EditSystemAppearance())
         .interactiveDismissDisabled(busy)
+        .guideSection(exportGuideSection)
         .sheet(isPresented: $setPresented) {
             StudioDeliverySet(project: model.project, activeIndex: model.sequenceIndex,
                 interval: scope == .marked ? plan.first?.1 : nil, cursor: transport.position, preferredMovie: mode, queued: queued)
+                .guideSection("delivery-set-compare-landscape-and-portrait")
         }
         .onDisappear {
             if mode.rendered || mode == .audio { model.deliveryChoice = mode.rawValue }

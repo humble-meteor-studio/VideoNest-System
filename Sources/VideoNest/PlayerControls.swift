@@ -229,6 +229,7 @@ struct PlayerControls: View {
                 control("Playback Speed", icon: "speedometer") { choosingSpeed.toggle() }
                     .foregroundStyle(choosingSpeed || transport.rate != 1 ? EditSurfaceStyle.overlayAccent : EditSurfaceStyle.icon)
                     .accessibilityValue(transport.rate.formatted() + "×")
+                    .guideOverlay(choosingSpeed ? "player-play-skim-and-compare-takes" : "")
                     .popover(isPresented: $choosingSpeed) {
                         Picker("Playback Speed", selection: Binding(get: { transport.rate }, set: transport.setRate)) {
                             ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in

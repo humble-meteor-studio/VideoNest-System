@@ -80,8 +80,20 @@ struct ThumbnailList: View {
         .padding(.horizontal, 10).padding(.top, 8)
     }
 
+    private var sidebarHelp: String {
+        if showsFilters { return "library-save-a-reusable-search" }
+        if showsReview {
+            return playback.reviewPassEnded && playback.browser.preview == nil
+                ? "review-what-happens-when-i-finish-reviewing-a-folder"
+                : "review-rate-a-folder"
+        }
+        if searchFocused || showsSort || showsPath { return "library-browse-folders-and-retrace-your-steps" }
+        return ""
+    }
+
     var body: some View {
         panel
+            .guideOverlay(sidebarHelp)
             .clipShape(.rect(cornerRadius: 18))
             .glassEffect(.regular, in: .rect(cornerRadius: 18))
             .padding(Self.inset)

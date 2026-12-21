@@ -95,6 +95,7 @@ struct ProjectSetupView: View {
         } isTargeted: { targeted = $0 }
         .onAppear { nameFocused = true }
         .presentationSizing(.fitted)
+        .guideOverlay(saving || removing != nil ? "media-save-or-share-a-preset" : "")
         .alert("Save as Preset", isPresented: $saving) {
             TextField("Preset name", text: $presetTitle)
             Button("Cancel", role: .cancel) {}
@@ -843,6 +844,7 @@ private struct SourceFormatActions: View {
                         .buttonStyle(SetupActionStyle(primary: true))
                 }
             }.padding(20).frame(width: 520, height: 390).background(EditSurfaceStyle.panel)
+                .guideSection("media-choose-a-preset-for-a-delivery-format")
         }
     }
 

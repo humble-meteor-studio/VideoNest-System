@@ -427,6 +427,7 @@ struct PlayerView: View {
                 }
                 .accessibilityLabel("Audio and Subtitles")
                 .help("Choose audio and subtitle tracks")
+                .guideOverlay(showTrackOptions ? "player-switch-languages-and-sync-subtitles" : "")
                 .popover(isPresented: $showTrackOptions, arrowEdge: .bottom) { trackOptions }
             }
             HStack(spacing: 8) {

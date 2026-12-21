@@ -43,6 +43,8 @@ struct SoundMappingView: View {
     let clip: NLEClip
     @Binding var settings: NLEAudioSettings
     @State private var count = 0
+    @State private var mappingOpen = false
+    @Environment(\.isEnabled) private var enabled
 
     private var sound: StudioSound { settings.studio ?? .init() }
     private func change(_ update: (inout StudioSound)->Void) {
@@ -52,7 +54,7 @@ struct SoundMappingView: View {
     }
 
     var body: some View {
-        DisclosureGroup("Channel Configuration") {
+        DisclosureGroup("Channel Configuration", isExpanded: $mappingOpen) {
             Text("Source · \(count) ch → \(model.sequence.settings.audioName) Master").font(.caption)
             if (1...8).contains(count), let source = model.project.sources.first(where:{ $0.id == clip.sourceID }),
                !model.offline.contains(source.id) {
@@ -78,6 +80,7 @@ struct SoundMappingView: View {
                 ForEach(sound.routes.indices, id: \.self) { i in routeRow(i, fallback: sound.routes[i]) }
             }
         }
+        .guideSection(enabled && mappingOpen ? (sound.mapping == .manual ? "channels-route-individual-inputs" : "channels") : "")
         .task(id: clip) {
             count = 0
             guard let source = model.project.sources.first(where: { $0.id == clip.sourceID }),
@@ -377,13 +380,16 @@ struct FXList: View {
 
 struct AudioGroupsPane: View {
     @ObservedObject var model: SequenceEditor
+    var hidden = false
+    @State private var routingOpen = false
+    @State private var returnOpen = false
     @State private var bus = AudioGroup.dialogue
     var body: some View {
         let key = SequenceAudioDrafts.Target(model.sequence.id,bus:bus)
         let draft = Binding<GroupMix>(get:{model.audioDrafts.group(bus,in:model.sequence)},set:{
             model.audioDrafts.set($0,bus:bus,in:model.sequence)
         })
-        DisclosureGroup("Routing & Groups") {
+        DisclosureGroup("Routing & Groups", isExpanded: $routingOpen) {
             ForEach(model.sequence.tracks.filter { $0.kind == .audio }) { track in
                 Picker(track.name,selection:Binding(get:{track.audioBus},set:{ value in
                     model.update { doc,i in
@@ -396,7 +402,7 @@ struct AudioGroupsPane: View {
                     ForEach(AudioGroup.allCases,id:\.self) { g in Text(g.rawValue).tag(Optional(g)) }
                 }.disabled(model.sequence.lockedMember(of: track) != nil)
             }
-            SharedReturnControls(model:model)
+            SharedReturnControls(model: model, expanded: $returnOpen)
             Picker("Group",selection:$bus) {
                 ForEach(AudioGroup.allCases,id:\.self) { g in Text(g.rawValue).tag(g) }
             }
@@ -415,17 +421,20 @@ struct AudioGroupsPane: View {
                 Button("Discard") { model.audioDrafts.discard([key]) }
             }.disabled(!model.audioDrafts.contains(key))
         }
+        .guideSection(hidden || !routingOpen ? "" :
+                      returnOpen ? "routing-share-an-effect-across-groups" : "routing-route-dialogue-and-music")
     }
 }
 private struct SharedReturnControls: View {
     @ObservedObject var model: SequenceEditor
+    @Binding var expanded: Bool
     var body: some View {
         let key = SequenceAudioDrafts.Target(model.sequence.id,fxReturn:true)
         let draft = Binding<SharedAudioReturn>(get:{ model.audioDrafts.sharedReturn(in:model.sequence) },
             set:{ model.audioDrafts.set($0,in:model.sequence) })
         let groups = model.sequence.tracks.filter { $0.kind == .audio }.map(\.audioBus)
         let changed = model.audioDrafts.contains(key)
-        DisclosureGroup("Shared FX Return") {
+        DisclosureGroup("Shared FX Return", isExpanded: $expanded) {
             Toggle("Enable parallel effect",isOn:draft.enabled)
             if draft.wrappedValue.enabled {
                 Picker("Effect",selection:draft.kind) {

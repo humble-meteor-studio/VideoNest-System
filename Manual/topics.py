@@ -74,17 +74,17 @@ groups = {
 shots = {
 'player': [(1,'Watch','Open Video and Open Folder are available on the picture. The bottom row also has project shortcuts.'),(2,'AG09-Window','Player transport controls appear below the picture.')],
 'library': [(2,'AG11-Archive','Archive Library keeps the list of indexed folders.'),(3,'AG10-Filter','The sidebar shows the active filter and matching videos.')],
-'review': [(1,'Home-review','Open a folder in Review to start rating videos.'),(3,'AG10-Review','Compare ratings and thumbnails in Visual Review.'),(6,'review','Check the Kept Videos selection before creating your project.'),(7,'AG11-Cleanup','Check the proposed moves in Review Cleanup.')],
-'duplicates': [(1,'AG11-Scan','Confirm the scan scope before starting.'),(2,'AG11-Compare','Check both paths below the comparison players.')],
+'review': [(1,'Home-review','Open a folder in Review to start rating videos.'),(3,'AG10-Review','Compare ratings and thumbnails in Visual Review.'),(6,'86-kept','Only one of the two keepers is visible. Check the counts before choosing which clips to use.'),(7,'AG11-Cleanup','Check the proposed moves in Review Cleanup.')],
+'duplicates': [(1,'AG11-Scan','Confirm the scan scope before starting.'),(2,'86-duplicates','Mark sets a file aside. Move to Trash acts on the file immediately. Keep protects the lower copy.')],
 'health': [(2,'AG11-Health','Select the scope of the health check.'),(3,'AG11-Repair','Compare the original duration with the recoverable frame count.')],
 'panorama': [(1,'camera','The four viewing modes and bookmark controls shown together in an isolated camera panel.'),(2,'AG09-Panorama','In Panorama, the on-screen prompt indicates that you can click to inspect a direction.')],
-'quick': [(1,'Quick-Precision','The highlighted portion of the filmstrip is the current selection.'),(2,'Quick-Focus','Compare the paddle position in the first and last frames. Use Tab to switch between them.')],
-'media': [(2,'v9-setup','Automatic takes the timeline format from the first supported video.'),(3,'v9-advanced','Expand Advanced Settings to check tracks, proxy generation and backups.'),(5,'v9-browser','Browse preset categories or search by name.'),(6,'v9-custom','Custom settings include picture size, frame rate and track counts.')],
-'layout': [(1,'v9-edit','Guided shows an action below the stage row. Free hides that advice.'),(3,'v9-compact','A compact layout gives more room to the picture and timeline.')],
+'quick': [(1,'86-Quick-Precision','The highlighted portion of the filmstrip is the current selection.'),(2,'86-Quick-Focus','Compare the paddle position in the first and last frames. Use Tab to switch between them.')],
+'media': [(2,'v9-setup','Automatic takes the timeline format from the first supported video.'),(2,'v9-advanced','Expand Advanced Settings to check tracks, proxy generation and backups.'),(5,'v9-browser','Browse preset categories or search by name.'),(6,'v9-custom','Custom settings include picture size, frame rate and track counts.')],
+'layout': [(1,'86-edit','Guided shows an action below the stage row. Free hides that advice.'),(3,'v9-compact','A compact layout gives more room to the picture and timeline.')],
 'sources': [(1,'v9-media','The Media Library shows project sources and their details.'),(5,'Shelf-Dark','Use the numbered thumbnails to check scene order.')],
 'scenes': [(1,'scenes','Choose the source before running the analysis.')],
-'proxies': [(2,'proxies','The source list shows whether each clip uses its original or a proxy.')],
-'edit': [(1,'v9-edit','Find Split above the timeline and align the playhead with the cut.')],
+'proxies': [(2,'86-proxies','The source list shows whether each clip uses its original or a proxy.')],
+'edit': [(1,'86-edit','Find Split above the timeline and align the playhead with the cut.')],
 'cut': [(1,'v9-cut','Cut shows the current shot next to the following shot.')],
 'tracks': [(1,'tracks','Select a track on the left to change its controls on the right.')],
 'sequences': [(3,'v9-settings','Choose Landscape, Portrait or Square and verify the dimensions.')],
@@ -95,15 +95,15 @@ shots = {
 'effects': [(1,'v9-effects','Compare effect thumbnails on the same frame.')],
 'color': [(1,'v9-color','Use the scope tabs to the right of the sequence viewer.')],
 'titles': [(1,'v9-titles','Use Add at Playhead for a title or Auto Captions for a transcript draft.')],
-'recording': [(1,'voice','Check the input status above the preview before recording.'),(2,'sync','External Sync uses a reference clip and a separate recording.'),(4,'music','Choose when to start the music and whether to lower it under speech.')],
+'recording': [(1,'voice','Check the input status above the preview before recording.'),(2,'86-sync','External Sync uses a reference clip and a separate recording.'),(4,'music','Choose when to start the music and whether to lower it under speech.')],
 'audio': [(1,'v9-audio','Compare individual track levels and the master meter.'),(3,'duck','Choose separate voice and music tracks before previewing the reduction.')],
 'projects': [(1,'80-projects','Select a saved project to inspect its versions and original media.')],
-'portable': [(1,'portable','Check the required files and space before collecting your project.')],
+'portable': [(1,'86-portable','Paddle.mp4 is optional and already checked. Clear it to leave that entire recording out of the handoff.')],
 'deliver': [(1,'v9-output','Choose a format in Deliver before opening Review Export.'),(2,'v9-review','Review the range, output settings and destination before adding a job.')],
 'queue': [(1,'v9-queue','Completed jobs have a folder button. Open Finished for verification.')],
-'exchange': [(1,'v9-edit','Use Project at the top left to export timeline cuts.')],
+'exchange': [(1,'86-edit','Use Project at the top left to export timeline cuts.')],
 'settings': [],
-'shortcuts': [(2,'v9-edit','In, Out, Mark and Split appear above the Studio timeline.')],
+'shortcuts': [(2,'86-edit','In, Out, Mark and Split appear above the Studio timeline.')],
 }
 
 # These pairs follow the task, independent of sidebar order.
@@ -136,7 +136,7 @@ beginner = set('studio check finished first-trim first-movie player library revi
 advanced = set('routing enhance assembly speed effects color exchange formats'.split())
 
 shots.update({
-    'studio': [(1,'v9-edit','The five stages stay visible. Use the tool menu beside 05 Export to choose Precision Edit.'),(2,'v9-free','Free hides the advice row and keeps the playhead at the same cut.')],
+    'studio': [(1,'86-edit','The five stages stay visible. Use the tool menu beside 05 Export to choose Precision Edit.'),(2,'86-free','Free hides the advice row and keeps the playhead at the same cut.')],
     'displays': [(1,'v9-compact','The Displays icon sits just to the left of Layout in Studio.')],
     'storyboard': [(1,'v9-media','Select files in order before opening Storyboard.'),(2,'v9-board','Use the arrows to change the order. Click Preview Order to start the viewer.')],
     'quotes': [(1,'v9-quotes','Play a timestamp and add the segments you want. The viewer starts when you audition a passage.')],
@@ -150,12 +150,12 @@ shots.update({
     'first-trim': [
         (1,'home-quickEdit','Open Quick Edit from Home.'),
         (2,'quick-times','The two time fields select exactly five seconds.'),
-        (3,'demo-quick','The gold handles mark the five seconds to keep. The dimmed frames fall outside the selection.'),
+        (3,'86-demo-quick','The gold handles mark the five seconds to keep. The dimmed frames fall outside the selection.'),
         (4,'quick-export','Optional settings under Export Options control the format of the saved copy.')],
     'first-movie': [
         (1,'home-studio','Start a new project from the Studio section of Home.'),
         (2,'v9-setup','Your own project name, folder and preview will appear here.'),
-        (3,'v9-edit','The playhead is just before the cut from Wide.mp4 to Detail.mp4. Watch the park view change to a close-up of the kingfisher.'),
+        (3,'86-edit','The playhead is just before the cut from Wide.mp4 to Detail.mp4. Watch the park view change to a close-up of the kingfisher.'),
         (3,'park-cut','The last frame of Wide.mp4 and the first frame of Detail.mp4. At 25 fps these frames are just 0.04 seconds apart.'),
         (4,'v9-check','Check the whole sequence. Destination pending means disk space still needs checking.'),
         (5,'v9-output','Select the sharing format before you review the movie.'),
@@ -170,35 +170,51 @@ shots.update({
     'troubleshooting': [
         (1,'home-cleanUp','Use Video Health under Clean Up to check the original file.'),
         (1,'delivery','If Review Export shows Cannot Decode, check the source file before trying to export again.'),
-        (2,'proxies','Use Relink Offline Media by Folder to reconnect moved originals.'),
+        (2,'86-proxies','Use Relink Offline Media by Folder to reconnect moved originals.'),
         (4,'tracks','Look for a locked track before moving clips.'),
         (8,'v9-queue','Use the folder control beside a completed file to find it in Finder.'),
         (10,'80-projects','Choose the saved project to check available versions.')],
     'formats': [(2,'80-deliver-panel','This example selects ProRes 422 for a master.'),(3,'v9-review','Compare the output summary with your delivery requirements.')],
-    'glossary': [(3,'v9-edit','The vertical playhead crosses the ruler, picture track and sound track.')],
+    'glossary': [(3,'86-edit','The vertical playhead crosses the ruler, picture track and sound track.')],
 })
 shots['quick'] += [(4,'demo-crop','Choose an aspect ratio before moving the crop handles.'),
                    (5,'quick-ranges','Check the range order before saving a joined movie.'),
                    (7,'quick-export','Review the container, resolution and quality before applying settings.')]
 shots['media'] += [(5,'v9-podcast','Search by production type, such as Video Podcast.'),
                    (6,'v9-invalid','The warning explains why Create Project is disabled for this frame size.'),
-                   (7,'v9-multicam','Star a preset to locate it in Favorites.'),
+                   (5,'v9-multicam','Star a preset to locate it in Favorites.'),
                    (9,'v9-podcast','Video Podcast starts in Audio. Check the track count and output format on the right.')]
 shots['effects'] += [(4,'park-effects','Clip controls include the chroma key and mask tools.'),
                      (5,'demo-mask','A rectangular pixelation mask with adjustable edges and position.')]
-shots['color'] += [(2,'demo-curves','Compare the original and the grade on a single frame.'),(3,'park-grade','Find Cinematic Looks above the three color wheels.')]
+shots['color'] += [(2,'demo-curves','Compare the original and the grade on a single frame.'),(1,'park-grade','Find Cinematic Looks above the three color wheels.')]
 shots['titles'] += [(2,'demo-title','The example title is centered in the picture. Change its motion in the style controls.')]
 shots['deliver'][1] = (1,'v9-review','Check the range, output settings and destination before adding a job.')
 shots['recording'].append((5,'v9-beats','Only nine of the requested beats fit before the sequence ends.'))
 shots['audio'].append((6,'v9-master','Use Analyze Mix for the sequence and Check exported audio for the saved file.'))
 shots['duplicates'].insert(0,(1,'home-cleanUp','Start a duplicate scan from Clean Up.'))
-shots['edit'].append((3,'v9-edit','The Match Frame command is above the ruler.'))
+shots['edit'].append((3,'86-edit','The Match Frame command is above the ruler.'))
 
 # Arrow tips are percentages of each unmodified screenshot. Direction points at the control.
+shots['review'] += [
+    (2,'86-summary','Two videos have Keep ratings. Create the project here before choosing Done.'),
+    (2,'86-skipped','With no Keep ratings, the project button is absent. Open Skipped to revisit a missed video.')]
+shots['settings'] = [
+    (1,'86-general','Enable Resume folders paused to return to a saved folder review. User Guide opens help for this category.'),
+    (8,'86-review','Adjust how VideoNest samples long videos and advances after each decision.'),
+    (9,'86-search','Search for proxy to find matching settings across categories. Clear the search to return to the current category.'),
+    (11,'86-keys','Check the active keyboard assignments before a review.')]
+shots['shortcuts'] = [(9,'86-keys','Keyboard Shortcuts shows the keys assigned on this Mac.')]
+shots['titles'].append((4,'86-recut','Check the shortened marker before committing the recut to a new sequence.'))
+shots['color'].append((3,'86-hlg','Check that Color is set to Rec.2100 HLG before choosing HEVC for delivery.'))
+shots['deliver'].append((7,'86-client','Use the time beside a comment to check the matching edit.'))
+shots['exchange'] = [(4,'86-aaf','Two stereo tracks produce four mono WAV files. Read the report before choosing a destination.')]
+shots['color'].append((7,'86-signal','Read the signal at the playhead before display mapping. This example uses a synthetic park shot in an HLG sequence.'))
 pins = {
+ '86-portable': [(24,38,'left','Optional source'),(15,68,'down','Destination')],
+ '86-summary': [(82,38,'right','Keep count'),(48,66,'up','Create project'),(83,7,'right','Done')],
  'v9-setup': [(20,20,'down','Project name'),(19,38,'up','Automatic'),(26,92,'left','Storage choice'),(87,87,'down','Create Project')],
- 'v9-edit': [(15,5,'up','Project menu'),(64,71,'down','Playhead'),(66.3,84,'up','Join between shots'),(44,11,'up','Tool menu')],
- 'v9-free': [(95,11,'up','Free or Guided'),(92,6,'down','Production plan')],
+ '86-edit': [(15,4,'up','Project menu'),(64,71,'down','Playhead'),(66.3,84,'up','Join between shots'),(54,8,'left','Tool menu')],
+ '86-free': [(96,10,'up','Free or Guided'),(54,8,'left','Tool menu')],
  'v9-compact': [(46,6,'up','Displays'),(54,6,'up','Layout')],
  'v9-media': [(82,20,'up','Add to Library'),(88,28,'up','Select Visible'),(95,28,'up','Storyboard')],
  'v9-output': [(34,11,'up','05 Export'),(68,31,'right','H.264 MP4'),(84,58,'down','Review Export')],
@@ -218,7 +234,7 @@ pins = {
  'home-quickEdit': [(23,49,'left','Quick Edit'),(62,67,'down','Choose Video')],
  'home-cleanUp': [(23,28,'left','Clean Up'),(55,64,'down','Find Duplicates'),(70,64,'down','Video Health')],
  'quick-times': [(26,41,'down','In · 2 seconds'),(74,41,'down','Out · 7 seconds'),(67,83,'right','Set Selection')],
- 'demo-quick': [(29,73,'down','Selected frames'),(32,87,'down','Preview Selection'),(34.8,94.2,'right','Trim'),(89,93,'down','Export')],
+ '86-demo-quick': [(29,73,'down','Selected frames'),(30,87,'down','Preview Selection'),(33.8,94,'right','Trim'),(89,93,'down','Export')],
  'quick-export': [(43,11,'down','Container'),(52,41,'down','Encoding quality'),(77,92,'right','Apply')],
  'quick-ranges': [(83,46,'down','Change range order'),(83,83,'down','Save Joined')],
  'demo-crop': [(49,34,'up','Aspect ratio'),(17,68,'down','Crop corner'),(82,90,'down','Apply to Preview')],
@@ -234,6 +250,6 @@ pins = {
  'demo-mask': [(49,31,'down','Mask in the preview'),(33,53,'left','Add Key'),(59,88,'down','Feather')],
  'duck': [(52,34,'left','Voice track'),(45,44,'left','Music track'),(45,60,'up','Reduction')],
  'tracks': [(78,10,'up','Add a video track'),(89,10,'up','Add an audio track'),(92,21,'up','Lock')],
- 'proxies': [(50,29,'down','Relink by folder'),(30,73,'left','Generate Proxy')],
+ '86-proxies': [(55,34,'up','Relink by folder'),(23,73,'left','Generate Proxy')],
  '80-deliver-panel': [(63,53,'down','ProRes 422'),(57,89,'down','Review Export')],
 }

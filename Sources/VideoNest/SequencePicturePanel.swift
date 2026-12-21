@@ -46,7 +46,7 @@ struct SequencePicturePanel: View {
                         model.player.pause()
                         tools77 = true
                     }.sheet(isPresented:$tools77) {
-                        MotionPanel77(model:model,clip:clip,items:selected,color:color)
+                        MotionPanel77(model:model,clip:clip,items:selected,color:color).guideSection("transitions-animate-a-zoom")
                     }
                 }
                 if color {
@@ -108,8 +108,8 @@ struct SequencePicturePanel: View {
         }
         .controlSize(.small)
         .onDisappear { analysis?.cancel() }
-        .sheet(isPresented: $titles) { SequenceTitlesView(model: model) }
-        .sheet(isPresented: $gradeSheet) { SequenceColorView(model: model) }
+        .sheet(isPresented: $titles) { SequenceTitlesView(model: model).guideSection("titles-add-a-lower-third") }
+        .sheet(isPresented: $gradeSheet) { SequenceColorView(model: model).guideSection("color-balance-a-shot") }
     }
 
     private var hint: some View {

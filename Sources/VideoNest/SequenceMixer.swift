@@ -65,7 +65,7 @@ struct SequenceMixer: View {
             }
         }.padding(.horizontal, 12).padding(.bottom, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).controlSize(.small)
-        .sheet(isPresented: $ducking) { StudioDucking(model: model) }
+        .sheet(isPresented: $ducking) { StudioDucking(model: model).guideSection("audio-lower-music-automatically-during-speech") }
         .onAppear { panel = model.mixerSection }
         .onChange(of: panel) { model.mixerSection = panel; stop() }
         .onChange(of: hidden) { _, value in if value { stop() } }
@@ -124,7 +124,7 @@ struct SequenceMixer: View {
             let stripWidth = max(124, min(196, floor(perTrack)))
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 8) {
-                    AudioGroupsPane(model:model).disabled(model.busy != nil)
+                    AudioGroupsPane(model: model, hidden: hidden).disabled(model.busy != nil)
                     HStack(alignment: .top, spacing: 8) {
                         ScrollView(.horizontal) {
                             LazyHStack(alignment: .top, spacing: 8) {

@@ -101,6 +101,7 @@ struct SequenceTargetMenu: View {
         }
         .fixedSize().accessibilityLabel("Track Targets").accessibilityValue(summary)
         .help("Picture and sound destinations · ! locked · ? missing. Match Video uses A1 for audio alone.")
+        .guideOverlay(choosing ? "tracks-put-a-cutaway-above-dialogue" : "")
         .popover(isPresented: $choosing) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Track Targets").font(EditSurfaceStyle.title)

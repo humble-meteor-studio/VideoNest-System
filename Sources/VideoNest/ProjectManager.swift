@@ -369,6 +369,7 @@ struct ProjectSaveStatus: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Project \(main). Draft \(draft). Backup \(local). \(model.audioSaveNote ?? "") Show save details.")
         .help(file?.backupWarning ?? model.draftIssue ?? model.saveIssue ?? model.audioSaveNote ?? "Project, draft and backup details")
+        .guideOverlay(visible ? "projects-save-a-version-before-a-big-change" : "")
         .popover(isPresented: $visible) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Save details").font(.headline)

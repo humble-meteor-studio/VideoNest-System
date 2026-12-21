@@ -13,13 +13,13 @@ codesign --verify --deep --strict --verbose=2 "$app"
 cd "$app/Contents"
 [[ -z "$(find .. ! -type d ! -type f -print)" ]]
 actual=$(find .. -type f | LC_ALL=C sort)
-topics=(index settings media queue sources health duplicates library review panorama quick inspector cut edit effects color audio deliver player first-trim first-movie)
+source "$root/Manual/entry-topics.zsh"
+topics=(index "${(@f)$(guide_topics "$root/Manual/index.html")}")
 for topic in "$topics[@]"; do
     page="Resources/UserGuide/$topic.html"
     if [[ $topic == index ]]; then
         cmp "$root/Manual/index.html" "$page"
     else
-        LC_ALL=C grep -Fq "id=\"$topic\"" Resources/UserGuide/index.html
         printf '<!doctype html><html lang="en"><meta charset="utf-8"><title>VideoNest User Guide</title><meta http-equiv="refresh" content="0;url=index.html#%s"><a href="index.html#%s">Open guide</a></html>' "$topic" "$topic" | cmp - "$page"
     fi
 done

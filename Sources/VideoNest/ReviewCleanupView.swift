@@ -60,7 +60,7 @@ struct ReviewCleanupView: View {
                 }
             }
             Group {
-                if history { historyPage }
+                if history { historyPage.guideSection("review-restore-a-move-or-clear-history") }
                 else { previewPage }
             }.disabled(job != nil)
         }

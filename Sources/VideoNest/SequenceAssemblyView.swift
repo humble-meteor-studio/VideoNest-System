@@ -30,6 +30,15 @@ struct SequenceAssemblyView: View {
     private var sequences: [NLESequence] { model.project.sequences.filter { $0.id != model.sequence.id && $0.duration > 0 } }
     private var angles: [NLECameraAngle] { model.sequence.cameraAngles ?? [] }
 
+    private var assemblyHelpAnchor: String {
+        switch page {
+        case .nest: "assembly-turn-selected-clips-into-a-compound"
+        case .graphics: "assembly-reuse-a-graphic-in-several-sequences"
+        case .cameras: "assembly-synchronize-two-to-four-cameras"
+        case .cut: "assembly-switch-live-and-refine-your-cuts"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
@@ -61,6 +70,7 @@ struct SequenceAssemblyView: View {
             }
         }
         .padding(18).frame(width: 720, height: 565).interactiveDismissDisabled(dirty)
+        .guideSection(assemblyHelpAnchor)
         .onAppear {
             let frame = max(1, model.tick)
             time = model.player.position / frame * frame

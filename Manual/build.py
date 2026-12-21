@@ -73,7 +73,13 @@ for group, topics in groups.items():
             width, height = dimensions(assets[name])
             build = 58 if name.startswith(('AG','Quick','Shelf')) else 59
             credit = f'Build {build}'
-            if name == 'home-studio':
+            if name.startswith('86-'):
+                credit = 'VideoNest 10.2 · Build 86 · Test view'
+                if name in {'86-recut','86-aaf'}:
+                    credit += ' · Dialog rendered separately'
+                elif name in {'86-demo-quick','86-Quick-Precision','86-Quick-Focus','86-edit','86-free','86-client'}:
+                    credit += ' · Simulated footage'
+            elif name == 'home-studio':
                 credit = 'VideoNest 10.2 · Build 85'
             elif name in {'Watch', 'Home-review', 'home-cleanUp', 'home-quickEdit'}:
                 credit = 'VideoNest 10.2 · Build 83'
@@ -102,7 +108,7 @@ for group, topics in groups.items():
     cards += '</div>'
 
 workflow = [
-    ('Media', 'media sources scenes review proxies'),
+    ('Media', 'media sources sources-rate-unrated-clips-in-studio scenes proxies'),
     ('Edit', 'edit cut storyboard quotes compare assembly transitions speed tracks'),
     ('Enhance', 'effects color audio channels enhance routing titles recording inspector'),
     ('Check', 'check compare displays troubleshooting'),
@@ -110,7 +116,7 @@ workflow = [
 ]
 stages = ''
 for number, (stage, keys) in enumerate(workflow, 1):
-    if set(keys.split()) - titles.keys():
+    if any(f'id="{target}"' not in pages for target in keys.split()):
         raise ValueError(f'Unknown tool in {stage}')
     stages += (f'<button aria-expanded="false" aria-controls="stage-tools" data-pages="{keys}">'
                f'<b>0{number}</b> {stage}</button>')

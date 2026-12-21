@@ -11,7 +11,7 @@
 
 <h2>Check the finished file</h2>
 <ol>
-  <li>Open <strong>Export Queue…</strong> from Deliver. Once the file shows <strong>Verified</strong>, click the folder icon to reveal it in Finder.</li>
+  <li>Open <strong>05 Export → Queue</strong>. When the file shows <strong>Completed</strong>, click the folder icon to reveal it in Finder. To compare it with its saved checksum, open <a href="#finished">Finished</a> and click <strong>Verify</strong>.</li>
   <li>Play the exported movie and check the first and last frames, speech and titles.</li>
 </ol>
 
@@ -19,7 +19,7 @@
 <ol>
   <li>Check the sequence format in Deliver. For a 10-bit SDR sequence, choose HEVC or ProRes to keep 10-bit output. H.264 reduces the output to 8-bit.</li>
   <li>For <a href="#color">HDR</a>, select <strong>Rec.2100 HLG · 10-bit</strong> in Sequence Settings, then choose <strong>HEVC · MOV</strong> in Deliver. The encoder must support HEVC Main 10 at the requested size. VideoNest checks the Rec.2020 primaries, HLG transfer and Rec.2020 matrix before releasing the file.</li>
-  <li>Open <strong>Review Export…</strong>. Check the signal and output depth in the summary. The preview always displays 8-bit SDR.</li>
+  <li>Open <strong>Review Export…</strong>. Check the signal and output depth in the summary. The export preview displays 8-bit SDR. Use <a href="#color-check-the-hlg-signal-before-display-mapping">HLG Monitor &amp; Signal</a> to check the HLG signal.</li>
   <li>Check the space estimate before queueing. ProRes uses a variable bit rate, so the finished size can vary.</li>
 </ol>
 
@@ -48,8 +48,16 @@
 
 <h2>Send a local review copy and collect timed comments</h2>
 <ol>
-  <li>Save a named version in Project Manager. Apply audio changes. Open <strong>Project → Client Review…</strong>, give the review a name and choose <strong>Create Review Copy…</strong>. Choose a folder. Studio renders the entire active sequence with a unique review ID. Stereo SDR normally uses MP4. HLG uses HEVC in MOV. Multichannel or 96 kHz SDR uses MOV.</li>
-  <li>Check the movie before sharing. Send the review folder containing both the movie and <code>Review.html</code>. No upload is performed. Ask the reviewer to keep the files together, open the page in a compatible browser, pause on a frame, enter a name and comment, then click <strong>Add comment</strong>. Use Save comments before closing and return the downloaded JSON file. For MOV, try Safari on a compatible Mac.</li>
-  <li>Select the matching review ID in Studio and choose <strong>Import Comments…</strong>. Importing the same notes again preserves their status. Click a time to jump to the edit. Resolve or reopen a comment, or return to this panel at a new playhead position to add an editor note. A changed edit disables time jumps for prior versions. Reopen the matching edit to use those times.</li>
+  <li>Apply the audio changes you want to share. Press <kbd>⌘S</kbd>, then choose <strong>Project → Save Named Version…</strong>. You can find this version in <a href="#projects">Project Manager</a>.</li>
+  <li>Open <strong>Project → Client Review…</strong>, name the review and click <strong>Create Review Copy…</strong>. Choose a folder. Studio renders the entire active sequence with a unique review ID. Mono or stereo SDR at 44.1 or 48 kHz uses MP4. HLG uses HEVC in MOV. Multichannel or 96 kHz SDR uses MOV.</li>
+  <li>Wait for confirmation that the review was saved. If Studio could not register it, reopen Client Review and create a new copy before sharing. Watch the movie, then send the folder with both the movie and <code>Review.html</code>. Studio uploads nothing.</li>
 </ol>
-<p>Keep the project and exported movie. The list stores feedback in the local profile, separately from the project. It does not back up edits or provide a shared live workspace.</p>
+<p><strong>While you wait for feedback,</strong> keep the reviewed edit in the original project. To continue editing, use <strong>Duplicate…</strong> in Project Manager and work in the duplicate. Studio stores comments in this local profile under the original project and sequence IDs. <strong>Restore as Copy…</strong> creates a new project ID, so the copy has no link to these comments.</p>
+<p><strong>Instructions for the reviewer</strong></p>
+<ol>
+  <li>Keep the two files together. Open <code>Review.html</code> in a compatible browser. For MOV, try Safari on a compatible Mac.</li>
+  <li>Pause on the frame, enter your name and click the empty comment box. This sets the time for the note. Type the comment, check the time on <strong>Add at … s</strong> and click that button.</li>
+  <li>Click <strong>Save comments</strong> before closing the page. Return the downloaded JSON file to the editor. If you reach 1,000 comments, save the file before reloading the page to start another list. Send each list.</li>
+</ol>
+<p><strong>Back in Studio,</strong> open Client Review in the original project and sequence. Select the matching review ID and click <strong>Import Comments…</strong>. Importing the same notes again preserves their status. Use <strong>Resolve</strong> or <strong>Reopen</strong> as you work through the list.</p>
+<p>When the edit matches the reviewed cut, click a time to jump to that frame. To add an editor note, return to the panel at the desired playhead position. If the edit has changed, the times still refer to the reviewed cut and time jumps are disabled. Keep the review movie and comment files for reference.</p>

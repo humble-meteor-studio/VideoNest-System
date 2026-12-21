@@ -147,7 +147,7 @@ struct SequenceLibraryView: View {
             model.player.pause()
             run(.load)
         }
-        .sheet(isPresented: $sourceSearch) { StudioSourceSearch(model: model) }
+        .sheet(isPresented: $sourceSearch) { StudioSourceSearch(model: model).guideSection("sources-find-speech-subjects-and-text-before-cutting") }
         .onDisappear {
             model.librarySelection = selection
             model.libraryQuery = search
@@ -173,6 +173,8 @@ struct SequenceLibraryView: View {
             if flag && task == nil { model.libraryImport = false; choose(nil) }
         }
         .onChange(of: rows.map(\.id), initial: true) { _, _ in publish(rows) }
+        .guideOverlay(savingFilter ? "sources-save-a-reusable-filter" :
+                      pendingGroup != nil ? "sources-import-and-organize-project-media" : "")
         .alert("Save Smart Collection", isPresented: $savingFilter) {
             TextField("Collection name", text: $smartName)
             Button("Cancel", role: .cancel) {}
@@ -193,9 +195,9 @@ struct SequenceLibraryView: View {
         }
         .sheet(item: $tool, onDismiss: { refresh() }) { value in
             switch value.kind {
-            case .duplicates: SequenceDuplicateReview(urls: value.urls)
+            case .duplicates: SequenceDuplicateReview(urls: value.urls).guideSection("duplicates-check-for-duplicates-in-a-project")
             case .repair:
-                if let url = value.urls.first { SequenceRescueView(url: url, model: model) }
+                if let url = value.urls.first { SequenceRescueView(url: url, model: model).guideSection("proxies-use-a-repaired-range") }
             case .analysis:
                 SceneAnalysisView(urls: value.urls, addToBoard: addScene) { url, start, end, name in
                     guard start >= 0, end > start, end.isFinite,
@@ -203,7 +205,7 @@ struct SequenceLibraryView: View {
                     else { return }
                     tool = nil
                     run(.append(row.item, start..<end, name))
-                }
+                }.guideSection("scenes-analyze-a-recording")
             }
         }
     }

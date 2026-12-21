@@ -192,7 +192,7 @@ struct HomePresentation: View {
             ProjectManager(store: NLEDocumentStore(directory: ReviewStore.storageDirectory),
                            newProject: { perform(.newProject) }, openProject: { perform(.openProject) }) {
                 playback.beginProject($0)
-            }
+            }.guideSection("projects-organize-and-verify-projects")
         }
         .onDisappear { model.clearPreviews() }
     }

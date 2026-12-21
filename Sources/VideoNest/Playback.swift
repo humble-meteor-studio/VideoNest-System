@@ -39,6 +39,9 @@ final class Playback: ObservableObject {
 
     enum Workspace: Equatable { case player, visual, cleanup, editor, studio }
     @Published var workspace = Workspace.player
+    weak var fileActionPanel: NSWindow?
+    private var modalFileHelp: String?
+
     @Published var showsSceneShelf = false
     @Published var sceneCollection = SceneCollection()
     var sceneInput: (url: URL, seconds: Double)?
@@ -1778,7 +1781,7 @@ extension Playback {
             alert.informativeText = "Check every path below before continuing. Nothing will be moved automatically.\n\n" + note
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "I Verified the Files")
-            if alert.runModal() == .alertSecondButtonReturn { recordingMoves.acknowledge(note) }
+            if runFileAlert(alert, help: "library-archive-a-video-or-move-it-to-trash") == .alertSecondButtonReturn { recordingMoves.acknowledge(note) }
         }
     }
 
@@ -1790,7 +1793,7 @@ extension Playback {
             alert.informativeText = request.message
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: trash ? "Move to Trash" : "Archive")
-            if alert.runModal() == .alertSecondButtonReturn { confirmRecordingMove(request) }
+            if runFileAlert(alert, help: "library-archive-a-video-or-move-it-to-trash") == .alertSecondButtonReturn { confirmRecordingMove(request) }
         } catch { openError = error.localizedDescription }
     }
 
@@ -1823,9 +1826,10 @@ extension Playback {
         }
     }
 
-    func importPreview() {
-        guard !fileOperation, !preparingReviews else { return }
+    func importPreview(in window: NSWindow) {
+        guard window.attachedSheet == nil, !fileOperation, !preparingReviews else { return }
         do {
+            let session = queueID
             let selection = queue?.takes ?? [:]
             let plan = try reviews.previewImport(takes: selection)
             let alert = NSAlert()
@@ -1833,8 +1837,25 @@ extension Playback {
             alert.informativeText = plan.message
             alert.addButton(withTitle: plan.hasChanges ? "Cancel" : "OK")
             if plan.hasChanges { alert.addButton(withTitle: "Import") }
-            guard alert.runModal() == .alertSecondButtonReturn, plan.hasChanges else { return }
-            guard selection == (queue?.takes ?? [:]) else { throw MediaMove.MoveError.changed }
+            // Keep Help available and scope the destination to this sheet.
+            let marker = GuideSectionView()
+            marker.anchor = "review-bring-in-older-videonest-preview-decisions"
+            alert.window.contentView?.addSubview(marker)
+            alert.beginSheetModal(for: window) { [weak self] response in
+                guard let self, response == .alertSecondButtonReturn, plan.hasChanges else { return }
+                // A new Open request may have replaced even an ordinary (no takes) queue.
+                guard !self.fileOperation, !self.preparingReviews, self.queueID == session,
+                      selection == (self.queue?.takes ?? [:]) else {
+                    self.openError = MediaMove.MoveError.changed.localizedDescription
+                    return
+                }
+                self.applyPreviewImport(plan)
+            }
+        } catch { openError = error.localizedDescription }
+    }
+
+    private func applyPreviewImport(_ plan: ReviewImport) {
+        do {
             try reviews.applyImport(plan)
             refreshVisibleFiles()
             recountReviews()
@@ -2177,6 +2198,84 @@ extension Playback {
             } catch {
                 if !Task.isCancelled { openError = error.localizedDescription }
             }
+        }
+    }
+}
+
+// Player contextual help
+extension Playback {
+    // AppKit runs these alerts in a nested event loop. Restore the previous
+    // context immediately on dismissal, including cancellation.
+    private func runFileAlert(_ alert: NSAlert, help: String) -> NSApplication.ModalResponse {
+        let previous = modalFileHelp
+        modalFileHelp = help
+        defer { modalFileHelp = previous }
+        return alert.runModal()
+    }
+
+    @MainActor var presentedHelpAnchor: String? {
+        if let modalFileHelp { return modalFileHelp }
+        if fileActionPanel?.isVisible == true { return "library-locate-rename-or-move-a-file" }
+        // A sheet can cover a different workspace, including Home.
+        if let setup = projectSetup ?? clipEditor?.projectSetup {
+            if setup.compatibility != nil { return "media-resolve-a-mixed-selection" }
+            switch setup.mode {
+            case .automatic: return "media-create-a-studio-project"
+            case .preset: return "media-choose-a-preset-for-a-delivery-format"
+            case .custom: return "media-design-a-custom-timeline"
+            }
+        }
+        if showsExportQueue { return "queue-monitor-a-batch" }
+        if showsSceneShelf { return "review-assemble-a-scene-collection" }
+        if keptProposal != nil { return "review-start-a-project-from-whole-takes" }
+        if showsInspector { return "health-check-the-format-first" }
+        if showsLibrary { return "library-index-more-than-one-folder" }
+        if showsHealth {
+            if health.isRepairing || !health.saved.isEmpty || !health.failures.isEmpty {
+                return "health-repair-several-recordings"
+            }
+            return "health-run-a-health-check"
+        }
+        if showsDuplicates {
+            switch duplicates.page {
+            case .setup: return "duplicates-scan-a-folder-for-duplicates"
+            case .groups:
+                return duplicates.groups.isEmpty ? "duplicates-scan-a-folder-for-duplicates" : "duplicates-compare-two-copies"
+            case .confirm, .report: return "duplicates-choose-copies-in-bulk-and-review-every-move"
+            }
+        }
+
+        return nil
+    }
+
+    @MainActor var playerHelpAnchor: String {
+        switch workspace {
+        case .visual: return "review-compare-shots-in-visual-review"
+        case .cleanup: return "review-clean-up-remove-later-files"
+        case .studio: return "panorama-animate-a-camera-move-in-360-studio"
+        case .editor:
+            return clipEditor?.quickHelpAnchor ?? "quick"
+        case .player:
+            if reviewPassEnded { return "review-what-happens-when-i-finish-reviewing-a-folder" }
+            if case .failed = phase {
+                return cameraActive ? "panorama-open-a-complete-recording" : "health-run-a-health-check"
+            }
+            if reviewing {
+                if externalReview && needsDisplayReceipt {
+                    return "troubleshooting-the-second-display-is-blank-or-review-actions-are-unavailable"
+                }
+                return "review-rate-a-folder"
+            }
+            if cameraActive {
+                if camera?.tour != nil { return "panorama-sample-a-long-recording-and-bookmark-a-view" }
+                return "panorama-look-around-and-compare-directions"
+            }
+            if quickReview.isRunning { return "player-play-skim-and-compare-takes" }
+            if repairSummary != nil { return "health-save-one-recovered-video" }
+            if undoFailed { return "library-archive-a-video-or-move-it-to-trash" }
+            if !filter.isEmpty || filterProgress != nil { return "library-save-a-reusable-search" }
+            if browser.preview != nil || !sidebarQuery.isEmpty { return "library-browse-folders-and-retrace-your-steps" }
+            return "player"
         }
     }
 }

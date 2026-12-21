@@ -3,7 +3,7 @@
 <ol>
 <li>In Precision Edit, select the clips to group. Open <strong>Sequence Tools → Compound Clips</strong>, name the new master and choose <strong>Create Compound</strong>. Linked sound follows the selection.</li>
 <li>Select a grouped clip and choose <strong>Open Master</strong>. Make your edits, then return to the parent using the sequence menu.</li>
-<li>Save a version if you have made local edits to the group. Choose <strong>Refresh Group…</strong> to replace those edits with the master. Undo if needed. Use <strong>Detach Group</strong> when the local copy should become independent.</li>
+<li><a href="#projects">Save a named version</a> if you have made local edits to the group. Choose <strong>Refresh Group…</strong> to replace those edits with the master. Undo if needed. Use <strong>Detach Group</strong> when the local copy should become independent.</li>
 </ol>
 <h2>Nest one sequence inside another</h2>
 <ol>
@@ -19,7 +19,7 @@
 <li>Choose <strong>Read Timecode</strong> for QuickTime timecode tracks (tmcd or tc64) with matching frame duration and drop-frame settings. This uses the first timecode sample and assumes the nearest clock difference across midnight. Unmatched takes keep their current values. For recordings without timecode, set approximate start times in seconds. A new restart initially follows the previous take without a gap.</li>
 <li>Choose <strong>Suggest Audio Sync</strong> for shared, distinct sound. It searches up to 15 seconds either side of the current start estimate. For overlaps longer than 64 seconds, three matches can also suggest a steady drift correction. Silence, repeated beats or inconsistent estimates may need manual alignment.</li>
 <li>Check the proposed values. Positive seconds delay the start. Use the small arrows for 1 ms steps. <strong>End</strong> adds a further delay in milliseconds at the end of the entire take, stretching it evenly. If the last clap is 40 ms late after matching the first clap, enter −40. The limit is ±1% of the take length. Sound corrections also change playback speed. Do not overlap takes on one camera.</li>
-<li>Choose <strong>Create Multicam</strong> and verify sync at both ends. In a gap the tile is unavailable. The cut returns to the preceding angle at the end of a short take. Switch back to the restarted camera when its next take is visible. The same timing applies to live playback, editing and export.</li>
+<li>Choose <strong>Create Multicam</strong> and verify sync at both ends. Look for an event you can see and hear, such as a handclap. If it lines up only at the start, check the end offset before switching angles. In a gap the tile is unavailable. The cut returns to the preceding angle at the end of a short take. Switch back to the restarted camera when its next take is visible. The same timing applies to live playback, editing and export.</li>
 </ol>
 <h2>Switch live and refine your cuts</h2>
 <ol>

@@ -14,7 +14,8 @@ Open [index.html](index.html) directly in a browser. Share that one file. It inc
 
 Instructions follow VideoNest 10.2.0 build 86. Use StudioGuide.swift to check the stage and tool names. Check the actual SwiftUI views for individual actions, including Project, Home and the Player menus.
 
-- The Studio capture uses build 85. The other four Home sections retain the build 83 captures. All use the 900 × 560 layout.
+- Images prefixed 86 use build 86 test views and synthetic projects in disposable profiles. The Quick Edit captures display the exact still at two seconds in place of the video layer for offscreen rendering. The Review Recut and AAF panels were rendered separately using the dialog layouts and computed reports. The duplicate image is a detail of the file rows.
+- The Studio Home capture uses build 85. The other four Home sections retain the build 83 captures. All use the 900 × 560 layout.
 - Images prefixed v9 come from the build 64 PlayerCore module in disposable profiles. The park and harbor examples use synthetic footage. Selected disclosure groups were opened and previews cued in the test harness. The queue and receipts show a real export of disposable practice clips.
 - Remaining build 58 and 59 images document older controls. Some have illustrative film frames composited into the original interface and are marked as simulated. The park-cut pair illustrates the change at six seconds at 25 fps.
 - Use only synthetic media and inspected test captures. Keep private recordings, home folders and desktop captures out of the guide.
@@ -25,13 +26,19 @@ For the earlier 8.1 review, see the [beginner](review-beginner.md), [hobby filmm
 
 - The level selector filters the overview. The sidebar and search keep all guides available. Set level membership and related links in topics.py.
 - Each entry in pins uses the original screenshot’s horizontal and vertical percentages, arrow direction and a short label. Numbers follow list order. Open the screenshot to check marker positions at both sizes. Hide markers to inspect the controls.
-- The two shots are six and four seconds long. The Quick Edit example selects the interval from two to seven seconds.
+- The optional Park-practice.zip is separate from index.html. Wide and Detail are six and four seconds long. Paddle has 18 seconds of synthetic footage and speech. The Review subfolder contains disposable practice copies. The Quick Edit example selects the interval from two to seven seconds.
 - Run `node --check Manual/guide.js` before packaging.
 
 ## Help menu in VideoNest 10.2
 
-Choose **Help → VideoNest User Guide** for the overview or **Help → Help for This Workspace** for the active view. The build script packages the guide and local entry pages in Contents/Resources/UserGuide before signing. Keep the entry list in build.sh and Tests/Audit.sh aligned with the workspace and sheet routes in the Swift source. Changing the guide requires a new signed build. Do not edit an installed app bundle.
+Choose **Help → VideoNest User Guide** for the overview or **Help → Help for This Workspace** for the active view. The build script packages the guide and local entry pages in Contents/Resources/UserGuide before signing. Both build.sh and Tests/Audit.sh read article and section IDs from the generated guide through Manual/entry-topics.zsh. Launch Services opens a small local HTML file, and the browser follows its redirect to the exact heading. Keep existing IDs stable when editing headings.
+
+WorkspaceHelp looks for the most specific help marker in the active sheet or window. If none is present, it checks presented tasks, the current Studio tool and the Player or Home state. Add a `.guideSection("article-section")` modifier to the content of a new sheet. When a panel changes mode without closing, derive its help target from the active mode. The full guide menu item always opens the overview. A missing entry falls back to the overview.
+
+For native checks, run `zsh Tests/WorkspaceHelp.sh /path/to/core /path/to/test.app` with the module built by Tests/Core80.sh. Supply the path of a practice MP4 as a third argument to check the end of a folder review using two disposable copies. Use an isolated test build. The check verifies state changes, the Settings categories, nested windows, dismissal and local file lookup.
+
+Changing the guide requires a new signed build. Do not edit an installed app bundle.
 
 ## Repeat the offline browser check
 
-With Chrome and Node's playwright-core available, run `node Manual/test-guide.cjs`. Supply the path of a built .app as a final argument to check that its guide matches the standalone file and that every Help entry opens the intended article. The test uses an offline browser context. It checks navigation, search results, levels, inline image decoding, marker visibility and original-size viewing. It does not drive the native application.
+With Chrome and Node's playwright-core available, run `node Manual/test-guide.cjs`. Supply the path of a built .app as a final argument to check that its guide matches the standalone file and that every Help entry opens the intended article or visible section. The test uses an offline browser context. It checks navigation, search results, levels, inline image decoding, marker visibility and original-size viewing. It does not drive the native application.

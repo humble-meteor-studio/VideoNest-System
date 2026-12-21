@@ -61,7 +61,7 @@ extension SequenceExchange {
     }
 
     @MainActor static func confirm(_ title: String, _ details: String, action: String, movie: Bool = false,
-                                   alternative: String? = nil) -> (Bool,Bool,Bool) {
+                                   alternative: String? = nil, guide: String = "exchange-send-a-multitrack-timeline") -> (Bool,Bool,Bool) {
         let prompt = NSAlert()
         prompt.messageText = title
         prompt.addButton(withTitle: action)
@@ -93,6 +93,9 @@ extension SequenceExchange {
             stack.frame.size = stack.fittingSize
             prompt.accessoryView = stack
         }
+        let marker = GuideSectionView()
+        marker.anchor = guide
+        prompt.window.contentView?.addSubview(marker)
         let result = prompt.runModal()
         return (result == .alertFirstButtonReturn, movie && include.state == .on, result == .alertThirdButtonReturn)
     }
@@ -187,7 +190,7 @@ extension ClipEditor {
                     "\(project.sources.count) local media files to locate. Select the originals in the next step. VideoNest only reads files you choose. Verify the content of each file, especially when relinking.\n\n" +
                     "Creates a separate project with picture and audio cuts, gaps and audio roles. Effects, titles, markers and audio mixes stay in the original. Imported sequences start in Rec.709 SDR. Reapply HLG if needed. Check channels and sync before saving.\n" +
                     draft.warnings.sorted().joined(separator: "\n")
-                guard SequenceExchange.confirm("Import · Transfer Report", report, action: "Choose Originals…").0 else { return }
+                guard SequenceExchange.confirm("Import · Transfer Report", report, action: "Choose Originals…", guide: "exchange-import-as-a-separate-project").0 else { return }
                 let media = NSOpenPanel()
                 media.title = "Select Original Media"
                 media.message = "Select one or more original files. You can relink missing files individually.\n" +

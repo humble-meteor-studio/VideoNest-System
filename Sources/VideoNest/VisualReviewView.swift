@@ -29,7 +29,7 @@ struct VisualReviewView: View {
         VStack(spacing: 10) {
             if let story {
                 VisualStoryboard(source: story, playback: playback, back: { self.story = nil },
-                                 jump: { open(story.url, time: $0, source: story) })
+                                 jump: { open(story.url, time: $0, source: story) }).guideSection("review-find-and-bookmark-a-moment")
             } else {
                 header
                 if let progress = playback.filterProgress {
@@ -115,6 +115,8 @@ struct VisualReviewView: View {
                 Slider(value: $width, in: 202...405).amberControl().frame(width: 80).accessibilityLabel("Tile size")
             }
         }.controlSize(.small)
+        .guideOverlay(filters ? "library-save-a-reusable-search"
+            : searchFocus ? "library-browse-folders-and-retrace-your-steps" : "")
     }
 
     private func grid(_ columns: Int) -> some View {

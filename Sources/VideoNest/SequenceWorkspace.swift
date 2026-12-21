@@ -207,11 +207,15 @@ struct SequenceWorkspace: View {
         }.background(EditSurfaceStyle.base).controlSize(.small)
         .sheet(isPresented: $finished, onDismiss: {
             Task { await model.refreshStudioProgress() }
-        }) { StudioHistoryView(project: model.project) }
+        }) {
+            StudioHistoryView(project: model.project).guideSection("finished-find-the-movie-from-this-edit")
+        }
         .sheet(isPresented: $check, onDismiss: {
             checkPresented = false
             if let next = model.guideJump { model.guideJump = nil; chooseTool(next) }
-        }) { StudioQualityView(model: model) }
+        }) {
+            StudioQualityView(model: model).guideSection("check-check-the-right-output")
+        }
         .sheet(isPresented: $model.previewFormats, onDismiss: {
             if showQueueAfterFormats { showQueueAfterFormats = false; queue = true }
         }) {
@@ -219,11 +223,20 @@ struct SequenceWorkspace: View {
                               interval: model.verticalInterval, cursor: player.position,
                               preferredMovie: outputMode, queued: { showQueueAfterFormats = true },
                               startPortrait: true)
+                .guideSection("delivery-set-compare-landscape-and-portrait")
         }
-        .sheet(isPresented: $board) { StudioBoard(model: model) }
-        .sheet(isPresented: $quotes) { StudioQuotes(model: model) }
-        .sheet(isPresented: $compare) { StudioCompare(model: model) }
-        .sheet(isPresented: $beats) { StudioBeats(model: model) }
+        .sheet(isPresented: $board) {
+            StudioBoard(model: model).guideSection("storyboard-choose-clips-in-playback-order")
+        }
+        .sheet(isPresented: $quotes) {
+            StudioQuotes(model: model).guideSection("quotes-find-the-lines-to-keep")
+        }
+        .sheet(isPresented: $compare) {
+            StudioCompare(model: model).guideSection("compare-match-one-scene")
+        }
+        .sheet(isPresented: $beats) {
+            StudioBeats(model: model).guideSection("recording-cut-picture-to-a-beat")
+        }
         .sheet(isPresented: $channels) {
             VStack(alignment: .leading) {
                 HStack {
@@ -234,27 +247,60 @@ struct SequenceWorkspace: View {
                 Text("Choose Dual Mono only for two independent microphones. Keep Automatic for stereo.")
                 ScrollView { SequenceAudioInspector(model: model, scope: .selected) }
             }.padding(16).frame(width: 520, height: 465)
+                .guideSection("channels-separate-two-microphones")
         }
         .sheet(isPresented: $quick) {
-            if let source = model.project.sources.first { StudioQuick(url: source.url) }
+            if let source = model.project.sources.first {
+                StudioQuick(url: source.url)
+            }
         }
-        .sheet(isPresented: $ducking) { StudioDucking(model: model) }
-        .sheet(isPresented: $collect) { NLEPortableView(model: model) }
-        .sheet(isPresented: $tracks) { SequenceTracksView(model: model) }
-        .sheet(isPresented: $guideMusic) { SequenceSyncView(model: model, startWithMusic: true) }
-        .sheet(isPresented: $syncAudio) { SequenceSyncView(model: model) }
-        .sheet(isPresented: $recording) { SequenceRecordingView(model: model) }
-        .sheet(isPresented: $titles) { SequenceTitlesView(model: model) }
-        .sheet(isPresented: $clientReview79) { StudioReviewPanel79(model: model) }
-        .sheet(isPresented: $signal79) { HLGMonitor79(model: model) }
-        .sheet(isPresented: $grading) { SequenceColorView(model: model) }
-        .sheet(isPresented: $queue) { NLEExportQueueView() }
-        .sheet(isPresented: $proxies) { SequenceProxyView(model: model) }
-        .sheet(isPresented: $sequenceSettings) { SequenceSettingsView(model: model) }
-        .sheet(isPresented: $assembly) { SequenceAssemblyView(model: model) }
+        .sheet(isPresented: $ducking) {
+            StudioDucking(model: model).guideSection("audio-lower-music-automatically-during-speech")
+        }
+        .sheet(isPresented: $collect) {
+            NLEPortableView(model: model).guideSection("portable-copy-the-project-and-its-media")
+        }
+        .sheet(isPresented: $tracks) {
+            SequenceTracksView(model: model).guideSection("tracks-add-and-arrange-tracks")
+        }
+        .sheet(isPresented: $guideMusic) {
+            SequenceSyncView(model: model, startWithMusic: true)
+        }
+        .sheet(isPresented: $syncAudio) {
+            SequenceSyncView(model: model)
+        }
+        .sheet(isPresented: $recording) {
+            SequenceRecordingView(model: model).guideSection("recording-record-a-voice-over")
+        }
+        .sheet(isPresented: $titles) {
+            SequenceTitlesView(model: model).guideSection("titles-add-a-lower-third")
+        }
+        .sheet(isPresented: $clientReview79) {
+            StudioReviewPanel79(model: model).guideSection("deliver-send-a-local-review-copy-and-collect-timed-comments")
+        }
+        .sheet(isPresented: $signal79) {
+            HLGMonitor79(model: model).guideSection("color-check-the-hlg-signal-before-display-mapping")
+        }
+        .sheet(isPresented: $grading) {
+            SequenceColorView(model: model).guideSection("color-balance-a-shot")
+        }
+        .sheet(isPresented: $queue) {
+            NLEExportQueueView()
+        }
+        .sheet(isPresented: $proxies) {
+            SequenceProxyView(model: model).guideSection("proxies-generate-lighter-previews")
+        }
+        .sheet(isPresented: $sequenceSettings) {
+            SequenceSettingsView(model: model).guideSection("sequences-set-frame-rate-color-depth-and-sound")
+        }
+        .sheet(isPresented: $assembly) {
+            SequenceAssemblyView(model: model)
+        }
         .sheet(isPresented: $manager) {
             ProjectManager(store: editor.sequenceStore, current: model.document?.revision.url, editor: editor) { editor.openManaged($0) }
+                .guideSection("projects-organize-and-verify-projects")
         }
+        .guideOverlay(namingVersion ? "projects-save-a-version-before-a-big-change" : "")
         .alert("Save Project Version", isPresented: $namingVersion) {
             TextField("Version name", text: $versionTitle)
             Button("Cancel", role: .cancel) {}
@@ -354,6 +400,7 @@ struct SequenceWorkspace: View {
             guard model.allowCloseWithDrafts() else { model.closeRequested = false; return }
             if !model.dirty { leave(false) }
         }
+        .guideOverlay(model.closeRequested && model.dirty ? "projects-save-a-version-before-a-big-change" : "")
         .alert("Close this multitrack project?", isPresented: Binding(
             get: { model.closeRequested && model.dirty && model.audioDrafts.count == 0 }, set: { model.closeRequested = $0 })) {
                 Button("Save and Close") {
@@ -370,6 +417,7 @@ struct SequenceWorkspace: View {
         .alert("Edit", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK") { model.message = nil }
         } message: { Text(model.message ?? "") }
+        .guideOverlay(model.renaming ? "edit" : "")
         .alert("Name Clip", isPresented: $model.renaming) {
             TextField("Clip name", text: $title)
             Button("Cancel", role: .cancel) { title = "" }
@@ -851,7 +899,9 @@ struct SequenceTimelineTools: View {
             } else {
                 Button("In") { model.inPoint = player.position; model.outPoint = nil }.help("Mark In · I")
                 Button("Out") { model.outPoint = min(sequence.duration, player.position+model.tick) }.help("Mark Out · O")
-                Button("Mark") { showMarks = true }.popover(isPresented: $showMarks) { marks }
+                Button("Mark") { showMarks = true }
+                    .guideOverlay(showMarks ? "sources-mark-a-range-for-review" : "")
+                    .popover(isPresented: $showMarks) { marks.guideSection("sources-mark-a-range-for-review") }
                 Group {
                     Button("Split") { model.command("split") }.disabled(model.selection.isEmpty)
                         .help("Split · S")

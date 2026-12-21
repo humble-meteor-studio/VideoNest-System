@@ -103,6 +103,8 @@ struct SequenceSyncView: View {
             }
         }
         .padding(20).frame(width: 620)
+        .guideSection(music ? "recording-add-background-music" :
+            options.mode == .replace ? "recording-replace-existing-sound" : "recording-sync-a-separate-recording")
         .onAppear {
             model.player.pause()
             model.viewer.pause()

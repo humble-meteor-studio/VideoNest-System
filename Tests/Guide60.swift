@@ -26,11 +26,16 @@ import WebKit
         let topics = try FileManager.default.contentsOfDirectory(atPath: dir.path)
             .filter { $0.hasSuffix(".html") && $0 != "index.html" }.sorted()
         guard topics.count >= 20 else { exit(1) }
-        for file in topics {
+        for (i,file) in topics.enumerated() {
             let topic = String(file.dropLast(5))
             guard topic.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else { exit(1) }
-            _ = try await web.evaluateJavaScript("location.hash='#"+topic+"'")
-            try await wait("!!document.querySelector('article#"+topic+":not([hidden])') && document.querySelector('#trail .level').textContent.length > 0")
+            // Avoid WebKit throttling rapid fragment navigation in a single document.
+            if i.isMultiple(of: 50) {
+                web.loadFileURL(dir.appendingPathComponent(file), allowingReadAccessTo: dir)
+            } else {
+                _ = try await web.evaluateJavaScript("location.hash='#"+topic+"'")
+            }
+            try await wait("(() => {const t = document.getElementById('\(topic)'); if (!t || location.hash !== '#'+t.id || t.closest('article').hidden) return false; const r = t.getBoundingClientRect(); return r.top >= 65 && r.top < innerHeight && document.querySelector('#trail .level').textContent.length > 0})()")
         }
         print("PASS local entry and \(topics.count) topics")
         web.setFrameSize(NSSize(width:445,height:700))

@@ -25,7 +25,7 @@ final class VideoNestAboutWindow: NSWindowController, NSWindowDelegate {
         let host = NSHostingView(rootView: AboutViewport(state: state) { [weak self] height in
             self?.idealHeight = ceil(height)
             self?.fit()
-        })
+        }.guideSection("settings-check-your-version-and-licenses"))
         host.sizingOptions = []
         host.safeAreaRegions = []
         window.contentView = host

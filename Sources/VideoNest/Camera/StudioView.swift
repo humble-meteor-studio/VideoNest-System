@@ -146,6 +146,10 @@ struct StudioView: View {
       }
     }
     .onDisappear { camera.cancelStudio = nil; work?.cancel(); restore() }
+    #if SWIFT_PACKAGE
+    .guideOverlay(confirm || work != nil || saved != nil || (error != nil && destination != nil)
+      ? "panorama-export-a-flat-movie" : "")
+    #endif
     .onExitCommand(perform: cancel)
     .alert("Discard this camera path?", isPresented: $discard) {
       Button("Keep Editing", role: .cancel) {}

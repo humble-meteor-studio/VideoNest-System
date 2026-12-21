@@ -172,7 +172,7 @@ struct StudioQuotes: View {
                 StudioInterviewView(model: model, cues: transcript) {
                     interview = false
                     dismiss()
-                }
+                }.guideSection("titles-shorten-an-interview-using-words-and-pauses")
             }
     }
 }

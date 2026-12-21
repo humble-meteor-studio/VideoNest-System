@@ -28,13 +28,13 @@
 <tr><td>PCM audio MOV</td><td>32-bit floating-point audio only</td><td>Supply the mixed soundtrack. Confirm that the recipient accepts a MOV audio file.</td></tr>
 </tbody>
 </table>
-<p>Rendered MOV mixes use 32-bit floating-point PCM. For individual tracks and cut positions, check the limits of <a href="#exchange">OTIO and EDL interchange</a>. For optional subtitles, export a separate <a href="#titles">SRT or VTT file</a>.</p>
+<p>Rendered MOV mixes use 32-bit floating-point PCM. For editable cuts, check the limits of <a href="#exchange">OTIO, FCPXML and EDL</a>. For a sound editor, consider <a href="#exchange-send-sound-for-mixing-with-aaf-beta">AAF Audio (Beta)</a>. For optional subtitles, export a separate <a href="#titles">SRT or VTT file</a>.</p>
 
 <h2>Match size, timing and color</h2>
 <ul>
 <li><strong>Dimensions.</strong> Width and height must each be even and between 16 and 8192 pixels. The Mac must also be able to encode the selected size and codec together. If encoding fails, try a smaller frame or another codec.</li>
 <li><strong>Frame rates.</strong> Choose 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 100, 119.88 or 120 fps. The fractional rates retain their exact timing of 24000/1001, 30000/1001, 60000/1001 and 120000/1001 respectively.</li>
-<li><strong>Color.</strong> Rec.709 sequences map HDR footage to SDR. Use HEVC Main 10 or ProRes for 10-bit SDR. To retain HLG highlights, choose <a href="#color">Rec.2100 HLG</a> in the sequence and HEVC Main 10 in Deliver. HLG uses original media and an SDR preview. H.264 and ProRes output require a Rec.709 sequence.</li>
+<li><strong>Color.</strong> Rec.709 sequences map HDR footage to SDR. Use HEVC Main 10 or ProRes for 10-bit SDR. To retain HLG highlights, choose <a href="#color">Rec.2100 HLG</a> in the sequence and HEVC Main 10 in Deliver. HLG uses original media and an SDR preview. H.264 and ProRes output require a Rec.709 sequence. If <a href="#delivery-set">Delivery Set</a> offers only HEVC, check whether either selected movie uses HLG, including a separate portrait sequence.</li>
 <li><strong>Audio.</strong> MOV with PCM supports mono, stereo, 5.1, 7.1 or 3–8 discrete channels at 44.1, 48 or 96 kHz. MP4 with AAC requires mono or stereo at 44.1 or 48 kHz. Check the mix in <a href="#audio">Master</a> before queueing.</li>
 <li><strong>Bitrate.</strong> For rendered H.264 and HEVC, enter 0.1–200 Mbps. The Small File, Balanced and High Quality profiles set 2, 8 and 32 Mbps respectively. At 8 Mbps, one minute of video uses roughly 60 MB before sound and container overhead. Check the space estimate in Review Export.</li>
 </ul>

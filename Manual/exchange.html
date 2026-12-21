@@ -25,15 +25,16 @@
 </ul>
 <h2>Send sound for mixing with AAF (Beta)</h2>
 <ol>
-<li>Apply audio changes in a 48 kHz sequence. Check Mute and Solo. Open <strong>Project → Export AAF Audio (Beta)</strong>. Choose Printed Tracks or Dry Clips.</li>
+<li>Apply audio changes in a 48 kHz sequence. Check Mute and Solo. Open <strong>Project → Export AAF Audio (Beta)</strong>. Choose <strong>Printed Tracks + Reference…</strong> or a <strong>Dry Clips</strong> option with the handles you need.</li>
 <li>Printed Tracks includes levels, fades and effects for each track. The files start at zero and follow the sequence. Group processing is rendered separately per track. Master processing and the shared return are included only in the reference.</li>
 <li>Dry Clips keeps channel routing and speed, removing fades, inserts and level changes. Choose 1, 2, 5 or 10 seconds of extra audio on each side. Source ends reduce the available handles. Retimed clips have no handles. Resolve nonzero clip audio offsets first or use Printed Tracks. <strong>Check the extra audio for private material before sending.</strong></li>
-<li>Choose a local folder. Send the entire new folder including Timeline.aaf, 24-bit mono WAVs, Reference.wav (32-bit float master mix) and Transfer.txt. Relink the WAVs if requested. Compare the timeline with the reference from sample zero. Dry files contain extra audio, so use the AAF cuts rather than aligning the raw files at zero.</li>
+<li>Check the active tracks, omitted clips and estimated size in the transfer report. Click <strong>Choose Folder…</strong> and give the new folder an unused name on a local disk. Send the entire new folder including Timeline.aaf, 24-bit mono WAVs, Reference.wav (32-bit float master mix) and Transfer.txt. Relink the WAVs if requested. Compare the timeline with the reference from sample zero. Dry files contain extra audio, so use the AAF cuts rather than aligning the raw files at zero.</li>
 </ol>
-<p>The transfer report includes sample ranges, file offsets, handles and omissions. Check track names and channel labels before sending. The AAF contains no picture, editable mixer automation, reverse or frozen clips. Excluded tracks follow Mute and Solo. Limits are 128 mono lanes, 6,500 regions including gaps and under 4 GB per WAV. Verify import and sync with the receiving sound editor before relying on this beta.</p>
+<p>The saved <code>Transfer.txt</code> lists sample ranges and omissions, plus file offsets and handles for dry clips. Check track names and channel labels before sending. The AAF contains no picture, editable mixer automation, reverse or frozen clips. Excluded tracks follow Mute and Solo. Verify import and sync with the receiving sound editor before relying on this beta.</p>
+<p>AAF allows 128 mono lanes and 6,500 regions including gaps. Each active track uses one lane per sequence output channel. For example, 16 tracks in an eight-channel sequence produce 128 mono WAV files. Each WAV must fit under 4 GB. The 32-bit <code>Reference.wav</code> combines all output channels in one file and can reach that limit first.</p>
 <h2>Send a single picture track as a CMX edit list</h2>
 <ol>
-<li>Use one populated, visible video track with at most 999 cuts. Use constant-rate sources matching the timeline at 24, 25 or 30 fps. Use ASCII source filenames and frame-aligned times below 24 hours.</li>
+<li>Start with a <a href="#projects">duplicate project</a>. Use one populated, visible video track with at most 999 cuts. Use constant-rate sources matching the timeline at 24, 25 or 30 fps. Use ASCII source filenames and frame-aligned times below 24 hours.</li>
 <li>In your duplicate, keep only normal-speed video cuts. Remove stills, transforms, transitions, effects, titles, background fills and adjustment layers.</li>
 <li>Choose <strong>Project → Export Video Cuts as EDL…</strong> and save the list. The EDL omits sound and markers. Reel numbering starts at one, and source time starts at zero.</li>
 <li>Reconnect the originals manually in the receiving editor. Compare each cut with your reference and supply sound separately.</li>

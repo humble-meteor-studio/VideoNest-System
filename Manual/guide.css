@@ -141,3 +141,9 @@ article{overflow-wrap:anywhere}
 #stage-tools a{text-decoration:none}
 #stage-tools a:hover{text-decoration:underline}
 @media(max-width:680px){.workflow button{font-size:12px;padding:9px 0}.workflow b{display:block;margin:0 0 3px}.intro{padding:10px 18px}.intro .hero{display:none}}
+.starts{display:flex;flex-wrap:wrap;gap:10px}
+.starts a{min-height:40px;text-align:center;text-decoration:none}
+.starts a+ a{background:#363b44;color:#fff;box-shadow:inset 0 0 0 1px #636976}
+.starts a+ a:hover{background:#494f58}
+.filter-note{width:100%;color:#bcc0c8;font-size:13px}
+@media(max-width:480px){.starts a{flex:auto;padding:9px 10px}.intro h2{line-height:1.2}}

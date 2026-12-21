@@ -27,7 +27,10 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private(set) var cursorHidden = false
     private var heldArrow: (key: UInt16, id: UUID)?
     private var frameRepeat: Task<Void, Never>?
-    private(set) var panel: NSOpenPanel?
+    private(set) var panel: NSOpenPanel? {
+        didSet { if panel == nil { panelHelp = nil } }
+    }
+    private var panelHelp: String?
     private var frameExportTask: Task<Void, Never>?
     private let repairUI = RepairUI()
     private lazy var aboutWindow = VideoNestAboutWindow()
@@ -528,7 +531,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                 guard let self, let sheet else { return }
                 self.window.endSheet(sheet)
                 if let url { self.playback.beginProject(url) }
-            })
+            }.guideSection("projects-recover-work-after-an-interruption"))
         window.beginSheet(sheet)
     }
 
@@ -543,6 +546,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             picker.message = "Choose a .vnedit project or saved layout to reuse its sequence settings and tracks. Media and edits stay in the original."
         }
         panel = picker
+        panelHelp = template ? "media-save-or-share-a-preset" : "projects-organize-and-verify-projects"
         picker.beginSheetModal(for: window) { [weak self] response in
             self?.panel = nil
             if response == .OK, let url = picker.url {
@@ -566,6 +570,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
         panel.prompt = folderOnly ? "Open Folder" : "Open"
         self.panel = panel
+        panelHelp = folderOnly ? "library-browse-folders-and-retrace-your-steps" : "player-start-from-home"
         panel.beginSheetModal(for: window) { [weak self] response in
             self?.panel = nil
             if response == .OK { self?.playback.receiveFiles(panel.urls) }
@@ -928,7 +933,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     @objc func previousRated() { playback.previousRatedVideo() }
     @objc private func checkPendingMove() { playback.checkPendingMove() }
-    @objc private func importPreview() { playback.importPreview() }
+    @objc private func importPreview() { playback.importPreview(in: window) }
     @objc func cameraMode(_ item: NSMenuItem) {
         playback.camera?.setMode(ViewMode.allCases[item.tag])
     }
@@ -936,42 +941,19 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         playback.camera?.playConfiguredSamples(item.tag == 0 ? .guided : .pan)
     }
     @objc private func contactSheet() { playback.camera?.exportPNG(.sheet) }
-    private var guideTopic: String {
-        if settingsWindow.window?.isKeyWindow == true { return "settings" }
-        if playback.projectSetup != nil || playback.clipEditor?.projectSetup != nil { return "media" }
-        if playback.showsExportQueue { return "queue" }
-        if playback.showsSceneShelf { return "sources" }
-        if playback.showsHealth { return "health" }
-        if playback.showsDuplicates { return "duplicates" }
-        if playback.showsLibrary { return "library" }
-        switch playback.workspace {
-        case .visual, .cleanup: return "review"
-        case .studio: return "panorama"
-        case .editor:
-            guard let sequence = playback.clipEditor?.sequenceEditor else { return "quick" }
-            if sequence.showLibrary { return "sources" }
-            if sequence.composing { return "inspector" }
-            let desk = sequence.initialWorkspace ?? .edit
-            return desk == .media ? "sources" : desk.rawValue.lowercased()
-        case .player:
-            if playback.isHome {
-                switch home.section {
-                case .watch: return "player"
-                case .cleanUp: return "duplicates"
-                case .review: return "review"
-                case .quickEdit: return "first-trim"
-                case .studio: return "first-movie"
-                }
-            }
-            if playback.cameraActive { return "panorama" }
-            return playback.reviewing ? "review" : "player"
-        }
-    }
-
     @objc private func openUserGuide(_ sender: NSMenuItem) {
-        let topic = sender.tag == 1 ? guideTopic : "index"
-        if let page = Bundle.main.url(forResource: topic, withExtension: "html", subdirectory: "UserGuide"),
-           NSWorkspace.shared.open(page) { return }
+        let active = NSApp.keyWindow ?? NSApp.mainWindow
+        let topic: String
+        if sender.tag != 1 {
+            topic = "index"
+        } else if (active === window || active?.sheetParent === window), repairUI.isPresenting {
+            topic = "health-save-one-recovered-video"
+        } else if (active === panel || active === window), let panelHelp {
+            topic = panelHelp
+        } else {
+            topic = WorkspaceHelp.topic(playback: playback, home: home.section, window: active)
+        }
+        if WorkspaceHelp.open(topic) { return }
         let alert = NSAlert()
         alert.messageText = "Could not open the VideoNest User Guide"
         alert.informativeText = "Check that the guide is included in this build and that a browser can open local HTML files."

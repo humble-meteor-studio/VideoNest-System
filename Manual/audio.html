@@ -21,7 +21,7 @@
   <li>Choose the <strong>Voice</strong> and <strong>Music</strong> tracks. This assigns roles to every clip on those tracks. Room noise on a voice clip can also lower the music.</li>
   <li>Adjust <strong>Reduction</strong> and click <strong>Preview</strong>. Listen for the music returning between phrases. Click <strong>Apply</strong> when the transitions sound natural.</li>
 </ol>
-<p>Before you <a href="#deliver">export the sequence</a>, open <strong>Master</strong> and click <strong>Analyze Mix</strong> to check loudness and sample peaks across the whole sequence.</p>
+<p>Apply or discard any remaining clip and group previews. Before you <a href="#deliver">export the sequence</a>, open <strong>Master</strong> and click <strong>Analyze Mix</strong> to check loudness and sample peaks across the whole sequence.</p>
 <h2>Clean up a dialogue clip</h2>
 <ol>
   <li>In <strong>Enhance</strong>, select one audio clip. Adjust <strong>Low dB</strong> and <strong>High dB</strong> to balance bass and treble. Use <strong>Pan</strong> in a stereo sequence to move the sound left or right.</li>
@@ -34,13 +34,14 @@
   <li>Open <strong>Master</strong> and try <strong>Presets</strong> → <strong>Dialogue</strong> or <strong>Music</strong>. Check the equalizer and use <strong>Bypass</strong> to hear the mix without master processing.</li>
   <li>For loud passages, enable <strong>Compressor</strong>. Adjust <strong>Threshold</strong> to choose when compression starts and <strong>Ratio</strong> to control how strongly loud sounds are reduced. Use <strong>Attack</strong> and <strong>Release</strong> to adjust the timing.</li>
   <li>Enable <strong>Sample peak limiter</strong> and set the ceiling if needed. This limits PCM sample peaks. Check the encoded file separately.</li>
-  <li>Click <strong>Analyze Mix</strong> with at least 400 ms of audible material. Read integrated loudness in LUFS and sample peak in dBFS. Choose a <strong>Target</strong>, then use <strong>Normalize to</strong> to set the suggested output gain.</li>
+  <li>Click <strong>Analyze Mix</strong> with at least 400 ms of audible material. Read integrated loudness in LUFS and sample peak in dBFS. Choose a <strong>Target</strong>, then click <strong>Normalize to … dB output</strong> to set the suggested gain.</li>
   <li>Analyze again to verify the result before clicking <strong>Apply</strong>. For additional sound sources, see <a href="#recording">voice-over and external recording</a>.</li>
 </ol>
 
-<h2>Check loudness after encoding</h2>
+<h2>Check true peak after encoding</h2>
 <ol>
   <li>In <strong>Master</strong>, run <strong>Analyze Mix</strong> and compare the loudness with the requested target. For a strict peak ceiling, enable the sample peak limiter and try <strong>True Peak guard</strong>. It can lower the level further to leave headroom.</li>
-  <li>Preview and apply the result. Export a short copy, then use <strong>Check exported audio…</strong> in Master and select the finished file. Compare the measured level with the target.</li>
+  <li>Preview the result, click <strong>Apply</strong> and export the movie. In Master, click <strong>Check exported audio…</strong> and select the finished file. This estimates true peak in dBTP. <strong>Above ceiling</strong> means the peak exceeds your ceiling.</li>
+  <li>If delivery requires a specific integrated loudness in LUFS, use a loudness meter to measure the entire finished file. A short test covers only the passage you exported.</li>
   <li>Listen to loud passages for distortion and check speech sync against picture. Adjust and re-export under another name if necessary.</li>
 </ol>

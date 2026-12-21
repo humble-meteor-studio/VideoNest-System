@@ -125,7 +125,7 @@ struct StudioInterviewView: View {
                         } catch { issue = error.localizedDescription }
                     }.amberPrimary()
                 }
-            }.padding(20).frame(width: 520, height: 380)
+            }.padding(20).frame(width: 520, height: 380).guideSection("titles-shorten-an-interview-using-words-and-pauses")
         }
         .confirmationDialog("Replace the current sequence’s subtitles?", isPresented: $prompt) {
             Button("Apply Captions Only") { apply(captionsOnly: true) }

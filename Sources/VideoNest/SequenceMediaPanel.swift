@@ -47,7 +47,7 @@ struct SequenceMediaPanel: View {
             }.font(EditSurfaceStyle.metadata).buttonStyle(.borderless).tint(EditSurfaceStyle.icon).padding(.horizontal, 12).frame(height: 34)
         }
         .background(EditSurfaceStyle.panel).disabled(model.busy != nil)
-        .sheet(isPresented: $sourceSearch) { StudioSourceSearch(model: model) }
+        .sheet(isPresented: $sourceSearch) { StudioSourceSearch(model: model).guideSection("sources-find-speech-subjects-and-text-before-cutting") }
         .onReceive(player.$activeProxyIDs) { proxies = $0 }
         .onReceive(model.viewer.$source.map { $0?.id }) { loaded = $0 }
     }
