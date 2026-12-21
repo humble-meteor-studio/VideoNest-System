@@ -3,6 +3,10 @@
 ## 10.2.0 · Build 86
 
 - About VideoNest now describes playback, media management and multitrack editing.
+- The [offline guide](Manual/index.html) includes 49 articles, 274 sections and 90 illustrations. Start with one recording or two shots. The optional Park practice pack supplies sample footage and subtitles.
+- **Help → Help for This Workspace** opens guidance for the active workspace, tool or dialog.
+- Fixed a blocked Help menu during **Review → Import Preview Data…**. You can read the [import instructions](Manual/index.html#review-bring-in-older-videonest-preview-decisions) while the sheet stays open. Only **Import** applies changes.
+- Help stays available while you confirm a 360° recording move or check an interrupted move. Changing the playback queue invalidates the pending move.
 
 ## 10.2.0 · Build 85
 

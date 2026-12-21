@@ -1,6 +1,6 @@
 # VideoNest 10.2.0 testing
 
-**Production profile · release candidate build 86 · Apple silicon · macOS 27 or later**
+**Production profile · Build 86 · Apple silicon · macOS 27 or later**
 
 ## Test strategy for all future development
 
@@ -28,7 +28,7 @@ The following procedures describe what to verify. Retain the logs from the exact
 2. Use disposable profiles and media throughout. Compare against 8.1.1 build 61. Open existing ratings, projects and queued jobs under 86. Preserve source hashes. Add a new project requiring VNEDIT 10 and a completed receipt. Check that the old reader refuses incompatible documents and journals. Test full rollback using the earlier profile and settings backup. Verify output destinations before resuming.
 3. Check all five Home tasks, a small window, keyboard focus, Watch switching and pause after a route change. Exercise Quick Edit trim and replay. Review actual files only on test copies, including duplicate groups changed during comparison, ambiguous subtitles and undo.
 4. Exercise each Studio stage, advanced audio routing, mask review, multicam sync, HDR settings, a sample export, cancellation and verification. Include client comments, both exchange formats and the beta AAF reference. Compare independently decoded outputs and confirm original hashes. Report external editor imports and physical display or sound checks separately.
-5. With Chrome and Node’s playwright-core available, run `node Manual/test-guide.cjs outputs/VideoNest.app`. Check the 20 Help entry pages, 13 Settings links, search, images, annotations and compact layout. Also open Help from the native app in an isolated account. Do not change the default player on a working profile.
+5. With Chrome and Node’s playwright-core available, run `node Manual/test-guide.cjs outputs/VideoNest.app`. Check all 324 packaged Help entries (the overview, 49 articles and 274 sections), including the 13 Settings links. Check search, images, annotations and compact layout. In an isolated account, use **Help → Help for This Workspace** in the app. With **Review → Import Preview Data…** open, verify that Help opens **Bring in older VideoNest Preview decisions** and leaves the import sheet open. Check Cancel, Import and a repeat import on disposable data. Do not change the default player on a working profile.
 
 Historical procedures below document prior builds. Select those relevant to the risk and recheck paths, profiles and version assertions before reuse.
 

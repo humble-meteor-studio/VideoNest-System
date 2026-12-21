@@ -80,6 +80,7 @@ final class VideoNestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
+        playback.recordingMoveWindow = window
         window.title = "VideoNest"
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed

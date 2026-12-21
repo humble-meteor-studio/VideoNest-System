@@ -6,11 +6,11 @@ Play videos and 360° footage, find duplicates and rate your takes. Trim a singl
 
 Apple silicon · macOS 27 or later · [GPL-3.0-or-later](LICENSE) · [Release notes](RELEASE-NOTES.md) · [User guide](Manual/index.html)
 
-**Before upgrading from build 61**, finish exports and back up your complete production profile, preferences, projects and media. New delivery receipts and projects can require a newer reader. Follow the [upgrade and rollback instructions](INSTALLATION.md#upgrading-from-an-earlier-version). This candidate uses the production identity and a local ad hoc signature without Apple notarization.
+**Before upgrading from build 61**, finish exports and back up your complete production profile, preferences, projects and media. New delivery receipts and projects can require a newer reader. Follow the [upgrade and rollback instructions](INSTALLATION.md#upgrading-from-an-earlier-version). VideoNest uses the production profile and is signed locally (ad hoc) without Apple Developer ID or Apple notarization.
 
 See the [shared design guidelines](DESIGN.md) and [Amber Gold checks](TESTING.md#amber-gold).
 
-Choose **Help → Help for This Workspace** for a local walkthrough or open the [complete offline guide](Manual/index.html). See [project compatibility](PROJECTS-8.0.md) for existing projects and test profiles or [build from source](#build-and-test).
+Choose **Help → Help for This Workspace** to find instructions for the current tool or dialog. **Help → VideoNest User Guide** opens the [offline guide](Manual/index.html) with 49 articles, 274 sections and 90 illustrations. Start with [a five-second trim](Manual/index.html#first-trim) or [a two-shot movie](Manual/index.html#first-movie). See [project compatibility](PROJECTS-8.0.md) for existing projects and test profiles or [build from source](#build-and-test).
 
 [Edit guide and shortcuts](EDIT-GUIDE.md) · [Release notes](RELEASE-NOTES.md) · [Changes](CHANGELOG.md) · [Test scope](TESTING.md) · [Components](SBOM.md) · [Formats](FORMATS.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
 
@@ -31,7 +31,7 @@ Choose **New Project… → From Preset** to search 18 frame sizes and 12 produc
 
 Open **Studio → Project Manager** or choose **Project → Project Manager…** from the editor. Use **Save As…** to create a new project file and preserve the earlier version. See [document versions and recovery](PROJECTS-8.0.md). A project file usually references the original recordings. Back up the media separately.
 
-In **Settings → Media Protection**, enable **Protect media used in older projects** to read earlier local registrations and queue journals, including known development profiles through 10.2 build 83, before moving files. Use **Add Project Folders…** to check Studio, Quick Edit and portable projects directly inside selected folders. This includes sources needed for the previous Studio revision. Add subfolders separately. If a folder is disconnected or the index is incomplete, reconnect the originals and check again. Unregistered documents elsewhere are outside this check.
+In **Settings → Media Protection**, enable **Protect media used in older projects** to read earlier local registrations and queue journals, including known development profiles through 10.2 build 86, before moving files. Use **Add Project Folders…** to check Studio, Quick Edit and portable projects directly inside selected folders. This includes sources needed for the previous Studio revision. Add subfolders separately. If a folder is disconnected or the index is incomplete, reconnect the originals and check again. Unregistered documents elsewhere are outside this check.
 
 ## Graphite Home
 
@@ -313,7 +313,7 @@ Bookmarks and PNG snapshots use the frame and view last displayed from the origi
 
 One decision applies to the whole recording. **Remove Later** is a rating. **Archive** moves the verified originals and optional preview after confirmation. Check the names and destination first. Trash requires a verifiable recovery path. If unavailable, use Archive or Remove Later. Undo a move with ⌘Z before quitting. If a move was interrupted, check each listed location. VideoNest will not replay the move. Duplicate searches skip camera groups.
 
-For previous test builds, open a folder of verified recordings and choose **Review → Import Preview Data…**. This imports matched camera recordings in the selection and ordinary video ratings and folder positions across the entire Preview database. Check matched, missing and conflicting entries. Existing decisions take priority. You can repeat the import. See [local storage and rollback](PRIVACY.md).
+To [bring in older VideoNest Preview decisions](Manual/index.html#review-bring-in-older-videonest-preview-decisions), open the camera folder first if you need saved 360° views. Choose **Review → Import Preview Data…**. Check the proposed changes before clicking **Import**. Camera data must match the current selection. Ordinary video ratings and folder positions can come from the entire Preview database. Existing decisions take priority. Choose **Cancel** to leave your data unchanged, or **OK** if there is nothing to add. See [local storage and rollback](PRIVACY.md).
 
 ### Save a flat movie in 360° Studio
 

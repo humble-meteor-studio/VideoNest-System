@@ -1,6 +1,6 @@
 # Install VideoNest 10.2.0 · Build 86
 
-You need a Mac with Apple silicon and macOS 27 or later. This production-profile candidate is signed locally (ad hoc) and has no Apple notarization. Only use a trusted copy. No account, additional player or codec pack is required.
+You need a Mac with Apple silicon and macOS 27 or later. VideoNest is signed locally (ad hoc) without Apple Developer ID or Apple notarization. Only use a trusted copy. No account, additional player or codec pack is required.
 
 ## Upgrading from an earlier version
 

@@ -40,7 +40,7 @@ final class Playback: ObservableObject {
     enum Workspace: Equatable { case player, visual, cleanup, editor, studio }
     @Published var workspace = Workspace.player
     weak var fileActionPanel: NSWindow?
-    private var modalFileHelp: String?
+    weak var recordingMoveWindow: NSWindow?
 
     @Published var showsSceneShelf = false
     @Published var sceneCollection = SceneCollection()
@@ -1781,7 +1781,9 @@ extension Playback {
             alert.informativeText = "Check every path below before continuing. Nothing will be moved automatically.\n\n" + note
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "I Verified the Files")
-            if runFileAlert(alert, help: "library-archive-a-video-or-move-it-to-trash") == .alertSecondButtonReturn { recordingMoves.acknowledge(note) }
+            presentRecordingAlert(alert) { playback in
+                playback.recordingMoves.acknowledge(note)
+            }
         }
     }
 
@@ -1793,7 +1795,14 @@ extension Playback {
             alert.informativeText = request.message
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: trash ? "Move to Trash" : "Archive")
-            if runFileAlert(alert, help: "library-archive-a-video-or-move-it-to-trash") == .alertSecondButtonReturn { confirmRecordingMove(request) }
+            let session = queueID
+            presentRecordingAlert(alert) { playback in
+                guard playback.queueID == session else {
+                    playback.openError = MediaMove.MoveError.changed.localizedDescription
+                    return
+                }
+                playback.confirmRecordingMove(request)
+            }
         } catch { openError = error.localizedDescription }
     }
 
@@ -2204,17 +2213,20 @@ extension Playback {
 
 // Player contextual help
 extension Playback {
-    // AppKit runs these alerts in a nested event loop. Restore the previous
-    // context immediately on dismissal, including cancellation.
-    private func runFileAlert(_ alert: NSAlert, help: String) -> NSApplication.ModalResponse {
-        let previous = modalFileHelp
-        modalFileHelp = help
-        defer { modalFileHelp = previous }
-        return alert.runModal()
+    // A window sheet leaves Help available. Keep the marker and confirmation
+    // scoped to this request, and let the mover revalidate the original snapshot.
+    private func presentRecordingAlert(_ alert: NSAlert, confirm: @escaping @MainActor (Playback) -> Void) {
+        guard let window = recordingMoveWindow, window.attachedSheet == nil else { return }
+        let marker = GuideSectionView()
+        marker.anchor = "library-archive-a-video-or-move-it-to-trash"
+        alert.window.contentView?.addSubview(marker)
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn, !self.fileOperation else { return }
+            confirm(self)
+        }
     }
 
     @MainActor var presentedHelpAnchor: String? {
-        if let modalFileHelp { return modalFileHelp }
         if fileActionPanel?.isVisible == true { return "library-locate-rename-or-move-a-file" }
         // A sheet can cover a different workspace, including Home.
         if let setup = projectSetup ?? clipEditor?.projectSetup {

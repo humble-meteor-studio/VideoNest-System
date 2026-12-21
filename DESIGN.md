@@ -60,13 +60,13 @@ Keep status and signal colors independent, including review decisions, damage, e
 
 Keep rare Quick Edit commands under More Tools at compact sizes. Keep playback, undo, trim and export immediately reachable. Prefix timeline clips with their position on the track. Use the existing accent for the speed curve and the Apply action. The dotted average, numeric multipliers, labelled sliders and explicit Apply step convey meaning without relying on color. Missing media and pending audio need visible status beside the action they affect. Allow enough space for filter rows while keeping the confirmation controls separate.
 
-## Home · 10.2.0 build 83
+## Home · 10.2.0 build 86
 
 Use a single Graphite navigation surface and Amber Gold for selection and primary actions. Watch uses a full-width archipelago photograph with Open Video and Open Folder directly on the image. Let the existing drag overlay appear only on drag. Clean Up illustrates a duplicate pair, Review marks one of three shots and Quick Edit shows one trim range. The illustration in Quick Edit opens the video chooser. Keep the four footer shortcuts and the normal file dispatcher.
 
-Decorative artwork in Brand/Home consists of 13 locally packaged JPEGs generated for these views, including separate cells from two photographic sheets. Do not copy example names or generated examples into the actual project list. Studio can show one cover and three cards from the local history. Empty and private states use the same local sample without revealing user titles or paths. Keep New Project and Open Project visible throughout the sample. With insufficient height, keep history in the menu.
+Decorative artwork in Brand/Home consists of 14 locally packaged JPEGs generated for these views, including separate cells from two photographic sheets. Do not copy example names or generated examples into the actual project list. Studio can show one cover and three cards from the local history. Empty and private states use the same local sample without revealing user titles or paths. Keep New Project and Open Project visible throughout the sample. With insufficient height, keep history in the menu.
 
 Use finite movements and stop on departure, loss of active appearance, open operations or reduced motion. Zoom the in-memory Studio poster only during hover. Home must never start playback or scan user folders for decorative media.
 
 
-Studio’s six-second sample is a visual demonstration. Keep the title, color wipe, dissolves and aurora synchronized to the same frame as the playhead. The Effects button compares the current sample frame against the original shot and never modifies a project or a global preference. Only the sample artwork changes. The project controls and timeline stay readable and stationary. Omit the sample tracks and effects below a 225-point card height.
+Studio’s six-second sample opens on the cabin and ends at the lighthouse. Show the title only during the opening shot. Keep the title, color wipe, dissolves and aurora synchronized to the same frame as the playhead. The Effects button compares the current sample frame against the original shot and never modifies a project or a global preference. Only the sample artwork changes. The project controls and timeline stay readable and stationary. Omit the sample tracks and effects below a 225-point card height.

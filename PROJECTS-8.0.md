@@ -5,7 +5,7 @@
 VideoNest projects usually refer to media where it is stored. Moving an original can take a saved project or a paused export offline. Keep backups of both media and documents. When you need a self-contained copy, collect the media in a portable project and check that it opens without the original folder.
 
 1. If you also use a local test build, finish its queued exports there. The production version does not move your test queue or import test settings.
-2. Before cleanup, go to **Settings → Media Protection**. Enable **Protect media used in older projects** to check registered Studio projects and outstanding export jobs in earlier local profiles, including known development profiles through 10.2 build 83. The check is optional and reads those profiles without changing them.
+2. Before cleanup, go to **Settings → Media Protection**. Enable **Protect media used in older projects** to check registered Studio projects and outstanding export jobs in earlier local profiles, including known development profiles through 10.2 build 86. The check is optional and reads those profiles without changing them.
 3. Choose **Add Project Folders…** for saved Studio, Quick Edit and portable projects. Choose the folder containing the project document. VideoNest checks that level only. Add nested project folders separately. For a Studio file, a clip removed from the current edit can still be needed to restore the previous revision.
 4. If the check is incomplete, reconnect the volume, verify access and inspect unreadable documents before trying again. Unregistered projects outside the selected folders can be missed. Never rely on this check as your only backup.
 
